@@ -92,7 +92,7 @@ Status legend:
 
 | Feature | Status | Note |
 |---|---|---|
-| Local cache | Supported with difference | Content-addressed directory per hash, restored byte-identical. Format and hashes differ from Turborepo, so a `.turbo` cache directory cannot be shared. `--cache-compression=zstd` and `cacheMaxSize` LRU are supported. |
+| Local cache | Supported with difference | Content-addressed directory per hash, restored byte-identical; on a hit, output files whose size, mode and BLAKE3 content match the entry are left untouched and only missing or different ones are written. Format and hashes differ from Turborepo, so a `.turbo` cache directory cannot be shared. `--cache-compression=zstd` and `cacheMaxSize` LRU are supported. |
 | Remote cache | Not supported by design | Blood's TLS is unaudited, so v1 ships local-only. The Turborepo `/v8/artifacts` API is a later candidate; `remote:` in `--cache` does nothing. |
 | Daemon | Not supported | No background daemon; runs are self-contained. |
 | Watch mode | Supported with difference | v1 (`turbo.json`) only; v2 configs are refused. |
