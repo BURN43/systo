@@ -6,8 +6,10 @@
 - `systo-hero.gif`: `empty → repo-public → measuring-public → measure-public`
   (react-router, no runner detected), each held ~1.6 s with a 0.25 s crossfade,
   1200 px wide, 10 fps, 32-color palette.
-- `bench.svg`: generated from `bench/RESULTS.md` by `node bench/chart.mjs`
-  (deterministic; re-run it after the final benchmark run).
+- `bench-dark.svg`, `bench-light.svg`: generated from `bench/RESULTS.md` by
+  `node bench/chart.mjs` (deterministic; re-run it after the final benchmark
+  run). `docs/benchmarks.md` embeds them with `<picture>`. Light mode has
+  contrast-checked text (`#111`/`#555`) on white; dark keeps the original look.
 
 ## What the hero result shows, and how it was measured
 

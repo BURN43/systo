@@ -78,6 +78,26 @@ Set up systo from https://github.com/BURN43/systo and read docs/agents.md. Use `
   [bench/BIGREPOS.md](bench/BIGREPOS.md).
 - Written in [Blood](https://blood-lang.org); the scheduler is model-checked.
 
+## How it was made
+
+systo was written by coding agents (Claude, Anthropic's coding agent, and
+others) over a few days in December 2026, with a person giving direction and
+reviewing. Turborepo 2.11.17 and its behaviour were the reference; a parity
+suite against the real turbo binary, a model-checked scheduler and benchmarks
+on public repos were the judges. The commit history is the real one.
+
+## Reading the code
+
+| | |
+|---|---|
+| [systo/cache](systo/cache) | local task cache: store, restore, prune |
+| [systo/sched](systo/sched) | model-checked scheduler model for the executor |
+| [systo/init](systo/init) | `init`: package snapshots and diffing to suggest a config |
+| [systo/config](systo/config), [systo/v2](systo/v2) | v1 `turbo.json` loader and v2 `systo.toml` / `workspace.blood` loader |
+| [systo/exec](systo/exec), [systo/watch](systo/watch) | task executor and watch mode |
+| [ui](ui) | the systo Compare app |
+| [parity](parity), [bench](bench) | parity harness against pinned turbo; benchmark script and chart |
+
 ## Docs
 
 [Installing](docs/installing.md) · [Configuration](docs/configuration.md) ·

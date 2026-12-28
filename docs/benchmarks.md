@@ -9,6 +9,8 @@ the same numbers.
 Current snapshot: run on 2026-12-28. Numbers will change as both projects
 evolve.
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/bench-dark.svg"><img alt="Cached runs: systo vs Turborepo on 10 public repos, for nothing changed and one file changed; lower is better, losses labelled" src="images/bench-light.svg"></picture>
+
 ## What is measured
 
 Both tools run in the same copy of a repository, under `nice -n 19`, one at a

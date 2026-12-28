@@ -1,0 +1,193 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1628" viewBox="0 0 1200 1628" role="img" aria-labelledby="title desc">
+<title id="title">systo vs Turborepo: fully cached run and one-file change</title>
+<desc id="desc">Runner overhead only: a trivial cached task, so compiler time is not included. Lower is better. Losses are labelled.</desc>
+<rect width="1200" height="1628" fill="#ffffff"/>
+<style>text{font-family:"IBM Plex Mono", ui-monospace, monospace;font-variant-numeric:tabular-nums}</style>
+<text x="32" y="42" fill="#111111" font-size="24" font-weight="700" letter-spacing="0.02em">Cached runs: systo vs Turborepo</text>
+<text x="32" y="66" fill="#555555" font-size="13">Runner overhead only: a trivial cached task, so compiler time is not included. Lower is better.</text>
+<rect x="32" y="84" width="12" height="12" rx="1" fill="#dc1f3a"/><text x="50" y="95" fill="#111111" font-size="12">systo</text>
+<rect x="118" y="84" width="12" height="12" rx="1" fill="#8a8a8a"/><text x="136" y="95" fill="#111111" font-size="12">Turborepo 2.11.17</text>
+<line x1="32" y1="108" x2="1168" y2="108" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="142" fill="#111111" font-size="15" font-weight="700">create-t3-turbo  (13 packages)</text>
+<line x1="32" y1="150" x2="1168" y2="150" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="183" fill="#555555" font-size="13">nothing changed (fully cached)</text>
+<rect x="280" y="168" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="168" width="2.0" height="13" rx="2" fill="#dc1f3a"/>
+<text x="290.0" y="179" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 10.3 ms</text>
+<rect x="280" y="187" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="187" width="2.0" height="13" rx="2" fill="#8a8a8a"/>
+<text x="290.0" y="198" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 15.9 ms</text>
+<text x="1168" y="183" fill="#111111" font-size="13" text-anchor="end">systo 1.5× faster</text>
+<text x="32" y="231" fill="#555555" font-size="13">one file changed</text>
+<rect x="280" y="216" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="216" width="5.1" height="13" rx="2" fill="#dc1f3a"/>
+<text x="293.1" y="227" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 145 ms</text>
+<rect x="280" y="235" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="235" width="4.9" height="13" rx="2" fill="#8a8a8a"/>
+<text x="292.9" y="246" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 139 ms</text>
+<text x="1168" y="231" fill="#8a6d1f" font-size="13" text-anchor="end">loss 1.04×</text>
+<text x="32" y="290" fill="#111111" font-size="15" font-weight="700">langfuse  (14 packages)</text>
+<line x1="32" y1="298" x2="1168" y2="298" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="331" fill="#555555" font-size="13">nothing changed (fully cached)</text>
+<rect x="280" y="316" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="316" width="4.2" height="13" rx="2" fill="#dc1f3a"/>
+<text x="292.2" y="327" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 117 ms</text>
+<rect x="280" y="335" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="335" width="12.7" height="13" rx="2" fill="#8a8a8a"/>
+<text x="300.7" y="346" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 359 ms</text>
+<text x="1168" y="331" fill="#111111" font-size="13" text-anchor="end">systo 3.1× faster</text>
+<text x="32" y="379" fill="#555555" font-size="13">one file changed</text>
+<rect x="280" y="364" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="364" width="9.5" height="13" rx="2" fill="#dc1f3a"/>
+<text x="297.5" y="375" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 268 ms</text>
+<rect x="280" y="383" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="383" width="34.0" height="13" rx="2" fill="#8a8a8a"/>
+<text x="322.0" y="394" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 959 ms</text>
+<text x="1168" y="379" fill="#111111" font-size="13" text-anchor="end">systo 3.6× faster</text>
+<text x="32" y="438" fill="#111111" font-size="15" font-weight="700">documenso  (16 packages)</text>
+<line x1="32" y1="446" x2="1168" y2="446" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="479" fill="#555555" font-size="13">nothing changed (fully cached)</text>
+<rect x="280" y="464" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="464" width="2.0" height="13" rx="2" fill="#dc1f3a"/>
+<text x="290.0" y="475" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 49.7 ms</text>
+<rect x="280" y="483" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="483" width="3.9" height="13" rx="2" fill="#8a8a8a"/>
+<text x="291.9" y="494" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 109 ms</text>
+<text x="1168" y="479" fill="#111111" font-size="13" text-anchor="end">systo 2.2× faster</text>
+<text x="32" y="527" fill="#555555" font-size="13">one file changed</text>
+<rect x="280" y="512" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="512" width="6.6" height="13" rx="2" fill="#dc1f3a"/>
+<text x="294.6" y="523" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 187 ms</text>
+<rect x="280" y="531" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="531" width="18.3" height="13" rx="2" fill="#8a8a8a"/>
+<text x="306.3" y="542" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 517 ms</text>
+<text x="1168" y="527" fill="#111111" font-size="13" text-anchor="end">systo 2.8× faster</text>
+<text x="32" y="586" fill="#111111" font-size="15" font-weight="700">ui  (6 packages)</text>
+<line x1="32" y1="594" x2="1168" y2="594" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="627" fill="#555555" font-size="13">nothing changed (fully cached)</text>
+<rect x="280" y="612" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="612" width="2.0" height="13" rx="2" fill="#dc1f3a"/>
+<text x="290.0" y="623" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 44.8 ms</text>
+<rect x="280" y="631" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="631" width="7.5" height="13" rx="2" fill="#8a8a8a"/>
+<text x="295.5" y="642" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 212 ms</text>
+<text x="1168" y="627" fill="#111111" font-size="13" text-anchor="end">systo 4.7× faster</text>
+<text x="32" y="675" fill="#555555" font-size="13">one file changed</text>
+<rect x="280" y="660" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="660" width="6.7" height="13" rx="2" fill="#dc1f3a"/>
+<text x="294.7" y="671" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 190 ms</text>
+<rect x="280" y="679" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="679" width="19.6" height="13" rx="2" fill="#8a8a8a"/>
+<text x="307.6" y="690" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 552 ms</text>
+<text x="1168" y="675" fill="#111111" font-size="13" text-anchor="end">systo 2.9× faster</text>
+<text x="32" y="734" fill="#111111" font-size="15" font-weight="700">monorepo-benchmarks  (110 packages)</text>
+<line x1="32" y1="742" x2="1168" y2="742" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="775" fill="#555555" font-size="13">nothing changed (fully cached)</text>
+<rect x="280" y="760" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="760" width="38.5" height="13" rx="2" fill="#dc1f3a"/>
+<text x="326.5" y="771" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 1084 ms</text>
+<rect x="280" y="779" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="779" width="135.9" height="13" rx="2" fill="#8a8a8a"/>
+<text x="423.9" y="790" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 3832 ms</text>
+<text x="1168" y="775" fill="#111111" font-size="13" text-anchor="end">systo 3.5× faster</text>
+<text x="32" y="823" fill="#555555" font-size="13">one file changed</text>
+<rect x="280" y="808" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="808" width="46.4" height="13" rx="2" fill="#dc1f3a"/>
+<text x="334.4" y="819" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 1307 ms</text>
+<rect x="280" y="827" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="827" width="219.8" height="13" rx="2" fill="#8a8a8a"/>
+<text x="507.8" y="838" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 6195 ms</text>
+<text x="1168" y="823" fill="#111111" font-size="13" text-anchor="end">systo 4.7× faster</text>
+<text x="32" y="882" fill="#111111" font-size="15" font-weight="700">turborepo  (19 packages)</text>
+<line x1="32" y1="890" x2="1168" y2="890" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="923" fill="#555555" font-size="13">nothing changed (fully cached)</text>
+<rect x="280" y="908" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="908" width="3.7" height="13" rx="2" fill="#dc1f3a"/>
+<text x="291.7" y="919" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 105 ms</text>
+<rect x="280" y="927" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="927" width="9.2" height="13" rx="2" fill="#8a8a8a"/>
+<text x="297.2" y="938" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 259 ms</text>
+<text x="1168" y="923" fill="#111111" font-size="13" text-anchor="end">systo 2.5× faster</text>
+<text x="32" y="971" fill="#555555" font-size="13">one file changed</text>
+<rect x="280" y="956" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="956" width="9.4" height="13" rx="2" fill="#dc1f3a"/>
+<text x="297.4" y="967" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 264 ms</text>
+<rect x="280" y="975" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="975" width="35.8" height="13" rx="2" fill="#8a8a8a"/>
+<text x="323.8" y="986" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 1009 ms</text>
+<text x="1168" y="971" fill="#111111" font-size="13" text-anchor="end">systo 3.8× faster</text>
+<text x="32" y="1030" fill="#111111" font-size="15" font-weight="700">nuxt  (76 packages)</text>
+<line x1="32" y1="1038" x2="1168" y2="1038" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="1071" fill="#555555" font-size="13">nothing changed (fully cached)</text>
+<rect x="280" y="1056" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1056" width="2.0" height="13" rx="2" fill="#dc1f3a"/>
+<text x="290.0" y="1067" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 52.7 ms</text>
+<rect x="280" y="1075" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1075" width="4.2" height="13" rx="2" fill="#8a8a8a"/>
+<text x="292.2" y="1086" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 119 ms</text>
+<text x="1168" y="1071" fill="#111111" font-size="13" text-anchor="end">systo 2.3× faster</text>
+<text x="32" y="1119" fill="#555555" font-size="13">one file changed</text>
+<rect x="280" y="1104" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1104" width="6.7" height="13" rx="2" fill="#dc1f3a"/>
+<text x="294.7" y="1115" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 188 ms</text>
+<rect x="280" y="1123" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1123" width="10.7" height="13" rx="2" fill="#8a8a8a"/>
+<text x="298.7" y="1134" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 302 ms</text>
+<text x="1168" y="1119" fill="#111111" font-size="13" text-anchor="end">systo 1.6× faster</text>
+<text x="32" y="1178" fill="#111111" font-size="15" font-weight="700">astro  (619 packages)</text>
+<line x1="32" y1="1186" x2="1168" y2="1186" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="1219" fill="#555555" font-size="13">nothing changed (fully cached)</text>
+<rect x="280" y="1204" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1204" width="15.9" height="13" rx="2" fill="#dc1f3a"/>
+<text x="303.9" y="1215" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 449 ms</text>
+<rect x="280" y="1223" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1223" width="14.6" height="13" rx="2" fill="#8a8a8a"/>
+<text x="302.6" y="1234" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 412 ms</text>
+<text x="1168" y="1219" fill="#8a6d1f" font-size="13" text-anchor="end">loss 1.09×</text>
+<text x="32" y="1267" fill="#555555" font-size="13">one file changed</text>
+<rect x="280" y="1252" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1252" width="560.0" height="13" rx="2" fill="#dc1f3a"/>
+<text x="848.0" y="1263" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 15786 ms</text>
+<rect x="280" y="1271" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1271" width="495.0" height="13" rx="2" fill="#8a8a8a"/>
+<text x="783.0" y="1282" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 13954 ms</text>
+<text x="1168" y="1267" fill="#8a6d1f" font-size="13" text-anchor="end">loss 1.13×</text>
+<text x="32" y="1326" fill="#111111" font-size="15" font-weight="700">prisma  (137 packages)</text>
+<line x1="32" y1="1334" x2="1168" y2="1334" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="1367" fill="#555555" font-size="13">nothing changed (fully cached)</text>
+<rect x="280" y="1352" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1352" width="12.2" height="13" rx="2" fill="#dc1f3a"/>
+<text x="300.2" y="1363" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 345 ms</text>
+<rect x="280" y="1371" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1371" width="17.5" height="13" rx="2" fill="#8a8a8a"/>
+<text x="305.5" y="1382" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 492 ms</text>
+<text x="1168" y="1367" fill="#111111" font-size="13" text-anchor="end">systo 1.4× faster</text>
+<text x="32" y="1415" fill="#555555" font-size="13">one file changed</text>
+<rect x="280" y="1400" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1400" width="17.6" height="13" rx="2" fill="#dc1f3a"/>
+<text x="305.6" y="1411" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 496 ms</text>
+<rect x="280" y="1419" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1419" width="68.1" height="13" rx="2" fill="#8a8a8a"/>
+<text x="356.1" y="1430" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 1919 ms</text>
+<text x="1168" y="1415" fill="#111111" font-size="13" text-anchor="end">systo 3.9× faster</text>
+<text x="32" y="1474" fill="#111111" font-size="15" font-weight="700">n8n  (129 packages)</text>
+<line x1="32" y1="1482" x2="1168" y2="1482" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="1515" fill="#555555" font-size="13">nothing changed (fully cached)</text>
+<rect x="280" y="1500" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1500" width="18.8" height="13" rx="2" fill="#dc1f3a"/>
+<text x="306.8" y="1511" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 530 ms</text>
+<rect x="280" y="1519" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1519" width="45.8" height="13" rx="2" fill="#8a8a8a"/>
+<text x="333.8" y="1530" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 1291 ms</text>
+<text x="1168" y="1515" fill="#111111" font-size="13" text-anchor="end">systo 2.4× faster</text>
+<text x="32" y="1563" fill="#555555" font-size="13">one file changed</text>
+<rect x="280" y="1548" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1548" width="25.2" height="13" rx="2" fill="#dc1f3a"/>
+<text x="313.2" y="1559" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo</tspan> 711 ms</text>
+<rect x="280" y="1567" width="560" height="13" rx="2" fill="#f0f0f0"/>
+<rect x="280" y="1567" width="138.0" height="13" rx="2" fill="#8a8a8a"/>
+<text x="426.0" y="1578" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">Turborepo</tspan> 3890 ms</text>
+<text x="1168" y="1563" fill="#111111" font-size="13" text-anchor="end">systo 5.5× faster</text>
+<line x1="32" y1="1594" x2="1168" y2="1594" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="1614" fill="#555555" font-size="11">Source bench/RESULTS.md · cold runs and dry-run graph times in docs/benchmarks.md</text>
+</svg>

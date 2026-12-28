@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// bench/chart.mjs — reads bench/RESULTS.md, writes docs/images/bench.svg (no deps, deterministic).
+// bench/chart.mjs — reads bench/RESULTS.md, writes docs/images/bench-dark.svg and bench-light.svg (no deps, deterministic).
 // Numbers get refreshed after the final benchmark run (Task 6): re-run `node bench/chart.mjs`.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -7,19 +7,36 @@ import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const input = process.argv[2] ?? join(root, 'bench/RESULTS.md')
-const output = process.argv[3] ?? join(root, 'docs/images/bench.svg')
 
 const W = 1200
 const BAR_X = 280
 const BAR_W = 560
 const VERDICT_X = 1168
-const GROUND = '#0a0a0a'
-const TEXT = '#f2f2f2'
-const MUTED = '#a2a2a2'
-const TRACK = '#1a1a1a'
-const SYSTO = '#dc1f3a'
-const TURBO = '#686868'
-const LOSS = '#d1bc8c'
+const THEMES = {
+  dark: {
+    file: 'docs/images/bench-dark.svg',
+    ground: '#0a0a0a', text: '#f2f2f2', muted: '#a2a2a2', track: '#1a1a1a', line: '#1d1d1d',
+    systo: '#dc1f3a', turbo: '#686868', turboText: '#686868', loss: '#d1bc8c',
+  },
+  light: {
+    file: 'docs/images/bench-light.svg',
+    ground: '#ffffff', text: '#111111', muted: '#555555', track: '#f0f0f0', line: '#e0e0e0',
+    systo: '#dc1f3a', turbo: '#8a8a8a', turboText: '#555555', loss: '#8a6d1f',
+  },
+}
+// WCAG ratios against the ground: bar fills ≥ 3:1; text ≥ 4.5:1 (light labels too; dark keeps its look).
+const lum = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const contrast = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05) }
+for (const [name, t] of Object.entries(THEMES)) {
+  const min = (c, n) => { if (contrast(c, t.ground) < n) throw new Error(`chart: ${name} ${c} has contrast ${contrast(c, t.ground).toFixed(2)} < ${n}`) }
+  ;[t.systo, t.turbo].forEach((c) => min(c, 3))
+  ;[t.text, t.muted, t.loss].forEach((c) => min(c, 4.5))
+  if (name === 'light') [t.turboText, t.systo].forEach((c) => min(c, 4.5))
+}
 const FONT = `"IBM Plex Mono", ui-monospace, monospace`
 // [name in RESULTS.md, plain-language label in the chart]
 const METRICS = [
@@ -70,50 +87,54 @@ const FOOT = 44
 const repoH = REPO_HEAD + METRICS.length * ROW
 const H = HEAD + repos.length * repoH + (repos.length - 1) * REPO_GAP + FOOT
 
-const out = []
+function render(t) {
+  const out = []
 out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="title desc">`)
 out.push(`<title id="title">systo vs Turborepo: fully cached run and one-file change</title>`)
 out.push(`<desc id="desc">Runner overhead only: a trivial cached task, so compiler time is not included. Lower is better. Losses are labelled.</desc>`)
-out.push(`<rect width="${W}" height="${H}" fill="${GROUND}"/>`)
+out.push(`<rect width="${W}" height="${H}" fill="${t.ground}"/>`)
 out.push(`<style>text{font-family:${FONT};font-variant-numeric:tabular-nums}</style>`)
-out.push(`<text x="32" y="42" fill="${TEXT}" font-size="24" font-weight="700" letter-spacing="0.02em">Cached runs: systo vs Turborepo</text>`)
-out.push(`<text x="32" y="66" fill="${MUTED}" font-size="13">Runner overhead only: a trivial cached task, so compiler time is not included. Lower is better.</text>`)
+out.push(`<text x="32" y="42" fill="${t.text}" font-size="24" font-weight="700" letter-spacing="0.02em">Cached runs: systo vs Turborepo</text>`)
+out.push(`<text x="32" y="66" fill="${t.muted}" font-size="13">Runner overhead only: a trivial cached task, so compiler time is not included. Lower is better.</text>`)
 // legend under the subtitle, left aligned
-out.push(`<rect x="32" y="84" width="12" height="12" rx="1" fill="${SYSTO}"/><text x="50" y="95" fill="${TEXT}" font-size="12">systo</text>`)
-out.push(`<rect x="118" y="84" width="12" height="12" rx="1" fill="${TURBO}"/><text x="136" y="95" fill="${TEXT}" font-size="12">Turborepo 2.11.17</text>`)
-out.push(`<line x1="32" y1="${HEAD - 14}" x2="${W - 32}" y2="${HEAD - 14}" stroke="#1d1d1d" stroke-width="1"/>`)
+out.push(`<rect x="32" y="84" width="12" height="12" rx="1" fill="${t.systo}"/><text x="50" y="95" fill="${t.text}" font-size="12">systo</text>`)
+out.push(`<rect x="118" y="84" width="12" height="12" rx="1" fill="${t.turbo}"/><text x="136" y="95" fill="${t.text}" font-size="12">Turborepo 2.11.17</text>`)
+out.push(`<line x1="32" y1="${HEAD - 14}" x2="${W - 32}" y2="${HEAD - 14}" stroke="${t.line}" stroke-width="1"/>`)
 
 let y = HEAD
 for (const repo of repos) {
   const label = repo.packages ? `${repo.name}  (${repo.packages} packages)` : repo.name
-  out.push(`<text x="32" y="${y + 20}" fill="${TEXT}" font-size="15" font-weight="700">${esc(label)}</text>`)
-  out.push(`<line x1="32" y1="${y + 28}" x2="${W - 32}" y2="${y + 28}" stroke="#1d1d1d" stroke-width="1"/>`)
+  out.push(`<text x="32" y="${y + 20}" fill="${t.text}" font-size="15" font-weight="700">${esc(label)}</text>`)
+  out.push(`<line x1="32" y1="${y + 28}" x2="${W - 32}" y2="${y + 28}" stroke="${t.line}" stroke-width="1"/>`)
   METRICS.forEach(([key, metric], i) => {
     const r = repo.rows[key]
     const top = y + REPO_HEAD + i * ROW
-    out.push(`<text x="32" y="${top + 27}" fill="${MUTED}" font-size="13">${esc(metric)}</text>`)
+    out.push(`<text x="32" y="${top + 27}" fill="${t.muted}" font-size="13">${esc(metric)}</text>`)
     const bars = [
-      { v: r.systo, c: SYSTO, label: 'systo', ty: top + 12 },
-      { v: r.turbo, c: TURBO, label: 'Turborepo', ty: top + 31 },
+      { v: r.systo, c: t.systo, label: 'systo', ty: top + 12 },
+      { v: r.turbo, c: t.turbo, label: 'Turborepo', text: t.turboText, ty: top + 31 },
     ]
     for (const b of bars) {
       const w = px(b.v)
-      out.push(`<rect x="${BAR_X}" y="${b.ty}" width="${BAR_W}" height="13" rx="2" fill="${TRACK}"/>`)
+      out.push(`<rect x="${BAR_X}" y="${b.ty}" width="${BAR_W}" height="13" rx="2" fill="${t.track}"/>`)
       out.push(`<rect x="${BAR_X}" y="${b.ty}" width="${w.toFixed(1)}" height="13" rx="2" fill="${b.c}"/>`)
-      out.push(`<text x="${(BAR_X + w + 8).toFixed(1)}" y="${b.ty + 11}" font-size="12" fill="${TEXT}"><tspan fill="${b.c}" font-weight="700">${b.label}</tspan> ${fmt(b.v)} ms</text>`)
+      out.push(`<text x="${(BAR_X + w + 8).toFixed(1)}" y="${b.ty + 11}" font-size="12" fill="${t.text}"><tspan fill="${b.text ?? b.c}" font-weight="700">${b.label}</tspan> ${fmt(b.v)} ms</text>`)
     }
     let verdict = 'about the same'
     if (r.loss) verdict = `loss ${r.ratio}×`
     else if (r.systo < r.turbo * 0.95) verdict = `systo ${(r.turbo / r.systo).toFixed(1)}× faster`
-    const color = r.loss ? LOSS : r.systo < r.turbo * 0.95 ? TEXT : MUTED
+    const color = r.loss ? t.loss : r.systo < r.turbo * 0.95 ? t.text : t.muted
     out.push(`<text x="${VERDICT_X}" y="${top + 27}" fill="${color}" font-size="13" text-anchor="end">${esc(verdict)}</text>`)
   })
   y += repoH + REPO_GAP
 }
 
-out.push(`<line x1="32" y1="${H - FOOT + 10}" x2="${W - 32}" y2="${H - FOOT + 10}" stroke="#1d1d1d" stroke-width="1"/>`)
-out.push(`<text x="32" y="${H - 14}" fill="${MUTED}" font-size="11">Source bench/RESULTS.md · cold runs and dry-run graph times in docs/benchmarks.md</text>`)
+out.push(`<line x1="32" y1="${H - FOOT + 10}" x2="${W - 32}" y2="${H - FOOT + 10}" stroke="${t.line}" stroke-width="1"/>`)
+out.push(`<text x="32" y="${H - 14}" fill="${t.muted}" font-size="11">Source bench/RESULTS.md · cold runs and dry-run graph times in docs/benchmarks.md</text>`)
 out.push(`</svg>`)
-
-writeFileSync(output, out.join('\n') + '\n')
-console.log(`chart: ${repos.length} repos -> ${output} (${W}x${H})`)
+  return out.join('\n') + '\n'
+}
+for (const t of Object.values(THEMES)) {
+  writeFileSync(join(root, t.file), render(t))
+  console.log(`chart: ${repos.length} repos -> ${t.file} (${W}x${H})`)
+}
