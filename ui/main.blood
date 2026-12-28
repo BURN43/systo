@@ -46,7 +46,7 @@ fn initial_state(ctx: Context, scenarios: Vec<str>, inbox_box: u64, jobs_box: u6
         scenario_ix: 0,
         scenario: ctx.scenario.clone(),
         last_ids: Vec.new<u64>(),
-        status_note: "ready",
+        status_note: "bereit",
         started_ms: 0,
         elapsed_ms: 0,
         inbox_box: inbox_box,
@@ -83,7 +83,7 @@ fn test_k_ids() -> Vec<u64> {
 
 fn start_run(mut s: AppState, ids: Vec<u64>) needs { std.sys.Clock } {
     if s.running {
-        s.status_note = "a run is already in progress"
+        s.status_note = "Es läuft bereits ein Durchlauf"
         return
     }
     if ids.is_empty() { return }
@@ -102,7 +102,7 @@ fn start_run(mut s: AppState, ids: Vec<u64>) needs { std.sys.Clock } {
     s.running = true
     s.started_ms = std.time.wall_ns() / 1_000_000i64
     s.elapsed_ms = 0
-    s.status_note = "running $n step(s)..."
+    s.status_note = "läuft: $n Schritt(e)"
     let job = RunJob {
         indices: ids.clone(),
         ctx: ctx_of(s),
@@ -111,18 +111,18 @@ fn start_run(mut s: AppState, ids: Vec<u64>) needs { std.sys.Clock } {
     let sent = std.hot.with_box_mut<std.sync.Sink<RunJob>, bool>(s.jobs_box, |mut sink| sink.send(job).is_ok())
     if !sent {
         s.running = false
-        s.status_note = "worker unavailable"
+        s.status_note = "Hintergrundprozess nicht verfügbar"
     }
 }
 
 fn cycle_scenario(mut s: AppState) {
     if s.scenarios.is_empty() {
-        s.status_note = "no parity scenarios found"
+        s.status_note = "Keine Vergleichsszenarien gefunden"
         return
     }
     s.scenario_ix = (s.scenario_ix + 1u64) % s.scenarios.len()
     s.scenario = s.scenarios[s.scenario_ix].clone()
-    s.status_note = "parity scenario: ${s.scenario}"
+    s.status_note = "Vergleichsszenario: ${s.scenario}"
 }
 
 fn report_dir(root: str) -> str {
@@ -208,11 +208,11 @@ fn apply_msg(mut s: AppState, move msg: Msg) needs { std.sys.Clock } {
                 if st.status == .Fail { failed += 1 }
             }
             if report_error is .Some(err) {
-                s.status_note = "$passed passed, $failed failed · $err"
+                s.status_note = "$passed bestanden, $failed fehlgeschlagen · $err"
             } else if failed > 0 {
-                s.status_note = "$passed passed, $failed failed · wrote ui/reports/last-run.json + .html"
+                s.status_note = "$passed bestanden, $failed fehlgeschlagen · ui/reports/last-run.json + .html geschrieben"
             } else {
-                s.status_note = "all $passed passed in ${duration_label(elapsed_ms)} · wrote ui/reports/last-run.json + .html"
+                s.status_note = "alle $passed bestanden in ${duration_label(elapsed_ms)} · ui/reports/last-run.json + .html geschrieben"
             }
         }
     }
@@ -259,6 +259,53 @@ fn pop_token() -> motion.Token {
     motion.Token {
         enter: motion.Spring { duration: 0.32, bounce: 0.45 },
         exit: motion.Spring { duration: 0.2, bounce: 0.0 },
+    }
+}
+
+/// Plain-German step names shown in the native UI; reports and headless keep the technical titles.
+fn step_plain(kind: StepKind) -> str {
+    match kind {
+        .BloodCheck => "Code prüfen"
+        .BloodTest => "Tests ausführen"
+        .BloodTestK => "Tests filtern"
+        .BloodLint => "Stil prüfen"
+        .BuildClot => "Binary bauen"
+        .ExecStop => "Signal-/Prozess-Test"
+        .ExecDev => "Dev-Server-Test"
+        .ParityUnit => "Vergleichs-Harness prüfen"
+        .ParityScenario => "Vergleich mit Turborepo"
+    }
+}
+
+/// One-line explanation of what a step does and why.
+fn step_help(kind: StepKind) -> str {
+    match kind {
+        .BloodCheck => "Typprüfung: prüft alle Blood-Dateien auf Typ- und Strukturfehler."
+        .BloodTest => "Unit-Tests: führt die Testsuite des Projekts aus."
+        .BloodTestK => "Gefilterte Tests: führt nur Unit-Tests aus, deren Name den Filter enthält."
+        .BloodLint => "Code-Stil: prüft den Code auf Stil- und Qualitätsregeln."
+        .BuildClot => "Binary: baut die ausführbare Datei out/clot."
+        .ExecStop => "Aufräumen: prüft, ob laufende Prozesse beim Beenden sauber gestoppt werden."
+        .ExecDev => "Dev-Modus: prüft, ob der Entwicklungsmodus startet und sauber endet."
+        .ParityUnit => "Selbsttest: prüft die Vergleichs-Harness gegen ihre Erwartungen."
+        .ParityScenario => "Vergleich: vergleicht clot mit gespeicherten Turborepo-Ergebnissen."
+    }
+}
+
+fn step_detail(kind: StepKind, filter: str, scenario: str) -> str {
+    match kind {
+        .BloodTestK => if filter.is_empty() { step_help(kind) } else { "${step_help(kind)} Filter: ${filter}" },
+        .ParityScenario => if scenario.is_empty() { step_help(kind) } else { "${step_help(kind)} Szenario: ${scenario}" },
+        _ => step_help(kind)
+    }
+}
+
+fn status_de(s: Status) -> str {
+    match s {
+        .Pending => "offen"
+        .Running => "läuft"
+        .Pass => "bestanden"
+        .Fail => "fehlgeschlagen"
     }
 }
 
@@ -338,34 +385,35 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
         let total_roll = v.spring("count-total", total.to_f32(), motion.SETTLE)
         v.row("head", ui.Box { align: .Center, gap: 10.0 }, |mut v| {
             v.text("brand", "clot", brand_st)
-            v.text("title", "/ checks", muted_st)
+            v.text("title", "/ Prüfungen", muted_st)
             v.space()
             v.text("root", s.root, faint_st)
         })
         v.rect("head-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
         v.row("stats", ui.Box { align: .End, gap: 34.0 }, |mut v| {
-            stat_block(mut v, "stat-pass", "passed", "${roll(passed_roll)}", num_pass, micro_st)
-            stat_block(mut v, "stat-fail", "failed", "${roll(failed_roll)}", num_fail, micro_st)
-            stat_block(mut v, "stat-total", "total", "${roll(total_roll)}", num_total, micro_st)
+            stat_block(mut v, "stat-pass", "bestanden", "${roll(passed_roll)}", num_pass, micro_st)
+            stat_block(mut v, "stat-fail", "fehlgeschlagen", "${roll(failed_roll)}", num_fail, micro_st)
+            stat_block(mut v, "stat-total", "gesamt", "${roll(total_roll)}", num_total, micro_st)
             v.space()
             v.col("info", ui.Box { gap: 3.0 }, |mut v| {
-                v.text("filters", "filter · ${if s.filter.is_empty() { "(none)" } else { s.filter }}   scenario · ${if s.scenario.is_empty() { "(all)" } else { s.scenario }}", faint_st)
+                v.text("filters", "Filter · ${if s.filter.is_empty() { "(keiner)" } else { s.filter }}   Szenario · ${if s.scenario.is_empty() { "(alle)" } else { s.scenario }}", faint_st)
                 v.text("note", s.status_note, muted_st)
             })
         })
         v.row("controls", ui.Box { gap: 8.0, align: .Center }, |mut v| {
-            blood_button(mut v, "run-sel", "run selected", true, s.running, Msg.RunSelected)
-            blood_button(mut v, "run-all", "run all", false, s.running, Msg.RunAll)
-            blood_button(mut v, "rerun", "rerun", false, s.running, Msg.Rerun)
-            blood_button(mut v, "run-test-k", "run test -k", false, s.running, Msg.RunTestK)
-            blood_button(mut v, "scenario", "next scenario", false, s.running, Msg.CycleScenario)
+            blood_button(mut v, "run-sel", "markierten starten", true, s.running, Msg.RunSelected)
+            blood_button(mut v, "run-all", "alle starten", false, s.running, Msg.RunAll)
+            blood_button(mut v, "rerun", "erneut", false, s.running, Msg.Rerun)
+            blood_button(mut v, "run-test-k", "test -k starten", false, s.running, Msg.RunTestK)
+            blood_button(mut v, "scenario", "nächstes Szenario", false, s.running, Msg.CycleScenario)
         })
+        v.text("controls-help", "„markierten starten“ führt nur den links markierten Schritt aus · „alle starten“ führt alle neun Schritte nacheinander aus · „erneut“ wiederholt die letzte Auswahl.", faint_st)
         v.row("filter-row", ui.Box { gap: 10.0, align: .Center }, |mut v| {
-            v.text("filter-label", "test filter (-k)", muted_st)
-            v.field("filter", "substring for blood test -k", s.filter, ui.FieldSpec { w: .Fill, h: .Fixed(32.0) }, |move text| Msg.SetFilter { text: move text })
+            v.text("filter-label", "Testfilter (-k)", muted_st)
+            v.field("filter", "Text für blood test -k", s.filter, ui.FieldSpec { w: .Fill, h: .Fixed(32.0) }, |move text| Msg.SetFilter { text: move text })
         })
         v.row("body", ui.Box { h: .Fill, gap: 14.0, align: .Start }, |mut v| {
-            v.col("steps", ui.Box { w: .Fixed(400.0), h: .Fill, gap: 2.0, style: panel_st }, |mut v| {
+            v.col("steps", ui.Box { w: .Fixed(430.0), h: .Fill, gap: 2.0, style: panel_st }, |mut v| {
                 for i in 0..s.steps.len() {
                     let st = s.steps[i]
                     let selected = i == s.selected
@@ -395,11 +443,11 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                         color: .Some(if selected { t.text } else { t.muted }),
                     })
                     let meta_st = v.style(ui.Style { font: ui.Font.sized(11.0, mono), color: .Some(if running { run_c } else { t.subtle }) })
-                    let title = step_title(st.kind, s.filter, s.scenario)
+                    let title = step_plain(st.kind)
                     let meta = if st.status == .Pending {
-                        status_label(st.status)
+                        status_de(st.status)
                     } else {
-                        "${status_label(st.status)} · ${duration_label(st.elapsed_ms)}"
+                        "${status_de(st.status)} · ${duration_label(st.elapsed_ms)}"
                     }
                     v.row_ix(i, ui.Box { style: row_style, align: .Center, gap: 10.0 }, |mut v| {
                         v.on_click(Msg.SelectStep { ix: i })
@@ -412,19 +460,21 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
             })
             v.col("output-panel", ui.Box { h: .Fill, gap: 8.0, style: panel_st }, |mut v| {
                 let st = s.steps[s.selected]
-                let out_title = step_title(st.kind, s.filter, s.scenario)
+                let out_title = step_plain(st.kind)
                 v.row("out-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
                     v.text("out-title", out_title, title_st)
                     v.space()
-                    v.text("out-meta", "${status_label(st.status)} · ${duration_label(st.elapsed_ms)} · exit ${st.exit_code}", muted_st)
+                    v.text("out-meta", "${status_de(st.status)} · ${duration_label(st.elapsed_ms)} · Exit-Code ${st.exit_code}", muted_st)
                 })
+                v.text("out-help", step_detail(st.kind, s.filter, s.scenario), muted_st)
                 v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule_st })
                 let lines = st.output.lines()
                 let total_lines = lines.len()
                 let start = if total_lines > 400u64 { total_lines - 400u64 } else { 0u64 }
                 v.scroll("output", ui.Box { h: .Fill, gap: 2.0 }, |mut v| {
                     if total_lines == 0u64 {
-                        v.text("empty", "(no output yet)", faint_st)
+                        v.text("empty", "Noch keine Ausgabe.", faint_st)
+                        v.text("empty-help", "Wähle links einen Schritt und starte ihn mit „markierten starten“ – hier erscheint dann die Ausgabe des Befehls.", muted_st)
                     }
                     for k in start..total_lines {
                         let line = lines[k]
