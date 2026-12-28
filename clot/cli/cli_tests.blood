@@ -27,6 +27,16 @@ test "run, shorthand and flags" {
     assert spaced.cache_dir == .Some("x")
 }
 
+test "--concurrency sets the bound, default 10" {
+    assert run_opts(["build"])?.concurrency == 10
+    assert run_opts(["build", "--concurrency=3"])?.concurrency == 3
+    assert run_opts(["build", "--concurrency", "1"])?.concurrency == 1
+    assert parse_error(["build", "--concurrency=0"]).contains("at least 1")
+    assert parse_error(["build", "--concurrency=x"]).contains("--concurrency=x")
+    assert parse_error(["build", "--concurrency=50%"]).contains("not supported yet")
+    assert parse_error(["build", "--concurrency"]).contains("--concurrency")
+}
+
 test "version and help" {
     assert parse(["--version"])? == Command.Version
     assert parse(["--help"])? == Command.Help
@@ -34,7 +44,7 @@ test "version and help" {
 }
 
 test "unsupported and unknown flags are refused by name" {
-    assert parse_error(["run", "build", "--concurrency=2"]).contains("--concurrency")
+    assert parse_error(["run", "build", "--parallel"]).contains("--parallel")
     assert parse_error(["build", "--bogus"]).contains("--bogus")
     assert parse_error(["run"]).contains("task")
     assert parse_error(["build", "--dry=text"]).contains("--dry=text")

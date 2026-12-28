@@ -5,15 +5,18 @@ namespace clot.exec
 pub enum Outcome {
     /// its script ran and exited 0
     Succeeded,
-    /// its script exited non-zero, was killed, or could not be started
+    /// its script exited non-zero, was killed from outside, or could not be started
     Failed,
     /// the package has no such script; nothing ran
     NoScript,
-    /// never started: a dependency failed, or the run stopped at the first failure
+    /// never started: a dependency failed, or the run stopped at the first failure or Ctrl-C
     Skipped,
+    /// was running when the run stopped (another task failed, or Ctrl-C) and clot stopped it;
+    /// not a failure of its own (Turborepo's shutdown outcome)
+    Cancelled,
 }
 
-/// The result for `TaskGraph.nodes[i]` at index `i` of `run`'s answer.
+/// The result for `TaskGraph.nodes[i]` at index `i` of the report.
 @derive(std.Show, Copy)
 pub struct TaskResult {
     pub outcome: Outcome,
@@ -32,68 +35,217 @@ pub struct Options {
     pub command: Vec<str>,
     /// `--continue`: keep running after a failure, dependents included (Turborepo 2.x)
     pub continue_on_error: bool,
+    /// `--concurrency`: most scripts running at the same time; 0 counts as 1
+    pub concurrency: u64,
+    /// environment per node, by node index, as `NAME=value` entries replacing the whole
+    /// environment; a missing entry or `.None` inherits clot's environment
+    pub env: Vec<Option<Vec<str>>>,
 }
+
+/// Turborepo's default `--concurrency`.
+pub const DEFAULT_CONCURRENCY: u64 = 10
+
+/// What `run` answers.
+pub struct Report {
+    /// one per node, in node order
+    pub results: Vec<TaskResult>,
+    /// the signal (Ctrl-C = `Int`, or `Term`) that stopped the run
+    pub interrupted: Option<std.sys.Signal>,
+}
+
+/// How often the scheduler looks for signals while it waits for tasks.
+priv const POLL_NS: u64 = 20_000_000
 
 /// The argv prefix that runs a script with `pm` (`pnpm run`).
 pub fn script_command(pm: clot.workspace.PackageManager) -> Vec<str> {
     [pm.command(), "run"]
 }
 
-/// Runs the graph. This is the executor seam: today it runs one task at a time in graph order;
-/// a parallel executor replaces this function and keeps its contract:
-/// - a task starts only after all its dependencies finished without failing;
-/// - after a failure no new task starts, unless `continue_on_error`;
-/// - output lines are prefixed `package:task: `;
+/// clot's exit status for `r`, as Turborepo: the largest exit code of the failed tasks (1 when
+/// one has none), 0 when none failed; `128 + signal` when a signal stopped the run.
+pub fn exit_code_of(r: Report) -> u8 {
+    if r.interrupted is .Some(sig) {
+        return if sig == std.sys.Signal.Int { 130 } else { 143 }
+    }
+    let code: u8 = 0
+    for t in r.results {
+        if t.outcome == Outcome.Failed {
+            let c = t.exit_code ?? 1
+            let c1 = if c == 0 { 1 } else { c }
+            if c1 > code { code = c1 }
+        }
+    }
+    code
+}
+
+/// Runs the graph; this is the executor seam. Watches Ctrl-C and SIGTERM for the duration of
+/// the run (see `run_watched` for the contract).
+pub fn run(g: clot.graph.TaskGraph, opts: Options) -> Report needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals } fails { clot.Error } {
+    let w = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot watch for Ctrl-C: $kind" },
+    }
+    let report = run_watched(g, opts, w)
+    std.sys.Signals.close(move w) ?? ()
+    report
+}
+
+/// One finished node, from a worker to the scheduler.
+@derive(Copy)
+priv struct Done {
+    index: u64,
+    result: TaskResult,
+}
+
+/// Runs the graph with up to `opts.concurrency` scripts at once:
+/// - a task starts only after all its dependencies finished without failing; with
+///   `continue_on_error` it starts after they finished at all;
+/// - after a failure no new task starts and running ones are stopped (`Cancelled`), unless
+///   `continue_on_error`;
+/// - a signal on `w` (Ctrl-C, SIGTERM) stops the run: no new task starts, every running task's
+///   process group gets SIGTERM, then SIGKILL after `STOP_GRACE_NS`; a second signal kills at once;
+/// - output lines are prefixed `package:task: `, stdout to stdout and stderr to stderr;
 /// - the answer has one `TaskResult` per node, in node order.
-pub fn run(g: clot.graph.TaskGraph, opts: Options) -> Vec<TaskResult> needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    run_sequential(g, opts)
-}
-
-priv fn run_sequential(g: clot.graph.TaskGraph, opts: Options) -> Vec<TaskResult> needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+pub fn run_watched(g: clot.graph.TaskGraph, opts: Options, w: std.sys.SignalWatcher) -> Report needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals } {
+    let n = g.nodes.len()
     let results: Vec<TaskResult> = []
-    let stopped = false
-    for i in 0..g.nodes.len() {
-        let node = g.nodes[i].clone()
-        let blocked = false
-        for d in node.deps {
-            let o = results[d].outcome
-            if o == Outcome.Failed || o == Outcome.Skipped { blocked = true }
-        }
-        if (stopped || blocked) && !opts.continue_on_error {
-            results.push(TaskResult { outcome: .Skipped, exit_code: .None, started_at: 0, ended_at: 0 })
-            continue
-        }
-        let r = run_one(node, opts)
-        if r.outcome == Outcome.Failed { stopped = true }
-        results.push(r)
+    let waiting: Vec<u64> = []
+    for i in 0..n {
+        results.push(not_run(.Skipped))
+        waiting.push(g.nodes[i].deps.len())
     }
-    results
+    let width = std.num.max(std.num.min(opts.concurrency, n), 1)
+    let stop = std.sync.Atomic.new(RUNNING)
+    let lock = std.sync.Mutex.new(0)
+    let work: std.sync.Channel<u64> = std.sync.Channel.unbounded()
+    let done: std.sync.Channel<Done> = std.sync.Channel.unbounded()
+    let interrupted: Option<std.sys.Signal> = .None
+    scope {
+        let pool = fork {
+            std.tasks.for_n_bounded<u8>(width, width, |_k: u64| -> u8 {
+                work_loop(g, opts, work, done, stop, lock)
+                0
+            })
+        }
+        // nodes whose dependencies all finished, in the order they became ready
+        let ready: Vec<u64> = []
+        for i in 0..n {
+            if waiting[i] == 0 { ready.push(i) }
+        }
+        let next: u64 = 0
+        let running: u64 = 0
+        let stopping = false
+        while true {
+            // hand out no more than there are free workers, so a failure can stop the rest
+            while next < ready.len() && running < width {
+                let i = ready[next]
+                next += 1
+                if stopping || (!opts.continue_on_error && blocked(g.nodes[i], results)) { continue }
+                if g.nodes[i].script is .None {
+                    results[i] = not_run(.NoScript)
+                    release(g, i, mut waiting, mut ready)
+                    continue
+                }
+                let _ = work.send(i)
+                running += 1
+            }
+            if running == 0 { break }
+            match done.recv_timeout(POLL_NS) {
+                .Ok(d) => {
+                    running -= 1
+                    results[d.index] = d.result
+                    if d.result.outcome == Outcome.Failed && !opts.continue_on_error && !stopping {
+                        stopping = true
+                        stop.store(STOP_GRACEFULLY, std.sync.Ordering.Release)
+                    }
+                    release(g, d.index, mut waiting, mut ready)
+                },
+                .Err(_) => {},
+            }
+            let sig = std.sys.Signals.try_recv(w) ?? .None
+            if sig is .Some(s) {
+                if interrupted is .Some(_) {
+                    // second signal: no more grace
+                    stop.store(STOP_NOW, std.sync.Ordering.Release)
+                } else {
+                    interrupted = .Some(s)
+                    stopping = true
+                    stop.store(STOP_GRACEFULLY, std.sync.Ordering.Release)
+                    say_err(lock, "clot: received $s: stopping all tasks")
+                }
+            }
+        }
+        std.sync.Channel.close(work)
+        let _ = pool.join_ok()
+    }
+    std.sync.Channel.release(move work)
+    std.sync.Channel.release(move done)
+    let _ = std.sync.Mutex.into_inner(move lock)
+    Report { results, interrupted }
 }
 
-/// Runs one node's script (or nothing, for a no-op node).
-pub fn run_one(node: clot.graph.TaskNode, opts: Options) -> TaskResult needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    let .Some(_) = node.script else {
-        return TaskResult { outcome: .NoScript, exit_code: .None, started_at: 0, ended_at: 0 }
+/// A dependency of `node` failed or never ran.
+priv fn blocked(node: clot.graph.TaskNode, results: Vec<TaskResult>) -> bool {
+    for d in node.deps {
+        let o = results[d].outcome
+        if o == Outcome.Failed || o == Outcome.Skipped || o == Outcome.Cancelled { return true }
     }
+    false
+}
+
+/// Node `i` finished: its dependents with nothing left to wait for become ready.
+priv fn release(g: clot.graph.TaskGraph, i: u64, mut waiting: Vec<u64>, mut ready: Vec<u64>) {
+    for j in 0..g.nodes.len() {
+        if g.nodes[j].deps.contains(i) {
+            waiting[j] -= 1
+            if waiting[j] == 0 { ready.push(j) }
+        }
+    }
+}
+
+priv fn not_run(o: Outcome) -> TaskResult {
+    TaskResult { outcome: o, exit_code: .None, started_at: 0, ended_at: 0 }
+}
+
+/// One worker: takes node indices from `work` until it closes, runs them, reports to `done`.
+/// Once the run is stopping, queued nodes are answered `Skipped` without starting.
+priv fn work_loop(g: clot.graph.TaskGraph, opts: Options, work: std.sync.Channel<u64>, done: std.sync.Channel<Done>, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>) needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    while true {
+        let .Ok(i) = try work.recv() else { return }
+        let r = if stop.load(std.sync.Ordering.Acquire) != RUNNING {
+            not_run(.Skipped)
+        } else {
+            run_one(g.nodes[i], opts, opts.env.get_cloned(i) ?? .None, stop, lock)
+        }
+        let _ = done.send(Done { index: i, result: r })
+    }
+}
+
+/// Runs one node's script.
+priv fn run_one(node: clot.graph.TaskNode, opts: Options, env: Option<Vec<str>>, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>) -> TaskResult needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     let argv = opts.command.clone()
     argv.push(node.task.clone())
     let cwd = clot.workspace.join_rel(opts.root, node.dir)
     let started = std.sys.Clock.now()
-    let exit = run_prefixed(argv, cwd, .None, "${node.package}:${node.task}: ") catch {
+    let ended = run_prefixed(argv, cwd, env, "${node.package}:${node.task}: ", stop, lock) catch {
         std.sys.IoError { kind, .. } => {
-            std.sys.Stdio.eprintln("clot: ${node.id}: could not run `${std.text.join(argv, " ")}` in $cwd: $kind")
-            std.sys.Exit.Unknown
+            say_err(lock, "clot: ${node.id}: could not run `${std.text.join(argv, " ")}` in $cwd: $kind")
+            Ended { exit: .Unknown, stopped: false }
         },
     }
-    let ended = std.sys.Clock.now()
-    let code = exit_code(exit)
-    if code != 0 {
-        std.sys.Stdio.eprintln("clot: ${node.id}: `${std.text.join(argv, " ")}` exited with $code")
+    let ended_at = std.sys.Clock.now()
+    let code = exit_code(ended.exit)
+    if !ended.stopped && code != 0 {
+        say_err(lock, "clot: ${node.id}: `${std.text.join(argv, " ")}` exited with $code")
     }
     TaskResult {
-        outcome: if code == 0 { .Succeeded } else { .Failed },
+        outcome: if ended.stopped { .Cancelled } else if code == 0 { .Succeeded } else { .Failed },
         exit_code: .Some(code),
         started_at: started,
-        ended_at: ended,
+        ended_at: ended_at,
     }
+}
+
+/// One line of clot's own on stderr, never inside a task's line.
+priv fn say_err(lock: std.sync.Mutex<u8>, s: str) needs { std.sys.Stdio } {
+    lock.with { _held => std.sys.Stdio.eprintln(s) }
 }
