@@ -333,7 +333,7 @@ pub fn selected_task_names(ws: systo.workspace.Workspace, extra_tasks: Vec<str>)
 }
 
 /// The JSON fields of a task definition, as lines of `"key": value`.
-fn task_fields(name: str, single_package: bool, has_both: bool, build_outputs: Vec<str>, root_dep: bool) -> Vec<str> {
+priv fn task_fields(name: str, single_package: bool, has_both: bool, build_outputs: Vec<str>, root_dep: bool) -> Vec<str> {
     let lines: Vec<str> = []
     let root_item = if root_dep { ", \"//#$name\"" } else { "" }
     if name == "build" {
@@ -398,7 +398,7 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
         if name == "dev" || name == "start" { continue }
         let pkgs_have = false
         for p in ws.packages {
-            if p.scripts.contains(name.clone()) { pkgs_have = true }
+            if p.scripts.contains(name) { pkgs_have = true }
         }
         if pkgs_have {
             root_first.push(name.clone())
