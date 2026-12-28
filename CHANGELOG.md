@@ -33,6 +33,13 @@ pre-release.
 
 ### Fixed
 
+- **`systo init` refuses ambiguous workspaces with a path and a fix.** A
+  nameless fixture `package.json` (vite's `packages/**/__tests__/**`) or a
+  duplicate fixture name now fails with one line naming the offending path and
+  suggesting a workspace exclusion (e.g. `!**/__tests__/**` in
+  `pnpm-workspace.yaml`) or a rename, instead of a bare "package has no name".
+  pnpm negations stay exact: excluding a directory does not exclude children
+  inside it (matching pnpm/vite's lockfile).
 - **`systo init` orders package tasks after a custom root orchestrator.**
   When the root script for a task is not a recursive runner and packages also
   define that task (vuejs/core's `node scripts/build.js`), the generated

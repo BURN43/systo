@@ -136,3 +136,14 @@ test "workspace: aliases and paths" {
     assert resolve_dependency("@s/lib", "npm:@s/lib@1.0.0", "apps/web", members, true) == .None
     assert resolve_dependency("@s/lib", "npm:@s/lib@1", "apps/web", members, true) == .None
 }
+
+test "pnpm workspace: a negated directory excludes only that directory, not its children" {
+    provide { std.sys.MemFs } {
+        put("/r/package.json", "{ \"name\": \"root\", \"packageManager\": \"pnpm@10.4.1\" }")?
+        put("/r/pnpm-workspace.yaml", "packages:\n  - \"packages/**/__tests__/**\"\n  - \"!packages/a/__tests__/fixtures/pnpm\"\n")?
+        put("/r/packages/a/__tests__/fixtures/pnpm/package.json", "{ \"name\": \"excluded\" }")?
+        put("/r/packages/a/__tests__/fixtures/pnpm/nested/package.json", "{ \"name\": \"nested\" }")?
+        let ws = load("/r")?
+        assert names(ws) == ["nested"]
+    }
+}

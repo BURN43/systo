@@ -721,3 +721,36 @@ test "init orders package tasks after a non-recursive root build script (vue sha
         assert run_out.contains("playground:build") || run_err == ""
     }
 }
+
+@timeout(ms: 120000)
+test "init refuses nameless and duplicate fixture packages with a path and a fix" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-init-ambiguous")?
+        let root = t.path()
+        let r = try {
+            put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"pnpm@10.4.1\", \"scripts\": { \"build\": \"echo root\" } }")?
+            put("$root/pnpm-workspace.yaml", "packages:\n  - \"packages/*\"\n  - \"packages/**/__tests__/**\"\n")?
+            put("$root/packages/a/package.json", "{ \"name\": \"a\", \"scripts\": { \"build\": \"echo a\" } }")?
+            put("$root/packages/a/__tests__/fixtures/config/package.json", "{ \"type\": \"module\" }")?
+        }
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["init", "--print"], root)
+        let err = stderr_text()
+        let r2 = try std.sys.Fs.remove("$root/packages/a/__tests__/fixtures/config/package.json")
+        let r3 = try put("$root/packages/a/__tests__/fixtures/dup1/package.json", "{ \"name\": \"dup\" }")
+        let r4 = try put("$root/packages/a/__tests__/fixtures/dup2/package.json", "{ \"name\": \"dup\" }")
+        std.sys.Stdio.Capture.clear_stderr()
+        let code2 = systo.run.execute(["init", "--print"], root)
+        let err2 = stderr_text()
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        assert code != 0
+        assert err.contains("packages/a/__tests__/fixtures/config/package.json")
+        assert err.contains("!**/__tests__/**")
+        assert code2 != 0 && err2.contains("dup") && err2.contains("!**/__tests__/**")
+    }
+}

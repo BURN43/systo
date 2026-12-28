@@ -66,8 +66,14 @@ systo init --task format   # also include a non-common script name (repeatable)
 systo run build --config FILE
 ```
 
-It refuses repos that already have `turbo.json` or `systo.toml` ("already
-configured"). It collects scripts from the root and every package. `build`,
+It refuses repos that already have `turbo.json`, `turbo.jsonc` or `systo.toml`
+("already configured"). Workspace globs follow pnpm: a negated directory
+excludes only that directory, not its children. Ambiguous workspaces are
+refused with a one-line error naming the first offending `package.json` and a
+fix: a package without a name (vite's fixture manifests under `__tests__`)
+suggests `add "!**/__tests__/**" to pnpm-workspace.yaml` or adding a name, and
+duplicate package names name both manifests and suggest renaming or excluding
+one. It collects scripts from the root and every package. `build`,
 `test`, `lint`, `typecheck`, `check-types`, `dev` and `start` become tasks when
 present (`dev`/`start` are `cache: false, persistent: true`); other scripts are
 ignored unless named with `--task`. `build` depends on `^build`; `test`,
