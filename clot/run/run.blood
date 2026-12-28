@@ -37,7 +37,11 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
     if opts.verbosity > 0 {
         std.sys.Stdio.eprintln("clot: note: cache directory: $cache_dir")
     }
-    let g = clot.graph.build(ws, turbo, opts.tasks)?
+    let g = if opts.filters.is_empty() {
+        clot.graph.build(ws, turbo, opts.tasks)?
+    } else {
+        clot.graph.build_scoped(ws, turbo, opts.tasks, clot.filter.select(ws, opts.filters)?)?
+    }
     let info = clot.summary.RunInfo {
         id: run_id(),
         command: "clot ${std.text.join(args, " ")}",

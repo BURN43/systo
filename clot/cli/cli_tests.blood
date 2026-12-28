@@ -34,7 +34,7 @@ test "version and help" {
 }
 
 test "unsupported and unknown flags are refused by name" {
-    assert parse_error(["run", "build", "--filter=web"]).contains("--filter")
+    assert parse_error(["run", "build", "--concurrency=2"]).contains("--concurrency")
     assert parse_error(["build", "--bogus"]).contains("--bogus")
     assert parse_error(["run"]).contains("task")
     assert parse_error(["build", "--dry=text"]).contains("--dry=text")
@@ -46,4 +46,12 @@ test "-v, -vv and --verbosity set the verbosity" {
     assert run_opts(["build", "-vv"])?.verbosity == 2
     assert run_opts(["build", "--verbosity=3"])?.verbosity == 3
     assert parse_error(["build", "--verbosity=x"]).contains("--verbosity")
+}
+
+test "--filter and -F collect filters in order" {
+    let o = run_opts(["run", "build", "--filter=web", "--filter", "!docs", "-F", "lib-ui...", "-F=./apps/*"])?
+    assert o.filters == ["web", "!docs", "lib-ui...", "./apps/*"]
+    assert o.tasks == ["build"]
+    assert run_opts(["build"])?.filters.is_empty()
+    assert parse_error(["build", "--filter"]).contains("--filter")
 }

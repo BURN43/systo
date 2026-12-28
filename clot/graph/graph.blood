@@ -35,6 +35,27 @@ pub fn TaskGraph.dependents(g: TaskGraph, i: u64) -> Vec<u64> {
 /// `ws`, following `dependsOn` (`^task`, `task`, `pkg#task`). Fails on unknown tasks or
 /// packages and on cycles (the message shows the cycle).
 pub fn build(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, tasks: Vec<str>) -> TaskGraph fails { clot.Error } {
+    build_from(ws, turbo, tasks, .None)?
+}
+
+/// [[build]] for a run scoped to `scope` (package names, `//` for the root package; from
+/// `clot.filter.select`): unqualified tasks start only in those packages, as in Turborepo.
+/// `pkg#task` arguments start regardless of the scope, and their packages join it.
+/// Dependencies are followed into packages outside the scope.
+pub fn build_scoped(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, tasks: Vec<str>, scope: Vec<str>) -> TaskGraph fails { clot.Error } {
+    let s = scope.clone()
+    for t in tasks {
+        if t.contains("#") {
+            let (p, _) = split_id(t)
+            if !s.contains(p) { s.push(p) }
+        }
+    }
+    build_from(ws, turbo, tasks, .Some(s))?
+}
+
+priv fn build_from(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, tasks: Vec<str>, scope: Option<Vec<str>>) -> TaskGraph fails { clot.Error } {
+    let all = scope is .None
+    let within = scope ?? []
     let b = Builder { ws: ws.clone(), turbo: turbo.clone(), ids: [], index: Map.new(), edges: [] }
     for t in tasks {
         if t.contains("#") {
@@ -47,10 +68,16 @@ pub fn build(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, tasks: 
         } else {
             let any = false
             if definition_for(turbo, clot.workspace.ROOT_NAME, t) is .Some(_) {
-                b.add(clot.workspace.ROOT_NAME, t)?
                 any = true
+                if all || within.contains(clot.workspace.ROOT_NAME) {
+                    b.add(clot.workspace.ROOT_NAME, t)?
+                }
             }
             for p in ws.packages {
+                if !all && !within.contains(p.name) {
+                    if definition_for(turbo, p.name, t) is .Some(_) { any = true }
+                    continue
+                }
                 if definition_for(turbo, p.name, t) is .Some(_) {
                     b.add(p.name, t)?
                     any = true
