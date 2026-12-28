@@ -30,19 +30,41 @@ priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Std
         } else {
             run_tasks(opts, args, cwd)?
         },
+        .Init(opts) => {
+            systo.init.run(opts, cwd)?
+            0
+        },
+    }
+}
+
+/// The config file to use: `--config` wins over `SYSTO_CONFIG`; empty means unset.
+pub fn effective_config(cli: Option<str>) -> Option<str> needs { std.sys.Env } {
+    if cli is .Some(v) { return .Some(v.clone()) }
+    match std.sys.Env.var("SYSTO_CONFIG") {
+        .Some(v) => if v == "" { .None } else { .Some(v.clone()) },
+        .None => .None,
     }
 }
 
 pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { systo.Error } {
-    let root = match systo.v2.detect(cwd)? {
-        .V2(r) => return systo.v2.run_tasks(opts, args, r)?,
-        .V1 => systo.workspace.find_root(cwd)?,
+    let explicit = effective_config(opts.config_file)
+    let root = if explicit is .Some(_) {
+        systo.workspace.find_root(cwd)?
+    } else {
+        match systo.v2.detect(cwd)? {
+            .V2(r) => return systo.v2.run_tasks(opts, args, r)?,
+            .V1 => systo.workspace.find_root(cwd)?,
+        }
     }
     let ws = systo.workspace.load(root)?
     if !systo.inputs.in_git_repo(root)? {
         std.sys.Stdio.eprintln("systo: warning: not a git repository: inputs are the files on disk not matched by .gitignore")
     }
-    let turbo = load_turbo(root, ws, opts.verbosity)?
+    let config_abs: Option<str> = match explicit {
+        .Some(p) => .Some(std.sys.Fs.resolve(p.clone()) ?? p.clone()),
+        .None => .None,
+    }
+    let turbo = load_turbo(root, ws, opts.verbosity, config_abs.clone())?
     // the cache layer stores under this directory (relative to `root` unless absolute)
     let cache_dir = systo.config.cache_dir(opts.cache_dir, turbo)
     if opts.verbosity > 0 {
@@ -63,7 +85,7 @@ pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         exit_code: 0,
     }
     let envs = systo.env.graph(ws, g, systo.env.current()?, systo.env.settings(turbo, opts.env_mode, opts.framework_inference)?)
-    let hashes = systo.hash.graph(ws, turbo, g, envs)?
+    let hashes = systo.hash.graph(ws, turbo, g, envs, config_abs)?
     let max_bytes = systo.config.cache_max_size(turbo)?
     let plans = cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)), max_bytes)?
     let trace = opts.verbosity >= 2
@@ -177,10 +199,16 @@ pub fn cache_plans(g: systo.graph.TaskGraph, hashes: Vec<systo.hash.TaskHash>, o
 
 /// The root `turbo.json` with the package `turbo.json` files merged in (`systo.config.resolve`).
 /// Notes about ignored keys go to stderr from verbosity 1 on.
-pub fn load_turbo(root: str, ws: systo.workspace.Workspace, verbosity: u64) -> systo.config.TurboJson needs { std.sys.Fs, std.sys.Stdio } fails { systo.Error } {
-    let path = systo.workspace.join_rel(root, "turbo.json")
+pub fn load_turbo(root: str, ws: systo.workspace.Workspace, verbosity: u64, config_file: Option<str> = .None) -> systo.config.TurboJson needs { std.sys.Fs, std.sys.Stdio } fails { systo.Error } {
+    let path = match config_file {
+        .Some(f) => f,
+        .None => systo.workspace.join_rel(root, "turbo.json"),
+    }
     let .Some(text) = read_optional(path)? else {
-        fail systo.Error { message: "no turbo.json in $root" }
+        if config_file is .Some(_) {
+            fail systo.Error { message: "config file $path not found" }
+        }
+        fail systo.Error { message: "no turbo.json in $root (pass --config FILE or set SYSTO_CONFIG to use another file)" }
     }
     let notes: Vec<str> = []
     let turbo = if verbosity > 0 {

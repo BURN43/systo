@@ -43,6 +43,26 @@ pub struct RunOptions {
     pub framework_inference: bool = true,
     /// `--watch`: rerun affected tasks when input files change, until Ctrl-C
     pub watch: bool = false,
+    /// `--config`: load the root turbo.json from this file instead of `<root>/turbo.json`
+    pub config_file: Option<str> = .None,
+}
+
+/// Options of `systo init`.
+@derive(std.Eq, std.Show)
+pub struct InitOptions {
+    /// `--print`: write the suggested turbo.json to stdout, do not write a file
+    pub print: bool = false,
+    /// `--out`: write the suggestion to this file instead of `<root>/turbo.json`
+    pub out: Option<str> = .None,
+    /// `--task NAME`: include this script name even if it is not one of the common ones
+    pub extra_tasks: Vec<str> = [],
+    /// `--snapshot FILE`: record a fingerprint of every package tree into FILE
+    pub snapshot: Option<str> = .None,
+    /// `--observe FILE`: observed build snapshots (`before.json,after.json` or one report)
+    pub observe: Option<str> = .None,
+    /// `--before FILE` / `--after FILE`: the two snapshots to diff
+    pub before: Option<str> = .None,
+    pub after: Option<str> = .None,
 }
 
 @derive(std.Eq, std.Show)
@@ -50,6 +70,7 @@ pub enum Command {
     Help,
     Version,
     Run(RunOptions),
+    Init(InitOptions),
 }
 
 pub const HELP: str = """
@@ -58,6 +79,8 @@ systo: a Turborepo-compatible monorepo task runner
 Usage:
   systo run <task>... [options]
   systo <task>... [options]        (shorthand for `systo run`)
+  systo init [--print] [--out FILE] [--task NAME]... [--observe FILE]
+  systo init --snapshot FILE       record package fingerprints before/after a build
 
 Tasks are names from turbo.json (`build`) or one package's task (`web#build`).
 
@@ -88,6 +111,8 @@ Options:
   --output-logs=<mode> `full` (default), `hash-only`, `new-only`, `errors-only` or `none`;
                        overrides `outputLogs` from turbo.json
   --watch              run once, then rerun affected tasks when input files change until Ctrl-C
+  --config=<file>      load turbo.json from this file instead of <root>/turbo.json
+                       (also SYSTO_CONFIG; --config wins)
   --color, --no-color  force or suppress colored task prefixes (default: auto; honors
                        NO_COLOR, FORCE_COLOR, and disables color when stdout is not a tty)
   -v, -vv              verbose: -v prints notes (e.g. ignored turbo.json keys); -vv also
@@ -108,6 +133,11 @@ pub fn parse(args: Vec<str>) -> Command fails { systo.Error } {
     let first = args[0].clone()
     if first == "--version" || first == "-V" { return .Version }
     if first == "--help" || first == "-h" || first == "help" { return .Help }
+    if first == "init" {
+        let init_args: Vec<str> = []
+        for i in 1..args.len() { init_args.push(args[i].clone()) }
+        return parse_init(init_args)?
+    }
     let rest: Vec<str> = []
     let watch_word = first == "watch"
     if first == "run" || watch_word {
@@ -122,6 +152,15 @@ pub fn parse(args: Vec<str>) -> Command fails { systo.Error } {
         let (flag, value) = split_flag(a)
         if a == "--" {
             fail systo.Error { message: "passing arguments to scripts after `--` is not supported yet" }
+        } else if flag == "--config" {
+            if value is .Some(v) {
+                o.config_file = .Some(v)
+            } else if i + 1 < rest.len() {
+                o.config_file = .Some(rest[i + 1].clone())
+                i += 1
+            } else {
+                fail systo.Error { message: "`--config` needs a file, like `--config=turbo.compare.json`" }
+            }
         } else if flag == "--help" || flag == "-h" {
             return .Help
         } else if flag == "--summarize" {
@@ -252,6 +291,50 @@ pub fn parse(args: Vec<str>) -> Command fails { systo.Error } {
         fail systo.Error { message: "no task given: `systo run <task>...` (see `systo --help`)" }
     }
     .Run(o)
+}
+
+/// Parses the arguments after `init`.
+priv fn parse_init(args: Vec<str>) -> Command fails { systo.Error } {
+    let o = InitOptions {}
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        let (flag, value) = split_flag(a)
+        let needs_value = flag == "--out" || flag == "--task" || flag == "--snapshot" || flag == "--observe" || flag == "--before" || flag == "--after"
+        if flag == "--help" || flag == "-h" {
+            return .Help
+        } else if flag == "--print" {
+            o.print = bool_value(flag, value)?
+        } else if needs_value {
+            let v = if value is .Some(v) {
+                v
+            } else if i + 1 < args.len() {
+                i += 1
+                args[i].clone()
+            } else {
+                fail systo.Error { message: "`$flag` needs a file name" }
+            }
+            if flag == "--out" {
+                o.out = .Some(v)
+            } else if flag == "--task" {
+                o.extra_tasks.push(v)
+            } else if flag == "--snapshot" {
+                o.snapshot = .Some(v)
+            } else if flag == "--observe" {
+                o.observe = .Some(v)
+            } else if flag == "--before" {
+                o.before = .Some(v)
+            } else {
+                o.after = .Some(v)
+            }
+        } else if a.starts_with("-") {
+            fail systo.Error { message: "unknown option `$flag` for `systo init` (see `systo --help`)" }
+        } else {
+            fail systo.Error { message: "`systo init` takes no arguments: unknown `$a`" }
+        }
+        i += 1
+    }
+    .Init(o)
 }
 
 /// `("--dry", .Some("json"))` from `--dry=json`.

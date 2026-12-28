@@ -1,0 +1,429 @@
+namespace systo.init
+
+/// One file in a package snapshot: its path relative to the package, size and mtime (ns).
+@derive(std.Json, std.Eq, std.Show)
+pub struct Fingerprint {
+    pub path: str,
+    pub size: u64,
+    pub mtime: i64,
+}
+
+/// The files of one package, capped at [[MAX_FILES]] entries (sorted by path).
+@derive(std.Json, std.Eq, std.Show)
+pub struct PackageSnapshot {
+    pub name: str,
+    pub dir: str,
+    pub truncated: bool,
+    pub files: Vec<Fingerprint>,
+}
+
+/// A cheap before/after fingerprint of every workspace package tree.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Snapshot {
+    pub version: u64,
+    pub packages: Vec<PackageSnapshot>,
+}
+
+/// A report holding both snapshots (`systo init --observe file.json`).
+@derive(std.Json, std.Show)
+pub struct ObservationReport {
+    pub before: Snapshot,
+    pub after: Snapshot,
+}
+
+/// At most this many files per package are recorded (build output trees can be huge).
+pub const MAX_FILES: u64 = 20000
+
+/// Top-level directories a build typically creates; others (sources) are ignored in the diff.
+priv fn output_dirs() -> Vec<str> {
+    [".next", ".nuxt", ".output", ".svelte-kit", "build", "dist", "out", "storybook-static"]
+}
+
+/// Directories never recorded in a snapshot: dependencies, VCS and tool state.
+priv fn snapshot_skip() -> Vec<str> {
+    [".git", ".systo", ".turbo", "node_modules"]
+}
+
+fn read_text(path: str) -> str needs { std.sys.Fs } fails { systo.Error } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
+        std.Malformed { .. } => fail systo.Error { message: "$path: not valid UTF-8" },
+    }
+}
+
+fn write_text(path: str, text: str) needs { std.sys.Fs } fails { systo.Error } {
+    let parent = std.path.parent(path) ?? "."
+    std.sys.Fs.make_dir_all(parent) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot create $parent: $kind" },
+    }
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot write $path: $kind" },
+    }
+}
+
+/// Records the tree of the root package and every workspace package under `root`.
+pub fn snapshot(ws: systo.workspace.Workspace) -> Snapshot needs { std.sys.Fs, std.sys.Env } fails { systo.Error } {
+    let cache = systo.inputs.Cache.new()
+    let out: Vec<PackageSnapshot> = []
+    out.push(package_snapshot(ws, ws.root_package, mut cache)?)
+    for p in ws.packages {
+        out.push(package_snapshot(ws, p, mut cache)?)
+    }
+    out.sort_by { a, b => a.name.cmp(b.name) }
+    Snapshot { version: 1, packages: out }
+}
+
+priv fn package_snapshot(ws: systo.workspace.Workspace, p: systo.workspace.Package, mut cache: systo.inputs.Cache) -> PackageSnapshot needs { std.sys.Fs, std.sys.Env } fails { systo.Error } {
+    let abs = std.path.join(ws.root, p.dir)
+    let entries = systo.inputs.list_cached(ws.root, abs, snapshot_skip(), mut cache)?
+    let files: Vec<Fingerprint> = []
+    let truncated = false
+    for e in entries {
+        if e.kind == std.sys.FileKind.Dir { continue }
+        if files.len() >= MAX_FILES {
+            truncated = true
+            break
+        }
+        let st = std.sys.Fs.lstat(std.path.join(abs, e.path)) catch {
+            std.sys.IoError { kind: .NotFound, .. } => continue,
+            std.sys.IoError { .. } => continue,
+        }
+        files.push(Fingerprint { path: e.path.clone(), size: st.len, mtime: st.modified.ns })
+    }
+    PackageSnapshot { name: p.name.clone(), dir: p.dir.clone(), truncated, files }
+}
+
+/// Snapshot as pretty, stable-ordered JSON with a trailing newline.
+pub fn encode_snapshot(s: Snapshot) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(s, std.json.PrettyOptions { indent: 2, max_output: 0, escape_non_ascii: false }, mut out)
+    out.push_str("\n")
+    out.to_str() ?? "${std.json.encode(s)}\n"
+}
+
+pub fn decode_snapshot(text: str, path: str) -> Snapshot fails { systo.Error } {
+    let s = std.json.decode<Snapshot>(text) catch {
+        _e => fail systo.Error { message: "$path: not a snapshot file (expected JSON with \"version\" and \"packages\")" },
+    }
+    if s.version != 1 {
+        fail systo.Error { message: "$path: unsupported snapshot version ${s.version}" }
+    }
+    s
+}
+
+fn load_snapshot(path: str) -> Snapshot needs { std.sys.Fs } fails { systo.Error } {
+    decode_snapshot(read_text(path.clone())?, path)?
+}
+
+fn is_cache_path(rel: str) -> bool {
+    if rel == ".next/cache" || rel.starts_with(".next/cache/") { return true }
+    if rel == ".turbo" || rel.starts_with(".turbo/") { return true }
+    if rel == "node_modules/.cache" || rel.starts_with("node_modules/.cache/") { return true }
+    if rel == ".systo" || rel.starts_with(".systo/") { return true }
+    false
+}
+
+fn first_segment(path: str) -> str {
+    let .Ok(kv) = try std.text.split_once(path, "/") else { return path.clone() }
+    kv.before
+}
+
+/// The output globs for one changed top-level directory, or `[]` when it is not a build output.
+fn globs_for_dir(dir: str) -> Vec<str> {
+    if !output_dirs().contains(dir) { return [] }
+    if dir == ".next" { return [".next/**", "!.next/cache/**"] }
+    ["$dir/**"]
+}
+
+/// Per package name, the output globs observed from snapshot differences: every build output
+/// directory that gained or changed a file. Cache directories are ignored. Packages that
+/// changed nothing are absent; callers fill in `[]`.
+pub fn diff_outputs(before: Snapshot, after: Snapshot) -> Map<str, Vec<str>> {
+    let result: Map<str, Vec<str>> = Map.new()
+    for pa in after.packages {
+        let old_files: Map<str, Fingerprint> = Map.new()
+        for pb in before.packages {
+            if pb.name == pa.name {
+                for f in pb.files { old_files.insert(f.path.clone(), f.clone()) }
+            }
+        }
+        let now: Map<str, Fingerprint> = Map.new()
+        for f in pa.files { now.insert(f.path.clone(), f.clone()) }
+        let changed: Set<str> = Set.new()
+        for k in now.keys_view() {
+            let f = now.get(k) ?? Fingerprint { path: k.clone(), size: 0, mtime: 0 }
+            if is_cache_path(f.path.clone()) { continue }
+            let differs = match old_files.lookup(f.path.clone()) {
+                .Some(o) => o.size != f.size || o.mtime != f.mtime,
+                .None => true,
+            }
+            if differs { changed.insert(first_segment(f.path.clone())) }
+        }
+        // deleted files also mark their top-level directory as changed
+        for k in old_files.keys_view() {
+            if !now.contains(k) && !is_cache_path(k.clone()) { changed.insert(first_segment(k.clone())) }
+        }
+        let dirs: Vec<str> = []
+        for d in changed.items_view() { dirs.push(d.clone()) }
+        dirs.sort()
+        let globs: Vec<str> = []
+        for d in dirs {
+            for g in globs_for_dir(d) {
+                if !globs.contains(g) { globs.push(g.clone()) }
+            }
+        }
+        if !globs.is_empty() { result.insert(pa.name.clone(), globs) }
+    }
+    result
+}
+
+/// Loads the observed snapshots from `--before`/`--after`, `--observe A,B`, or a single report
+/// file with `before` and `after`.
+fn load_observation(opts: systo.cli.InitOptions) -> Option<(Snapshot, Snapshot)> needs { std.sys.Fs } fails { systo.Error } {
+    if opts.before.is_some() || opts.after.is_some() {
+        let .Some(bp) = opts.before.clone() else {
+            fail systo.Error { message: "`--before` and `--after` must be given together" }
+        }
+        let .Some(ap) = opts.after.clone() else {
+            fail systo.Error { message: "`--before` and `--after` must be given together" }
+        }
+        return .Some((load_snapshot(bp)?, load_snapshot(ap)?))
+    }
+    let .Some(obs) = opts.observe.clone() else { return .None }
+    if obs.contains(",") {
+        let .Ok(kv) = try std.text.split_once(obs.clone(), ",") else {
+            fail systo.Error { message: "`--observe=$obs`: expected `before.json,after.json`" }
+        }
+        if kv.before == "" || kv.after == "" {
+            fail systo.Error { message: "`--observe=$obs`: expected `before.json,after.json`" }
+        }
+        return .Some((load_snapshot(kv.before.clone())?, load_snapshot(kv.after.clone())?))
+    }
+    let text = read_text(obs.clone())?
+    let report = std.json.decode<ObservationReport>(text) catch {
+        _e => fail systo.Error { message: "$obs: expected a snapshot report with \"before\" and \"after\", or pass `--observe before.json,after.json`" },
+    }
+    .Some((report.before, report.after))
+}
+
+/// Framework guess for a package (or package override globs from observation).
+fn framework_of(p: systo.workspace.Package) -> str {
+    let deps = p.external_deps.clone()
+    let slug = systo.env.detect_slug(deps.clone()) ?? ""
+    if slug == "astro" || slug == "vite" || slug == "remix" || slug == "sveltekit" || slug == "nuxtjs" || slug == "nextjs" || slug == "expo" {
+        return slug
+    }
+    if deps.contains("react-native") { return "react-native" }
+    if deps.contains("@react-router/dev") || deps.contains("react-router") { return "react-router" }
+    if deps.contains("tsup") || deps.contains("@nestjs/core") || deps.contains("@nestjs/cli") || deps.contains("typescript") { return "tsc" }
+    ""
+}
+
+fn framework_outputs(fw: str) -> Vec<str> {
+    if fw == "nextjs" { return [".next/**", "!.next/cache/**"] }
+    if fw == "sveltekit" { return [".svelte-kit/**", "build/**"] }
+    if fw == "nuxtjs" { return [".output/**"] }
+    if fw == "remix" || fw == "react-router" { return ["build/**"] }
+    if fw == "vite" || fw == "astro" || fw == "tsc" { return ["dist/**"] }
+    []
+}
+
+fn package_outputs(p: systo.workspace.Package) -> Vec<str> {
+    framework_outputs(framework_of(p))
+}
+
+fn set_key(globs: Vec<str>) -> str {
+    let s = globs.clone()
+    s.sort()
+    std.text.join(s, "\u{0}")
+}
+
+/// Chooses the default outputs (most common per-package set; ties keep the first by package
+/// name) and the per-package overrides that differ from it.
+fn split_outputs(per_pkg: Map<str, Vec<str>>, names: Vec<str>) -> (Vec<str>, Vec<(str, Vec<str>)>) {
+    let counts: Map<str, u64> = Map.new()
+    let sets: Map<str, Vec<str>> = Map.new()
+    for name in names {
+        let globs = per_pkg.get_cloned(name) ?? []
+        let key = set_key(globs.clone())
+        counts.insert(key.clone(), (counts.get_cloned(key.clone()) ?? 0) + 1)
+        sets.insert(key, globs)
+    }
+    let best_key = ""
+    let best_count: u64 = 0
+    for name in names {
+        let key = set_key(per_pkg.get_cloned(name) ?? [])
+        let c = counts.get_cloned(key.clone()) ?? 0
+        if c > best_count || (c == best_count && best_count > 0 && key.cmp(best_key.clone()) is .Less) {
+            best_count = c
+            best_key = key
+        }
+    }
+    let default = sets.get_cloned(best_key.clone()) ?? []
+    let default_key = set_key(default.clone())
+    let overrides: Vec<(str, Vec<str>)> = []
+    for name in names {
+        let globs = per_pkg.get_cloned(name) ?? []
+        if set_key(globs.clone()) != default_key {
+            overrides.push((name.clone(), globs))
+        }
+    }
+    (default, overrides)
+}
+
+fn json_str(s: str) -> str {
+    std.json.encode(s)
+}
+
+fn json_str_list(items: Vec<str>) -> str {
+    let quoted: Vec<str> = []
+    for it in items { quoted.push(json_str(it.clone())) }
+    "[${std.text.join(quoted, ", ")}]"
+}
+
+/// Renders a `turbo.json` for `ws`. `observed` maps package names to the output globs seen in
+/// a baseline build; without it, frameworks inferred from dependencies decide `build` outputs.
+pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: Option<Map<str, Vec<str>>>) -> str fails { systo.Error } {
+    let has_both = false
+    if ws.root_package.scripts.contains("build") && ws.root_package.scripts.contains("test") { has_both = true }
+    for p in ws.packages {
+        if p.scripts.contains("build") && p.scripts.contains("test") { has_both = true }
+    }
+    let common = ["build", "test", "lint", "typecheck", "check-types", "dev", "start"]
+    let tasks: Vec<str> = []
+    for name in common {
+        let present = ws.root_package.scripts.contains(name)
+        for p in ws.packages {
+            if p.scripts.contains(name) { present = true }
+        }
+        if present { tasks.push(name.clone()) }
+    }
+    for name in extra_tasks {
+        if !tasks.contains(name) { tasks.push(name.clone()) }
+    }
+    if tasks.is_empty() {
+        fail systo.Error { message: "no package scripts to configure: none of build, test, lint, typecheck, check-types, dev or start was found; pass `--task NAME` to include another script" }
+    }
+
+    let build_names: Vec<str> = []
+    for p in ws.packages {
+        if p.scripts.contains("build") { build_names.push(p.name.clone()) }
+    }
+    let per_pkg: Map<str, Vec<str>> = Map.new()
+    let default_outputs: Vec<str> = []
+    if observed is .Some(obs) {
+        for name in build_names {
+            per_pkg.insert(name.clone(), obs.get_cloned(name.clone()) ?? [])
+        }
+        let (d, _) = split_outputs(per_pkg, build_names)
+        default_outputs = d
+    } else {
+        for p in ws.packages {
+            if !p.scripts.contains("build") { continue }
+            let globs = package_outputs(p)
+            per_pkg.insert(p.name.clone(), globs.clone())
+            let key = set_key(globs.clone())
+            let union_key = set_key(default_outputs)
+            if key != union_key {
+                for g in globs {
+                    if !default_outputs.contains(g) { default_outputs.push(g.clone()) }
+                }
+            }
+        }
+    }
+    let mut_default = default_outputs
+    let overrides: Vec<(str, Vec<str>)> = []
+    let default_key = set_key(mut_default.clone())
+    if observed is .Some(_) {
+        for name in build_names {
+            let globs = per_pkg.get_cloned(name.clone()) ?? []
+            if set_key(globs.clone()) != default_key { overrides.push((name.clone(), globs)) }
+        }
+    } else {
+        for name in build_names {
+            let globs = per_pkg.get_cloned(name.clone()) ?? []
+            if !globs.is_empty() && set_key(globs.clone()) != default_key {
+                overrides.push((name.clone(), globs))
+            }
+        }
+    }
+    overrides.sort_by { a, b => a.0.cmp(b.0) }
+
+    let out = ""
+    out.push("{\n")
+    out.push("  \"$$schema\": \"https://turbo.build/schema.json\",\n")
+    out.push("  \"tasks\": {\n")
+    let entries: Vec<str> = []
+    let outputs_json = json_str_list(mut_default.clone())
+    for name in tasks {
+        let lines: Vec<str> = []
+        if name == "build" {
+            lines.push("\"dependsOn\": [\"^build\"]")
+            if !mut_default.is_empty() { lines.push("\"outputs\": $outputs_json") }
+        } else if name == "test" {
+            if has_both {
+                lines.push("\"dependsOn\": [\"^build\", \"build\"]")
+            } else {
+                lines.push("\"dependsOn\": [\"^build\"]")
+            }
+        } else if name == "lint" || name == "typecheck" || name == "check-types" {
+            lines.push("\"dependsOn\": [\"^build\"]")
+        } else if name == "dev" || name == "start" {
+            lines.push("\"cache\": false")
+            lines.push("\"persistent\": true")
+        } else {
+            lines.push("\"dependsOn\": [\"^$name\"]")
+        }
+        let sep = if lines.len() > 1 { ",\n      " } else { "" }
+        entries.push("    \"$name\": {\n      ${std.text.join(lines, sep)}\n    }")
+    }
+    for o in overrides {
+        entries.push("    \"${o.0}#build\": {\n      \"outputs\": ${json_str_list(o.1)}\n    }")
+    }
+    out.push(std.text.join(entries, ",\n"))
+    out.push("\n  }\n}\n")
+    out
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } fails { systo.Error } {
+    std.sys.Fs.exists(path) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
+    }
+}
+
+/// Runs `systo init`.
+pub fn run(opts: systo.cli.InitOptions, cwd: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { systo.Error } {
+    let root = systo.workspace.find_root(cwd)?
+    if exists(systo.workspace.join_rel(root, "turbo.json"))? || exists(systo.workspace.join_rel(root, "systo.toml"))? {
+        fail systo.Error { message: "already configured: $root has a turbo.json or systo.toml; remove it before running `systo init`" }
+    }
+    let ws = systo.workspace.load(root)?
+    if opts.snapshot is .Some(out_path) {
+        let snap = snapshot(ws)?
+        write_text(out_path, encode_snapshot(snap))?
+        return true
+    }
+    let observed: Option<Map<str, Vec<str>>> = .None
+    let pair = load_observation(opts)?
+    if pair is .Some(p) {
+        observed = .Some(diff_outputs(p.0, p.1))
+    }
+    let json = generate(ws, opts.extra_tasks, observed)?
+    if opts.print {
+        std.sys.Stdio.write_out(json) catch {
+            std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot write to stdout: $kind" },
+        }
+    } else if opts.out is .Some(path) {
+        write_text(path.clone(), json)?
+        std.sys.Stdio.write_out("wrote $path\n") catch {
+            std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot write to stdout: $kind" },
+        }
+    } else {
+        let path = systo.workspace.join_rel(root, "turbo.json")
+        write_text(path.clone(), json)?
+        std.sys.Stdio.write_out("wrote $path\n") catch {
+            std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot write to stdout: $kind" },
+        }
+    }
+    true
+}

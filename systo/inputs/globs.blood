@@ -12,10 +12,10 @@ namespace systo.inputs
 /// package. A glob naming a directory takes everything below it. Paths outside `dir` are answered
 /// with `../`. `skip` are directories relative to `dir` the default listing leaves out.
 /// `select`, sharing the repository walk and git index reads with the other packages of one run.
-pub fn select_cached(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { systo.Error } {
+pub fn select_cached(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>, mut cache: Cache, turbo_source: str = "") -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { systo.Error } {
     let globs = inputs ?? []
     if globs.is_empty() {
-        return with_config_files(dir, list_cached(root, dir, skip, mut cache)?)?
+        return with_config_files(dir, list_cached(root, dir, skip, mut cache)?, turbo_source)?
     }
     let includes: Vec<str> = []
     let excludes: Vec<str> = []
@@ -33,9 +33,9 @@ pub fn select_cached(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<st
     if !with_default {
         let out = walk_globs(dir, includes, excludes, never, true)?
         for e in sparse_matches_cached(root, dir, includes, excludes, mut cache)? { out.push(e.clone()) }
-        return with_config_files(dir, out)?
+        return with_config_files(dir, out, turbo_source)?
     }
-    let found = with_config_files(dir, list_cached(root, dir, skip, mut cache)?)?
+    let found = with_config_files(dir, list_cached(root, dir, skip, mut cache)?, turbo_source)?
     for e in walk_globs(dir, includes, [], never, true)? {
         found.push(e.clone())
     }

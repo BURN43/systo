@@ -146,7 +146,7 @@ priv fn files_cached(dir: str, entries: Vec<systo.inputs.Entry>, mut cache: Map<
         if e.index != "" {
             hashes.push(.Some(index_hash(e.index)))
         } else {
-            let full = std.path.join(dir, e.path)
+            let full = if e.source != "" { e.source.clone() } else { std.path.join(dir, e.path) }
             let key = file_cache_key(full, e.kind)
             if cache.lookup(key) is .Some(hash) {
                 hashes.push(.Some(hash))
@@ -213,7 +213,8 @@ pub struct TaskHash {
 /// environment (`systo.env.graph`), whose `hash_part` is hashed. Each package's files are listed
 /// and hashed once. No-op tasks (no script) are hashed too: their files feed their
 /// dependents' hashes, as in Turborepo.
-pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: systo.graph.TaskGraph, env: Vec<systo.env.TaskEnv>) -> Vec<TaskHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
+pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: systo.graph.TaskGraph, env: Vec<systo.env.TaskEnv>, config_file: Option<str> = .None) -> Vec<TaskHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
+    let cfg: str = config_file ?? ""
     let lock = systo.lockfile.load(ws.root, ws.package_manager)?
     let cache: Map<str, str> = Map.new()
     let icache = systo.inputs.Cache.new()
@@ -226,7 +227,8 @@ pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: sy
         // tasks of one package with the same `inputs` and `outputs` share their listing
         let key = "${n.dir}\u{0}${std.text.join(n.definition.inputs ?? [], "\u{0}")}\u{0}${n.definition.inputs.is_some()}\u{0}${std.text.join(n.definition.outputs ?? [], "\u{0}")}"
         if !by_dir.contains(key) {
-            by_dir.insert(key.clone(), task_files_cached(ws, n.dir, n.definition.inputs, n.definition.outputs, mut cache, mut icache)?)
+            let src: str = if n.dir == "" { cfg } else { "" }
+            by_dir.insert(key.clone(), task_files_cached(ws, n.dir, n.definition.inputs, n.definition.outputs, mut cache, mut icache, src)?)
         }
         if !external.contains(n.dir) {
             external.insert(n.dir.clone(), external_deps_part(lock, n.dir))
@@ -502,10 +504,10 @@ priv fn package_files_cached(ws: systo.workspace.Workspace, dir: str, mut cache:
     task_files_cached(ws, dir, .None, .None, mut cache, mut icache)?
 }
 
-priv fn task_files_cached(ws: systo.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, mut cache: Map<str, str>, mut icache: systo.inputs.Cache) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
+priv fn task_files_cached(ws: systo.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, mut cache: Map<str, str>, mut icache: systo.inputs.Cache, config_file: str = "") -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
     let skip: Vec<str> = [".systo"]
     let abs = systo.workspace.join_rel(ws.root, dir)
-    let mut_entries = systo.inputs.select_cached(ws.root, abs, inputs, skip, mut icache)?
+    let mut_entries = systo.inputs.select_cached(ws.root, abs, inputs, skip, mut icache, config_file)?
     let entries = if inputs is .Some(_) {
         if outputs is .Some(outs) { systo.inputs.add_tracked_outputs_cached(ws.root, abs, outs, mut_entries, mut icache)? } else { mut_entries }
     } else { mut_entries }
