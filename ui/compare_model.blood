@@ -427,3 +427,50 @@ pub fn task_rows(tasks: Vec<str>, max_w: f32) -> Vec<Vec<u64>> {
     if !cur.is_empty() { rows.push(cur) }
     rows
 }
+
+priv fn hex_val(b: u8) -> i32 {
+    if b >= 48u8 && b <= 57u8 { return (b - 48u8).to_i32() }
+    if b >= 97u8 && b <= 102u8 { return (b - 87u8).to_i32() }
+    if b >= 65u8 && b <= 70u8 { return (b - 55u8).to_i32() }
+    -1i32
+}
+
+/// Turns what a person pastes or a picker returns into a plain folder path: trims, drops
+/// surrounding quotes, decodes `file://` URLs, undoes shell escapes (`Acme\ App`), expands `~`
+/// and drops a trailing slash. Web URLs are returned unchanged for the clone flow.
+pub fn normalize_folder_input(raw: str, home: str) -> str {
+    let p = raw.trim().clone()
+    if p.len() >= 2u64 {
+        let first = p.byte(0u64)
+        let last = p.byte(p.len() - 1u64)
+        if (first == 39u8 || first == 34u8) && first == last { p = p[1u64..p.len() - 1u64].trim().clone() }
+    }
+    if p.starts_with("file://") {
+        let rest = p[7u64..p.len()].clone()
+        let out = std.bytes.Bytes.new()
+        let i = 0u64
+        while i < rest.len() {
+            let b = rest.byte(i)
+            if b == 37u8 && i + 2u64 < rest.len() {
+                let hi = hex_val(rest.byte(i + 1u64))
+                let lo = hex_val(rest.byte(i + 2u64))
+                if hi >= 0i32 && lo >= 0i32 {
+                    out.push_byte((hi * 16i32 + lo).to_u8())
+                    i += 3u64
+                    continue
+                }
+            }
+            out.push_byte(b)
+            i += 1u64
+        }
+        p = std.text.from_utf8_lossy(out.view_of())
+    } else if looks_like_url(p) {
+        return p
+    } else if p.contains("\\ ") {
+        p = p.replace("\\ ", " ")
+    }
+    if p == "~" && !home.is_empty() { p = home.clone() }
+    else if p.starts_with("~/") && !home.is_empty() { p = "${home}/${p[2u64..p.len()].clone()}" }
+    while p.len() > 1u64 && p.ends_with("/") { p = p[0u64..p.len() - 1u64].clone() }
+    p
+}

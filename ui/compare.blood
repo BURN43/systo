@@ -484,7 +484,8 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Proce
     s.compare.turbo_consent_repo = ""
     s.compare.turbo_repo_bin = ""
     refresh_turbo(mut s.compare)
-    let p = s.compare.path.trim().clone()
+    let home = std.sys.Env.var("HOME") ?? ""
+    let p = normalize_folder_input(s.compare.path, home)
     s.compare.path = p.clone()
     s.compare.details_open = false
     if looks_like_url(p) {
@@ -508,7 +509,7 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Proce
         s.compare.tasks = Vec.new<str>()
         s.compare.no_runner = false
         s.compare.single_app = false
-        s.compare.repo_error = info.error
+        s.compare.repo_error = if p.is_empty() { info.error.clone() } else { "${info.error} (${short_path(p, home)})" }
         s.compare.note = ""
         return
     }

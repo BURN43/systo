@@ -1657,3 +1657,17 @@ test "single-app result wording is honest and the note renders" {
     assert scene2.rect_of(result.child("measure-hero").child("measure-verdict")) is .Some(_)
     assert scene2.rect_of(result.child("measure-actions").child("save-config")) is .Some(_)
 }
+
+test "folder input is normalized: quotes, shell escapes, file URLs, ~ and trailing slash" {
+    let home = "/Users/alex"
+    assert normalize_folder_input("  /Users/alex/code/Acme App  ", home) == "/Users/alex/code/Acme App"
+    assert normalize_folder_input("'/Users/alex/code/Acme App'", home) == "/Users/alex/code/Acme App"
+    assert normalize_folder_input("\"/Users/alex/code/Acme App\"", home) == "/Users/alex/code/Acme App"
+    assert normalize_folder_input("/Users/alex/code/Acme\\ App", home) == "/Users/alex/code/Acme App"
+    assert normalize_folder_input("file:///Users/alex/code/Acme%20App/", home) == "/Users/alex/code/Acme App"
+    assert normalize_folder_input("~/code/Acme App/", home) == "/Users/alex/code/Acme App"
+    assert normalize_folder_input("~", home) == "/Users/alex"
+    assert normalize_folder_input("/", home) == "/"
+    assert normalize_folder_input("https://github.com/a/b", home) == "https://github.com/a/b"
+    assert normalize_folder_input("", home) == ""
+}
