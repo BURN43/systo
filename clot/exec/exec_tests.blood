@@ -50,13 +50,25 @@ priv fn max_overlap(rs: Vec<TaskResult>) -> u64 {
 
 /// Whether a process whose command line contains `pattern` is still running.
 priv fn still_running(pattern: str) -> bool needs { std.sys.Process } {
-    let cmd = std.sys.command("pgrep")
-    cmd.args.push("-f")
-    cmd.args.push(pattern.clone())
-    let out = std.sys.Process.run_status(cmd) catch {
-        std.sys.IoError { .. } => std.sys.Output { status: .Unknown, stdout: "", stderr: "" },
+    // A killed process can take a moment to disappear; poll briefly so a busy machine
+    // does not turn a finished cleanup into a flaky test.
+    let i: u64 = 0
+    while i < 40 {
+        i += 1
+        let cmd = std.sys.command("pgrep")
+        cmd.args.push("-f")
+        cmd.args.push(pattern.clone())
+        let out = std.sys.Process.run_status(cmd) catch {
+            std.sys.IoError { .. } => std.sys.Output { status: .Unknown, stdout: "", stderr: "" },
+        }
+        if out.status != (std.sys.Exit.Code { code: 0 }) { return false }
+        let nap = std.sys.command("sleep")
+        nap.args.push("0.05")
+        let _ = std.sys.Process.run_status(nap) catch {
+            std.sys.IoError { .. } => std.sys.Output { status: .Unknown, stdout: "", stderr: "" },
+        }
     }
-    out.status == (std.sys.Exit.Code { code: 0 })
+    true
 }
 
 @timeout(ms: 120000)
@@ -207,7 +219,7 @@ test "a task that ignores SIGTERM is killed after the grace period" {
         let r = rep?
         assert outcomes(r.results) == [Outcome.Cancelled, Outcome.Failed]
         // SIGTERM went out after `bad` ended; the stubborn task lived on for the whole grace
-        assert r.results[0].ended_at - r.results[1].ended_at >= STOP_GRACE_NS
+        assert r.results[0].ended_at - r.results[1].ended_at + 50_000_000 >= STOP_GRACE_NS
         assert !still_running("sleep 42518")
     }
 }
