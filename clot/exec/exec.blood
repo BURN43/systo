@@ -50,6 +50,8 @@ pub struct Options {
     pub color: bool = false,
     /// `-vv`: trace task start/end, outputs collected and pruned entries to stderr
     pub trace: bool = false,
+    /// internal conformance hook: record scheduler decisions on stderr
+    pub trace_schedule: bool = false,
 }
 
 /// Turborepo's default `--concurrency`.
@@ -156,12 +158,16 @@ pub fn run_watched(g: clot.graph.TaskGraph, opts: Options, w: std.sys.SignalWatc
             while next < ready.len() && running < width {
                 let i = ready[next]
                 next += 1
-                if stopping || (!opts.continue_on_error && blocked(g.nodes[i], results)) { continue }
+                if stopping || (!opts.continue_on_error && blocked(g.nodes[i], results)) {
+                    if opts.trace_schedule && !stopping { sched_trace(lock, g.nodes[i].id, "skip") }
+                    continue
+                }
                 if g.nodes[i].script is .None {
                     results[i] = not_run(.NoScript)
                     release(g, i, mut waiting, mut ready)
                     continue
                 }
+                if opts.trace_schedule { sched_trace(lock, g.nodes[i].id, "start") }
                 let _ = work.send(i)
                 running += 1
             }
@@ -170,6 +176,16 @@ pub fn run_watched(g: clot.graph.TaskGraph, opts: Options, w: std.sys.SignalWatc
                 .Ok(d) => {
                     running -= 1
                     results[d.index] = d.result
+                    if opts.trace_schedule {
+                        let ev = match d.result.outcome {
+                            .Succeeded => "ok",
+                            .Failed => "failed",
+                            .Cancelled => "cancelled",
+                            .Skipped => "cancelled",
+                            .NoScript => "ok",
+                        }
+                        sched_trace(lock, g.nodes[d.index].id, ev)
+                    }
                     if d.result.outcome == Outcome.Failed && !opts.continue_on_error && !stopping {
                         stopping = true
                         stop.store(STOP_GRACEFULLY, std.sync.Ordering.Release)
@@ -332,6 +348,11 @@ priv fn outcome_name(o: Outcome) -> str {
 /// One `-vv` trace line on stderr, serialized with task output.
 priv fn trace(lock: std.sync.Mutex<u8>, id: str, msg: str) needs { std.sys.Stdio } {
     say_err(lock, "clot: trace: $id: $msg")
+}
+
+/// One scheduler decision line for the model conformance tests.
+priv fn sched_trace(lock: std.sync.Mutex<u8>, id: str, msg: str) needs { std.sys.Stdio } {
+    say_err(lock, "clot: sched: $id: $msg")
 }
 
 /// Restores `node` from the cache: answers true when it did (the hit line and the replay are
