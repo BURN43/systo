@@ -15,8 +15,7 @@ Prebuilt binaries:
 Intel Macs and Windows have no prebuilt binary.
 
 Windows: use WSL (Windows Subsystem for Linux) and install the Linux binary there
-with any method below. `npx systo` in native PowerShell or cmd does not work yet
-(no Windows package). A native Windows build is experimental and planned.
+with any method below. A native Windows build is experimental and planned.
 
 ## systo Compare (macOS app, beta)
 
@@ -36,26 +35,20 @@ A native app that compares systo with Turborepo on a monorepo, for macOS arm64
 The app is macOS-only in this beta. Linux and Windows builds are planned; on
 those systems use the `systo` command line.
 
-## npm (JavaScript projects)
+## npm (JavaScript projects) — not published yet (planned)
 
-```sh
-npm install --save-dev systo
-npx systo build
-```
-
-The package is `systo`; the command is `systo`. It needs no install
-scripts and no network access beyond the registry. See
+An npm package named `systo` is planned after the beta. It will need no
+install scripts and no network access beyond the registry. See
 [npm/systo/README.md](../npm/systo/README.md).
 
 ## Homebrew (macOS and Linux)
 
 ```sh
-brew tap BURN43/tap
-brew install systo
+brew install BURN43/tap/systo
 ```
 
-The formula lives in the tag repository `BURN43/homebrew-tap` (not created
-yet). It is generated from the release's `SHA256SUMS`; Homebrew accepts
+The formula lives in the tag repository `BURN43/homebrew-tap`, which will
+exist at release. It is generated from the release's `SHA256SUMS`; Homebrew accepts
 `systo-macos-arm64`, `systo-linux-x64` and `systo-linux-arm64` and runs on
 macOS arm64 and Linux. Intel Macs have no prebuilt binary.
 
@@ -86,5 +79,5 @@ chmod +x systo-linux-x64 && mv systo-linux-x64 ~/.local/bin/systo
 
 On macOS, a binary downloaded with a browser gets a quarantine flag and
 Gatekeeper refuses it (the binary is ad-hoc signed, not notarized). Remove the
-flag with `xattr -d com.apple.quarantine systo-macos-arm64`. npm and
+flag with `xattr -d com.apple.quarantine systo-macos-arm64`. Homebrew and
 `install.sh` (curl) don't set the flag.

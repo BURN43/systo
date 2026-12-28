@@ -10,7 +10,6 @@ it works in repos with no task runner at all.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/BURN43/systo/actions/workflows/ci.yml/badge.svg)](https://github.com/BURN43/systo/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/systo.svg)](https://www.npmjs.com/package/systo)
 [![Release](https://img.shields.io/github/v/release/BURN43/systo.svg)](https://github.com/BURN43/systo/releases)
 
 </div>
@@ -18,13 +17,12 @@ it works in repos with no task runner at all.
 ![systo Compare measuring react-router: today's build 7.8 s, systo first run 6.7 s, cached 23 ms](docs/images/systo-hero.gif)
 
 ```sh
-brew tap BURN43/tap && brew install systo
-npm install --save-dev systo && npx systo build
+brew install BURN43/tap/systo
 curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh
 ```
 
-Already have a `turbo.json`? Swap `turbo` for `systo`: `npx systo run build`.
-No task runner yet? `npx systo init` suggests a `turbo.json`.
+Already have a `turbo.json`? Swap `turbo` for `systo`: `systo run build`.
+No task runner yet? `systo init` suggests a `turbo.json`.
 
 ## Why systo
 
@@ -67,10 +65,10 @@ No task runner yet? `npx systo init` suggests a `turbo.json`.
 
 Prebuilt binaries are on the
 [GitHub Releases page](https://github.com/BURN43/systo/releases) together with
-`SHA256SUMS`. The three lines above are Homebrew, npm and the install script
+`SHA256SUMS`. The two lines above are Homebrew and the install script
 (checksum-verified, installs to `~/.local/bin/systo`); options, manual installs
 and the **systo Compare** app (macOS, beta) are in
-[docs/installing.md](docs/installing.md).
+[docs/installing.md](docs/installing.md). npm package: coming after the beta.
 
 ## Quick start
 
@@ -79,12 +77,12 @@ and the **systo Compare** app (macOS, beta) are in
 systo reads your existing `turbo.json`, so trying it means swapping one command:
 
 ```sh
-npx systo build          # or: systo run build
+systo run build
 systo run lint test --filter=web...
 systo run build --config other.json   # use another config file (also SYSTO_CONFIG)
 ```
 
-No task runner yet (plain pnpm/npm/yarn/bun workspaces)? `npx systo init`
+No task runner yet (plain pnpm/npm/yarn/bun workspaces)? `systo init`
 suggests a `turbo.json` (`--print` shows it, `--observe` learns outputs from a
 baseline build); see [docs/configuration.md](docs/configuration.md).
 
@@ -141,7 +139,10 @@ GitHub Actions:
     path: .systo/cache
     key: systo-${{ runner.os }}-${{ github.sha }}
     restore-keys: systo-${{ runner.os }}-
-- run: npx systo run build test lint
+- run: |
+    curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh
+    echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+- run: systo run build test lint
 ```
 
 Each run restores the newest cache from earlier runs, then saves its own.

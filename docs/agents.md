@@ -4,6 +4,16 @@ systo is a monorepo task runner: it reads `turbo.json` or `systo.toml`, builds a
 task graph, runs the tasks in dependency order and caches results locally in
 `.systo/cache`. It has no daemon and no remote cache.
 
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh
+```
+
+Installs `systo` to `~/.local/bin/systo`. Homebrew: `brew install BURN43/tap/systo`.
+The npm package is not published yet (planned); see
+[installing.md](installing.md).
+
 ## Commands
 
 ```sh
