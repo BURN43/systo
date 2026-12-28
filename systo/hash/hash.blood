@@ -231,7 +231,9 @@ pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: sy
             by_dir.insert(key.clone(), task_files_cached(ws, n.dir, n.definition.inputs, n.definition.outputs, mut cache, mut icache, src)?)
         }
         if !external.contains(n.dir) {
-            external.insert(n.dir.clone(), external_deps_part(lock, n.dir))
+            let local_part = local_deps_part(ws.root, n.dir.clone())?
+            let ext_part = external_deps_part(lock, n.dir)
+            external.insert(n.dir.clone(), "${local_part}${ext_part}")
         }
         let fs: Vec<FileHash> = if by_dir.get_view(key) is .Some(v) { v.to_owned() } else { [] }
         let deps: Vec<(str, str)> = []
@@ -291,6 +293,7 @@ priv fn global_part_cached(ws: systo.workspace.Workspace, turbo: systo.config.Tu
             put(mut h, e.index)
         }
     }
+    put(mut h, local_deps_part(ws.root, "")?)
     let closure: Set<str> = Set.new()
     let todo = ws.root_package.deps.clone()
     while !todo.is_empty() {
@@ -522,6 +525,76 @@ pub fn recheck_inputs(root: str, abs_dir: str, inputs: Option<Vec<str>>, outputs
         out.push(FileHash { path: f.path.clone(), hash: file(full, kind)? })
     }
     out
+}
+
+/// Upper bound for one local `file:`/`link:` dependency's hashed bytes.
+pub const LOCAL_DEP_LIMIT: u64 = 128 * 1024 * 1024
+
+/// The contents of local `file:`/`link:` dependency targets of the package in `dir` (`""` for
+/// the root package). Turborepo does not hash these; a change would otherwise be a wrong hit.
+pub fn local_deps_part(root: str, dir: str) -> str needs { std.sys.Fs } fails { systo.Error } {
+    let package_abs = if dir == "" { root.clone() } else { std.path.join(root, dir) }
+    let manifest_path = std.path.join(package_abs, "package.json")
+    let manifest = systo.workspace.read_manifest(manifest_path)?
+    let h = std.hash.Blake3.new()
+    let any = false
+    for pair in manifest.dependencies {
+        let (name, spec) = pair
+        let s = spec.trim()
+        if !s.starts_with("file:") && !s.starts_with("link:") { continue }
+        let rest = s[5..s.len()].clone()
+        let target = if std.path.is_abs(rest) { std.path.normalize(rest) } else { std.path.normalize(std.path.join(package_abs, rest.clone())) }
+        let .Some(kind) = kind_on_disk_hash(target.clone())? else {
+            fail systo.Error { message: "local dependency `$name` ($spec) of ${if dir == "" { "//" } else { dir.clone() }} not found at $target" }
+        }
+        let files: Vec<(str, str)> = []
+        let total = 0u64
+        local_walk(target.clone(), "", kind, name.clone(), spec.clone(), dir.clone(), mut files, mut total)?
+        put(mut h, name)
+        put(mut h, spec)
+        put_count(mut h, files.len())
+        for f in files {
+            put(mut h, f.0)
+            put(mut h, f.1)
+        }
+        any = true
+    }
+    if any { std.enc.hex_32(h.finish()) } else { "" }
+}
+
+priv fn local_walk(abs: str, rel: str, kind: std.sys.FileKind, name: str, spec: str, pkg_dir: str, mut files: Vec<(str, str)>, mut total: u64) needs { std.sys.Fs } fails { systo.Error } {
+    match kind {
+        .Dir => {
+            let entries = std.sys.Fs.list(abs) catch {
+                std.sys.IoError { kind: k, .. } => fail systo.Error { message: "cannot list local dependency $abs: $k" },
+            }
+            for e in entries {
+                if e.name == "node_modules" || e.name == ".git" { continue }
+                let child_rel = if rel == "" { e.name.clone() } else { "$rel/${e.name}" }
+                let child_abs = std.path.join(abs, e.name)
+                let .Some(ck) = kind_on_disk_hash(child_abs.clone())? else { continue }
+                local_walk(child_abs, child_rel.clone(), ck, name.clone(), spec.clone(), pkg_dir.clone(), mut files, mut total)?
+            }
+        },
+        .File => {
+            let st = std.sys.Fs.lstat(abs) catch {
+                std.sys.IoError { .. } => fail systo.Error { message: "cannot read local dependency $abs" },
+            }
+            total += st.len
+            if total > LOCAL_DEP_LIMIT {
+                fail systo.Error { message: "local dependency `$name` ($spec) of ${if pkg_dir == "" { "//" } else { pkg_dir.clone() }} is larger than 128 MB; refusing to hash it" }
+            }
+            let hash = file(abs, .File)?
+            files.push((rel.clone(), hash))
+        },
+        .Symlink => {
+            let target = std.sys.Fs.read_link(abs) catch {
+                std.sys.IoError { kind: k, .. } => fail systo.Error { message: "cannot read local dependency link $abs: $k" },
+            }
+            files.push((rel.clone(), "l:$target".clone()))
+        },
+        .Other => {},
+    }
 }
 
 /// The package's external dependencies: the hash of its closure in the lockfile. `""` when the

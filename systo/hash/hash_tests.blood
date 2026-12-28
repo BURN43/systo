@@ -585,3 +585,27 @@ test "task hash stays within a small heap budget" {
     let p = parts([], [])
     assert budget_task(p).len() == 64u64
 }
+
+test "local file: and link: dependencies outside the workspace are hashed" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("systo-local-deps")?
+        let root = t.path()
+        let ws = "$root/ws"
+        let r = try {
+            write_file("$ws/package.json", "{ \"name\": \"pkg\", \"dependencies\": { \"dep\": \"file:../vendor/dep\", \"linked\": \"link:../vendor/linked\" } }")?
+            write_file("$root/vendor/dep/index.js", "v1\n")?
+            write_file("$root/vendor/linked/index.js", "l1\n")?
+            let base = local_deps_part(ws, "")?
+            write_file("$root/vendor/dep/index.js", "v2\n")?
+            let file_changed = local_deps_part(ws, "")?
+            write_file("$root/vendor/linked/index.js", "l2\n")?
+            let link_changed = local_deps_part(ws, "")?
+            (base, file_changed, link_changed)
+        }
+        t.close()?
+        let (base, file_changed, link_changed) = r?
+        assert base != ""
+        assert file_changed != base
+        assert link_changed != file_changed
+    }
+}
