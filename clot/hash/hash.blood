@@ -100,13 +100,90 @@ pub fn file(path: str, file_kind: std.sys.FileKind) -> str needs { std.sys.Fs } 
 }
 
 /// Hashes `entries` (relative to the directory `dir`); same order as `entries`.
-pub fn files(dir: str, entries: Vec<clot.inputs.Entry>) -> Vec<FileHash> needs { std.sys.Fs } fails { clot.Error } {
-    let out: Vec<FileHash> = []
+priv fn files(dir: str, entries: Vec<clot.inputs.Entry>) -> Vec<FileHash> needs { std.sys.Fs, std.tasks.Tasks } fails { clot.Error } {
+    let cache: Map<str, str> = Map.new()
+    files_cached(dir, entries, mut cache)?
+}
+
+priv fn file_cache_key(path: str, file_kind: std.sys.FileKind) -> str {
+    let tag = match file_kind {
+        .File => "f",
+        .Symlink => "l",
+        .Dir => "d",
+        .Other => "o",
+    }
+    "$tag\u{0}${std.path.normalize(path)}"
+}
+
+priv struct HashJob {
+    path: str,
+    key: str,
+    kind: std.sys.FileKind,
+    at: u64,
+}
+
+priv fn hash_job(job: HashJob) -> Result<str, str> needs { std.sys.Fs } {
+    let r = try file(job.path, job.kind)
+    if r is .Err(e) { return .Err(e.message.clone()) }
+    if r is .Ok(hash) { return .Ok(hash) }
+    .Err("cannot hash an input")
+}
+
+/// `files`, reusing hashes already read in this run (`cache`: normalised path -> hash) and reading
+/// the new files on all pool threads.
+priv fn files_cached(dir: str, entries: Vec<clot.inputs.Entry>, mut cache: Map<str, str>) -> Vec<FileHash> needs { std.sys.Fs, std.tasks.Tasks } fails { clot.Error } {
+    let hashes: Vec<Option<str>> = []
+    let jobs: Vec<HashJob> = []
+    let at = 0u64
     for e in entries {
-        let hash = if e.index == "" { file(std.path.join(dir, e.path), e.kind)? } else { index_hash(e.index) }
-        out.push(FileHash { path: e.path.clone(), hash })
+        if e.index != "" {
+            hashes.push(.Some(index_hash(e.index)))
+        } else {
+            let full = std.path.join(dir, e.path)
+            let key = file_cache_key(full, e.kind)
+            if cache.lookup(key) is .Some(hash) {
+                hashes.push(.Some(hash))
+            } else {
+                hashes.push(.None)
+                jobs.push(HashJob { path: full, key, kind: e.kind, at })
+            }
+        }
+        at += 1
+    }
+    if jobs.len() >= 8 {
+        let results = std.tasks.par_map(jobs, hash_job)
+        for j in 0..jobs.len() {
+            let r = results.get_cloned(j) ?? .Err("missing hash result")
+            match r {
+                .Ok(hash) => {
+                    hashes[jobs[j].at] = .Some(hash.clone())
+                    cache.insert(jobs[j].key.clone(), hash)
+                },
+                .Err(message) => fail clot.Error { message },
+            }
+        }
+    } else {
+        for j in jobs {
+            let hash = file(j.path, j.kind)?
+            hashes[j.at] = .Some(hash.clone())
+            cache.insert(j.key.clone(), hash)
+        }
+    }
+    let out: Vec<FileHash> = []
+    for i in 0..entries.len() {
+        let hash = hashes.get_cloned(i) ?? .None
+        let .Some(h) = hash else { fail clot.Error { message: "missing hash for an input" } }
+        out.push(FileHash { path: entries[i].path.clone(), hash: h })
     }
     out
+}
+
+priv fn cached_file(mut cache: Map<str, str>, path: str, file_kind: std.sys.FileKind) -> str needs { std.sys.Fs } fails { clot.Error } {
+    let key = file_cache_key(path, file_kind)
+    if cache.lookup(key) is .Some(hash) { return hash }
+    let hash = file(path, file_kind)?
+    cache.insert(key, hash.clone())
+    hash
 }
 
 /// The hash of a file a sparse checkout left out: of its index mode and object id. It differs
@@ -129,9 +206,11 @@ pub struct TaskHash {
 /// environment (`clot.env.graph`), whose `hash_part` is hashed. Each package's files are listed
 /// and hashed once. No-op tasks (no script) are hashed too: their files feed their
 /// dependents' hashes, as in Turborepo.
-pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot.graph.TaskGraph, env: Vec<clot.env.TaskEnv>) -> Vec<TaskHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot.graph.TaskGraph, env: Vec<clot.env.TaskEnv>) -> Vec<TaskHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
     let lock = clot.lockfile.load(ws.root, ws.package_manager)?
-    let global = global_part(ws, turbo, lock)?
+    let cache: Map<str, str> = Map.new()
+    let icache = clot.inputs.Cache.new()
+    let global = global_part_cached(ws, turbo, lock, mut cache, mut icache)?
     let external: Map<str, str> = Map.new()
     let by_dir: Map<str, Vec<FileHash>> = Map.new()
     let out: Vec<TaskHash> = []
@@ -140,7 +219,7 @@ pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot
         // tasks of one package with the same `inputs` and `outputs` share their listing
         let key = "${n.dir}\u{0}${std.text.join(n.definition.inputs ?? [], "\u{0}")}\u{0}${n.definition.inputs.is_some()}\u{0}${std.text.join(n.definition.outputs ?? [], "\u{0}")}"
         if !by_dir.contains(key) {
-            by_dir.insert(key.clone(), task_files(ws, n.dir, n.definition.inputs, n.definition.outputs)?)
+            by_dir.insert(key.clone(), task_files_cached(ws, n.dir, n.definition.inputs, n.definition.outputs, mut cache, mut icache)?)
         }
         if !external.contains(n.dir) {
             external.insert(n.dir.clone(), external_deps_part(lock, n.dir))
@@ -173,10 +252,16 @@ pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot
 /// - how the lockfile was read: a yarn or bun lockfile by the hash of its bytes (any change
 ///   misses every task); without a lockfile, the root `package.json` as a whole, like Turborepo.
 /// Editing the root `turbo.json` changes nothing here: task definitions are hashed per task.
-pub fn global_part(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, lock: clot.lockfile.Lockfile) -> str needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+priv fn global_part(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, lock: clot.lockfile.Lockfile) -> str needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
+    let cache: Map<str, str> = Map.new()
+    let icache = clot.inputs.Cache.new()
+    global_part_cached(ws, turbo, lock, mut cache, mut icache)?
+}
+
+priv fn global_part_cached(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, lock: clot.lockfile.Lockfile, mut cache: Map<str, str>, mut icache: clot.inputs.Cache) -> str needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
     let h = std.hash.Blake3.new()
     put(mut h, "clot-global-v2")
-    let fs = global_files(ws.root, turbo.global_dependencies ?? [])?
+    let fs = global_files_cached(ws.root, turbo.global_dependencies ?? [], mut cache)?
     put_count(mut h, fs.len())
     for f in fs {
         put(mut h, f.path)
@@ -193,7 +278,7 @@ pub fn global_part(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, l
         put(mut h, file(manifest_path, .File)?)
     }
     // a lockfile outside a sparse checkout still says which dependencies are meant
-    for e in clot.inputs.sparse(ws.root)? {
+    for e in clot.inputs.sparse_cached(ws.root, mut icache)? {
         if e.path == "pnpm-lock.yaml" || e.path == "package-lock.json" || e.path == "yarn.lock" || e.path == "bun.lock" || e.path == "bun.lockb" {
             put(mut h, e.path)
             put(mut h, e.index)
@@ -216,7 +301,7 @@ pub fn global_part(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, l
     for name in internal {
         let .Some(p) = ws.package(name) else { continue }
         put(mut h, name)
-        let pf = package_files(ws, p.dir)?
+        let pf = package_files_cached(ws, p.dir, mut cache, mut icache)?
         put_count(mut h, pf.len())
         for f in pf {
             put(mut h, f.path)
@@ -243,7 +328,19 @@ priv fn root_engines(path: str) -> str needs { std.sys.Fs } fails { clot.Error }
 /// Turborepo selects them: `!` patterns exclude; a pattern naming a directory covers every file
 /// below it; git-ignored and hidden files count; `node_modules` and `.git` never do, and nor
 /// does clot's own `.clot`. A pattern that matches nothing is no error.
-pub fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.sys.Fs } fails { clot.Error } {
+priv fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.sys.Fs } fails { clot.Error } {
+    let cache: Map<str, str> = Map.new()
+    global_files_cached(root, patterns, mut cache)?
+}
+
+priv fn has_glob_meta(p: str) -> bool {
+    for c in ["*", "?", "[", "]", "{", "}", "\\"] {
+        if p.contains(c) { return true }
+    }
+    false
+}
+
+priv fn global_files_cached(root: str, patterns: Vec<str>, mut cache: Map<str, str>) -> Vec<FileHash> needs { std.sys.Fs } fails { clot.Error } {
     let out: Vec<FileHash> = []
     let seen: Set<str> = Set.new()
     let visited: Set<str> = Set.new()
@@ -258,31 +355,44 @@ pub fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.
         }
     }
     if includes.is_empty() { return out }
-    let opts = walk.Options.new([root.clone()])
-    opts.hidden = true
-    opts.no_ignore = true
-    opts.excludes = [walk.Glob.parse("node_modules"), walk.Glob.parse(".clot")]
-    let w = walk.Walk.new(opts)
-    loop {
-        let .Some(e) = w.next() else { break }
-        if e.kind == std.sys.FileKind.Dir {
-            let real = std.path.resolve(e.path) catch {
-                std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot resolve ${e.path}: $kind" },
-            }
-            visited.insert(real)
-            continue
-        }
-        add_global_path(e.path, e.rel, includes, excludes, mut visited, mut out, mut seen)?
+    // Literal patterns (a file or a directory) are read directly: walking the whole repository for
+    // `yarn.lock` is the expensive part of a dry run on a large monorepo.
+    let any_glob = false
+    for g in includes {
+        if has_glob_meta(g) { any_glob = true }
     }
-    for e in clot.inputs.sparse(root)? {
+    if !any_glob {
+        for g in includes {
+            add_global_path(std.path.join(root, g), g, includes, excludes, mut visited, mut out, mut seen, mut cache)?
+        }
+    } else {
+        let opts = walk.Options.new([root.clone()])
+        opts.hidden = true
+        opts.no_ignore = true
+        opts.excludes = [walk.Glob.parse("node_modules"), walk.Glob.parse(".clot")]
+        let w = walk.Walk.new(opts)
+        loop {
+            let .Some(e) = w.next() else { break }
+            if e.kind == std.sys.FileKind.Dir {
+                let real = std.path.resolve(e.path) catch {
+                    std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot resolve ${e.path}: $kind" },
+                }
+                visited.insert(real)
+                continue
+            }
+            add_global_path(e.path, e.rel, includes, excludes, mut visited, mut out, mut seen, mut cache)?
+        }
+        let errors = w.all_errors()
+        if !errors.is_empty() {
+            fail clot.Error { message: "cannot list the globalDependencies files in $root: ${errors[0]}" }
+        }
+    }
+    let scache = clot.inputs.Cache.new()
+    for e in clot.inputs.sparse_cached(root, mut scache)? {
         let segments = std.text.split(e.path, "/")
         if segments.contains("node_modules") || segments.contains(".clot") { continue }
         if !matches_any(includes, e.path) || matches_any(excludes, e.path) { continue }
         out.push(FileHash { path: e.path.clone(), hash: index_hash(e.index) })
-    }
-    let errors = w.all_errors()
-    if !errors.is_empty() {
-        fail clot.Error { message: "cannot list the globalDependencies files in $root: ${errors[0]}" }
     }
     out.sort_by { a, b => a.path.cmp(b.path) }
     out
@@ -321,7 +431,7 @@ priv fn normalize_global_pattern(p: str) -> str fails { clot.Error } {
 /// Adds a global dependency file at `abs` (relative path `rel`), following symlinks to their
 /// content and walking symlinked directories. `visited` are the resolved real directories already
 /// walked (loop guard), like `collect` in `clot.inputs.globs`.
-priv fn add_global_path(abs: str, rel: str, includes: Vec<str>, excludes: Vec<str>, mut visited: Set<str>, mut out: Vec<FileHash>, mut seen: Set<str>) needs { std.sys.Fs } fails { clot.Error } {
+priv fn add_global_path(abs: str, rel: str, includes: Vec<str>, excludes: Vec<str>, mut visited: Set<str>, mut out: Vec<FileHash>, mut seen: Set<str>, mut cache: Map<str, str>) needs { std.sys.Fs } fails { clot.Error } {
     let .Some(kind) = kind_on_disk_hash(abs)? else { return }
     if kind == std.sys.FileKind.Dir {
         if matches_any(excludes, rel) { return }
@@ -333,8 +443,9 @@ priv fn add_global_path(abs: str, rel: str, includes: Vec<str>, excludes: Vec<st
             std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot list $abs: $kind" },
         }
         for e in entries {
-            if e.name == ".clot" || e.name == "node_modules" { continue }
-            add_global_path(std.path.join(abs, e.name), "$rel/${e.name}", includes, excludes, mut visited, mut out, mut seen)?
+            if e.name == ".clot" || e.name == "node_modules" || e.name == ".git" { continue }
+            let child = if rel == "." { e.name.clone() } else { "$rel/${e.name}" }
+            add_global_path(std.path.join(abs, e.name), child, includes, excludes, mut visited, mut out, mut seen, mut cache)?
         }
         return
     }
@@ -348,17 +459,17 @@ priv fn add_global_path(abs: str, rel: str, includes: Vec<str>, excludes: Vec<st
         }
         let .Some(target_kind) = kind_on_disk_hash(real)? else { return }
         if target_kind == std.sys.FileKind.Dir {
-            add_global_path(real, rel, includes, excludes, mut visited, mut out, mut seen)?
+            add_global_path(real, rel, includes, excludes, mut visited, mut out, mut seen, mut cache)?
         } else if matches_any(includes, rel) && !matches_any(excludes, rel) {
             if seen.insert(rel.clone()) {
-                out.push(FileHash { path: rel.clone(), hash: file(real, target_kind)? })
+                out.push(FileHash { path: rel.clone(), hash: cached_file(mut cache, real, target_kind)? })
             }
         }
         return
     }
     if !matches_any(includes, rel) || matches_any(excludes, rel) { return }
     if !seen.insert(rel.clone()) { return }
-    out.push(FileHash { path: rel.clone(), hash: file(abs, kind)? })
+    out.push(FileHash { path: rel.clone(), hash: cached_file(mut cache, abs, kind)? })
 }
 
 priv fn kind_on_disk_hash(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { clot.Error } {
@@ -394,19 +505,31 @@ priv fn external_deps_part(lock: clot.lockfile.Lockfile, dir: str) -> str {
 /// The default input files of the package in `dir` (relative to the root), hashed, always with
 /// its `package.json` and `turbo.json` if they exist, including files of packages nested inside
 /// it, as Turborepo does; only `.clot` is left out.
-pub fn package_files(ws: clot.workspace.Workspace, dir: str) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
-    task_files(ws, dir, .None, .None)?
+priv fn package_files(ws: clot.workspace.Workspace, dir: str) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
+    let cache: Map<str, str> = Map.new()
+    let icache = clot.inputs.Cache.new()
+    package_files_cached(ws, dir, mut cache, mut icache)?
+}
+
+priv fn package_files_cached(ws: clot.workspace.Workspace, dir: str, mut cache: Map<str, str>, mut icache: clot.inputs.Cache) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
+    task_files_cached(ws, dir, .None, .None, mut cache, mut icache)?
 }
 
 /// The input files of a task of the package in `dir` (relative to the root) selected by its
 /// `inputs` (`clot.inputs.select`), hashed. With explicit `inputs`, git-tracked files matched by
 /// `outputs` are added too, as Turborepo does. The default listing leaves out `.clot`.
-pub fn task_files(ws: clot.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+priv fn task_files(ws: clot.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
+    let cache: Map<str, str> = Map.new()
+    let icache = clot.inputs.Cache.new()
+    task_files_cached(ws, dir, inputs, outputs, mut cache, mut icache)?
+}
+
+priv fn task_files_cached(ws: clot.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, mut cache: Map<str, str>, mut icache: clot.inputs.Cache) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
     let skip: Vec<str> = [".clot"]
     let abs = clot.workspace.join_rel(ws.root, dir)
-    let mut_entries = clot.inputs.select(ws.root, abs, inputs, skip)?
+    let mut_entries = clot.inputs.select_cached(ws.root, abs, inputs, skip, mut icache)?
     let entries = if inputs is .Some(_) {
-        if outputs is .Some(outs) { clot.inputs.add_tracked_outputs(ws.root, abs, outs, mut_entries)? } else { mut_entries }
+        if outputs is .Some(outs) { clot.inputs.add_tracked_outputs_cached(ws.root, abs, outs, mut_entries, mut icache)? } else { mut_entries }
     } else { mut_entries }
-    files(abs, entries)?
+    files_cached(abs, entries, mut cache)?
 }

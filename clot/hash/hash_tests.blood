@@ -53,7 +53,7 @@ priv fn Gen.word(mut g: Gen) -> str {
 }
 
 test "a file is hashed by content, a symlink by its target" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("clot-hash")?
         let root = t.path()
         let r = try {
@@ -84,8 +84,30 @@ test "a file is hashed by content, a symlink by its target" {
     }
 }
 
+test "the run cache keeps a path hashed as a file and as a symlink apart" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("clot-hash")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/a.txt", "one\n")?
+            io(try std.sys.Fs.symlink("a.txt", "$root/l"))?
+            let cache: Map<str, str> = Map.new()
+            let as_file = files_cached(root, [clot.inputs.Entry { path: "l", kind: .File }], mut cache)?
+            let as_link = files_cached(root, [clot.inputs.Entry { path: "l", kind: .Symlink }], mut cache)?
+            let direct_file = file("$root/a.txt", .File)?
+            let direct_link = file("$root/l", .Symlink)?
+            (as_file, as_link, direct_file, direct_link)
+        }
+        t.close()?
+        let (as_file, as_link, direct_file, direct_link) = r?
+        assert as_file[0].hash == direct_file
+        assert as_link[0].hash == direct_link
+        assert as_file[0].hash != as_link[0].hash
+    }
+}
+
 test "an unreadable input fails instead of being skipped" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("clot-hash")?
         let root = t.path()
         let entries: Vec<clot.inputs.Entry> = [clot.inputs.Entry { path: "missing.txt", kind: .File }]
@@ -96,7 +118,7 @@ test "an unreadable input fails instead of being skipped" {
 }
 
 test "a dangling symlink is hashed by its target" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("clot-hash")?
         let root = t.path()
         let r = try {
@@ -160,14 +182,14 @@ test "field boundaries can't be shifted to collide" {
 }
 
 /// The global hash of the workspace at `root` with `globalDependencies` = `deps`.
-priv fn global_of(root: str, deps: Vec<str>) -> str needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+priv fn global_of(root: str, deps: Vec<str>) -> str needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
     let ws = clot.workspace.load(root)?
     let turbo = clot.config.TurboJson { global_dependencies: .Some(deps.clone()) }
     global_part(ws, turbo, clot.lockfile.load(root, ws.package_manager)?)?
 }
 
 test "git-tracked files matched by outputs are inputs even with explicit inputs" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("clot-outputs-input")?
         let root = t.path()
         let r = try {
@@ -197,7 +219,7 @@ test "git-tracked files matched by outputs are inputs even with explicit inputs"
 }
 
 test "a package's files include files of packages nested inside it, as in Turborepo" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("clot-nested")?
         let root = t.path()
         let r = try {
@@ -221,7 +243,7 @@ test "a package's files include files of packages nested inside it, as in Turbor
 }
 
 test "globalDependencies normalises paths, follows symlinks to content and rejects invalid forms" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("clot-global-deps")?
         let root = t.path()
         let r = try {
@@ -258,7 +280,7 @@ test "globalDependencies normalises paths, follows symlinks to content and rejec
 }
 
 test "global hash follows transitive root dependencies" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("clot-global-closure")?
         let root = t.path()
         let lock = "lockfileVersion: '9.0'
@@ -313,7 +335,7 @@ snapshots: {}
 }
 
 test "global hash: globalDependencies files, root engines, root dependencies and the lockfile" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("clot-global")?
         let root = t.path()
         let lock = "lockfileVersion: '9.0'
@@ -422,7 +444,7 @@ priv fn git_in(dir: str, args: Vec<str>) needs { std.sys.Process } fails { clot.
 }
 
 test "globalDependencies symlink loops terminate and list each file once" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("clot-global-loop")?
         let root = t.path()
         let r = try {
@@ -448,7 +470,7 @@ test "globalDependencies symlink loops terminate and list each file once" {
 }
 
 test "globalDependencies a sparse checkout left out are still hashed" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("clot-hash")?
         let root = t.path()
         let r = try {

@@ -341,3 +341,22 @@ test "the global ignore file is the one git would use" {
         assert include == .None
     }
 }
+
+test "a shared listing cache agrees with fresh listings across packages" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let root = t.path()
+        let r = try edge_repo(root)
+        let cache = Cache.new()
+        let a = try list_cached(root, "$root/pkg", [".clot"], mut cache)
+        let b = try list_cached(root, root, ["pkg", ".clot"], mut cache)
+        let a2 = try list(root, "$root/pkg", [".clot"])
+        let b2 = try list(root, root, ["pkg", ".clot"])
+        let sp = try sparse_cached(root, mut cache)
+        t.close()?
+        r?
+        assert paths(a?) == paths(a2?)
+        assert paths(b?) == paths(b2?)
+        assert sp?.is_empty()
+    }
+}
