@@ -2,7 +2,7 @@
 
 ## What it shows
 
-A small existing-style Turborepo workspace is not modified at all. `hemo`
+A small existing-style Turborepo workspace is not modified at all. `systo`
 reads `turbo.json` and the root `package.json` workspaces, runs `@acme/core`
 before its dependents `@acme/app` and `@acme/cli` (`dependsOn: ["^build"]`),
 stores the declared `outputs` (`dist/**`), and reuses the cache when inputs
@@ -18,40 +18,40 @@ needed.
   `test` task with `dependsOn: ["build"]`
 - `packages/core` — shared package, no internal dependencies
 - `packages/app`, `packages/cli` — depend on `@acme/core`
-- `.gitignore` — ignores `node_modules/`, `dist/`, `.hemo/`
+- `.gitignore` — ignores `node_modules/`, `dist/`, `.systo/`
 
 ## Commands
 
-Run from `examples/turborepo/` (use `../../out/hemo` instead of `hemo` if the
+Run from `examples/turborepo/` (use `../../out/systo` instead of `systo` if the
 binary is not on `PATH`):
 
 ```sh
 # 1. Build in dependency order (cache misses)
-hemo run build
-# or the shorthand: hemo build
+systo run build
+# or the shorthand: systo build
 
 # 2. Build again (all tasks hit the cache)
-hemo run build
+systo run build
 
 # 3. Run tests (cached too)
-hemo run test
+systo run test
 
 # 4. Change one input and rebuild: core, app and cli miss
 echo "// edited" >> packages/core/src/index.js
-hemo run build
+systo run build
 ```
 
 Setting `BUILD_TAG` also changes the task hash because it is listed under
 `env`:
 
 ```sh
-BUILD_TAG=nightly hemo run build
+BUILD_TAG=nightly systo run build
 ```
 
 ## Delete the cache
 
 ```sh
-rm -rf .hemo
+rm -rf .systo
 ```
 
 Outputs can be removed with `rm -rf packages/*/dist`.

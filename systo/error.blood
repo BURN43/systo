@@ -1,0 +1,9 @@
+namespace systo
+
+/// A failure systo reports to the user: one line (or a few) of plain text, printed as
+/// `systo: <message>` with a non-zero exit. Modules turn I/O and parse failures into this at
+/// their boundary so the message can name the file or key involved.
+@derive(std.Show, std.Eq)
+pub struct Error {
+    pub message: str,
+}

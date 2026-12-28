@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-hemo is MIT licensed (see `LICENSE`). The hemo binary is compiled with the
+systo is MIT licensed (see `LICENSE`). The systo binary is compiled with the
 [Blood](https://github.com/anomalyco/blood) toolchain and statically contains
 parts of Blood's standard library, runtime and packages (`diff`, `git`, `semver`,
 `toml`, `verify`, `walk`, `watch`, `yaml`), and on Linux the musl C library.
@@ -61,7 +61,7 @@ SOFTWARE.
 ## Notices carried by Blood
 
 The following is Blood's own THIRD-PARTY-NOTICES.md, reproduced unchanged.
-Not every listed component ends up in the hemo binary.
+Not every listed component ends up in the systo binary.
 
 
 Blood is released under the MIT License (see [LICENSE](LICENSE)). It also incorporates or derives

@@ -1,0 +1,106 @@
+namespace systo.workspace
+
+/// The parts of a `package.json` systo reads. Read from the JSON DOM rather than a derived
+/// decoder, so an unexpected value elsewhere in the file (a non-string script, a nested
+/// `workspaces` object) never rejects the whole manifest.
+@derive(std.Show)
+pub struct Manifest {
+    pub name: Option<str>,
+    pub version: str,
+    pub package_manager: Option<str>,
+    pub scripts: Map<str, str>,
+    /// `dependencies`, `devDependencies`, `optionalDependencies`, `peerDependencies`, in that
+    /// order (as Turborepo chains them); a name listed twice keeps its first specifier.
+    pub dependencies: Vec<(str, str)>,
+    /// `workspaces` as an array or as `{ "packages": [..] }`; `.None` when absent.
+    pub workspaces: Option<Vec<str>>,
+    /// Dependency names from `dependencies`, `devDependencies` and `optionalDependencies`
+    /// (not `peerDependencies`) in file order, for framework inference.
+    pub framework_deps: Vec<str>,
+}
+
+pub fn read_manifest(path: str) -> Manifest needs { std.sys.Fs } fails { systo.Error } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
+        std.Malformed { .. } => fail systo.Error { message: "$path: not valid UTF-8" },
+    }
+    parse_manifest(text, path)?
+}
+
+pub fn parse_manifest(text: str, path: str) -> Manifest fails { systo.Error } {
+    let v = std.json.Value.parse(text) catch {
+        std.json.Bad { at, expected, .. } => fail systo.Error { message: "$path:${systo.jsonc.position(text, at)}: invalid JSON: expected $expected" },
+    }
+    if !v.is_object() {
+        fail systo.Error { message: "$path: expected a JSON object" }
+    }
+    let deps: Vec<(str, str)> = []
+    let seen: Set<str> = Set.new()
+    for field in ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"] {
+        for pair in string_pairs(v, field) {
+            let (name, spec) = pair
+            if seen.insert(name.clone()) {
+                deps.push((name.clone(), spec.clone()))
+            }
+        }
+    }
+    let scripts: Map<str, str> = Map.new()
+    for pair in string_pairs(v, "scripts") {
+        let (name, cmd) = pair
+        scripts.insert(name.clone(), cmd.clone())
+    }
+    let framework_deps: Vec<str> = []
+    let seen_fw: Set<str> = Set.new()
+    for field in ["dependencies", "devDependencies", "optionalDependencies"] {
+        for pair in string_pairs(v, field) {
+            let (name, _spec) = pair
+            if seen_fw.insert(name.clone()) { framework_deps.push(name.clone()) }
+        }
+    }
+    Manifest {
+        name: string_field(v, "name"),
+        version: string_field(v, "version") ?? "",
+        package_manager: string_field(v, "packageManager"),
+        scripts,
+        dependencies: deps,
+        workspaces: workspace_globs(v),
+        framework_deps,
+    }
+}
+
+priv fn string_field(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(f) = v.get_view(key) else { return .None }
+    f.as_str()
+}
+
+/// String-valued members of object `key`, in file order; other values are skipped.
+priv fn string_pairs(v: std.json.Value, key: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let .Some(obj) = v.get_view(key) else { return out }
+    if obj is std.json.Value.Object { keys, values } {
+        for i in 0..keys.len() {
+            if values[i].as_str() is .Some(s) {
+                out.push((keys[i].clone(), s))
+            }
+        }
+    }
+    out
+}
+
+priv fn workspace_globs(v: std.json.Value) -> Option<Vec<str>> {
+    let .Some(w) = v.get_view("workspaces") else { return .None }
+    let list = if w.is_array() {
+        w.clone()
+    } else if w.get_view("packages") is .Some(p) {
+        p.clone()
+    } else {
+        return .None
+    }
+    let out: Vec<str> = []
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(item) {
+            if item.as_str() is .Some(s) { out.push(s) }
+        }
+    }
+    .Some(out)
+}

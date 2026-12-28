@@ -1,10 +1,10 @@
-# hemo: a Turborepo-compatible task runner written in Blood
+# systo: a Turborepo-compatible task runner written in Blood
 
 Status: approved, 2026-12-28
 
-Name: **hemo**, the command `hemo`. A hemo stops the bleeding: hemo stops a
+Name: **systo**, the command `systo`. A systo stops the bleeding: systo stops a
 monorepo from bleeding minutes on work it already did. npm package:
-`hemo`. Repository: `github.com/BURN43/hemo`.
+`systo`. Repository: `github.com/BURN43/systo`.
 
 Test data: public open-source monorepos only, cloned into
 a local data directory (see `docs/benchmarks.md`) and treated as untrusted (read, walk, hash; no
@@ -18,13 +18,13 @@ plenty of web frameworks and small CLI clones, but no serious developer
 infrastructure tool. We want a project that developers outside the Blood
 community use and talk about, so we are visible early in this ecosystem.
 
-hemo is a monorepo task runner: it runs `build`, `test`, `lint` and other
+systo is a monorepo task runner: it runs `build`, `test`, `lint` and other
 package scripts across a JavaScript/TypeScript workspace in dependency order,
 in parallel, and replays results from a cache when the inputs of a task have
 not changed. Version 1 reads an existing `turbo.json`, so a Turborepo user can
 try it by swapping one command, without learning Blood or rewriting config.
 
-Success means: a developer with a Turborepo monorepo runs `npx <hemo> run build`,
+Success means: a developer with a Turborepo monorepo runs `npx <systo> run build`,
 gets the same task graph and the same cache hits and misses as Turborepo, and
 sees a measurable difference in overhead, startup time or binary size that we
 can publish honestly.
@@ -40,10 +40,10 @@ can publish honestly.
     `cache`, `env`, `passThroughEnv`, `persistent`, `outputLogs`
   - top-level `globalDependencies`, `globalEnv`, `globalPassThroughEnv`
   - package `turbo.json` with `"extends": ["//"]` overriding root tasks
-- CLI: `hemo run <task>... [--filter=<pattern>] [--concurrency=N] [--force]
+- CLI: `systo run <task>... [--filter=<pattern>] [--concurrency=N] [--force]
   [--dry=json|text] [--summarize] [--output-logs=...]`, plus the Turborepo
-  shorthand `hemo <task>` (e.g. `hemo build`, `hemo dev`) for any task whose
-  name isn't a hemo command. `hemo dev` runs persistent tasks (dev servers)
+  shorthand `systo <task>` (e.g. `systo build`, `systo dev`) for any task whose
+  name isn't a systo command. `systo dev` runs persistent tasks (dev servers)
   uncached, in parallel, until Ctrl-C, then stops all child processes.
 - Content-hash cache: a task is replayed from the local cache when its hash
   matches; outputs are restored and logs replayed.
@@ -70,7 +70,7 @@ can publish honestly.
   doubt, miss.
 - Publishing speedups we did not measure, or hiding cases where Turborepo wins.
 - Requiring users to install Blood or learn anything about it.
-- Diverging task graphs: if hemo and Turborepo would run different tasks for
+- Diverging task graphs: if systo and Turborepo would run different tasks for
   the same config, that is a bug, not a feature.
 
 ## Constraints
@@ -98,10 +98,10 @@ in version 2.
 
 Version 2 direction (decided 2026-12-28): a plain, language-agnostic config
 file for any repo (Python, Go, Rust, mixed), plus Blood as the home language:
-hemo understands Blood workspaces (`workspace.blood`, `package.blood`) with no
+systo understands Blood workspaces (`workspace.blood`, `package.blood`) with no
 config at all, so mixed Blood + TypeScript + other repos run under one tool.
 Config written in Blood itself (like Zig's `build.zig`) was rejected for now:
-it would make non-Blood developers learn Blood to use hemo.
+it would make non-Blood developers learn Blood to use systo.
 
 ## How it works (decided parts)
 
@@ -119,13 +119,13 @@ it would make non-Blood developers learn Blood to use hemo.
 5. Execute in topological order with bounded parallelism. A cache hit restores
    outputs and replays the log; a miss runs the package script through the
    detected package manager (`<pm> run <script>`), streams prefixed output,
-   then stores outputs (tar + zstd) and the log under `.hemo/cache/<hash>`.
+   then stores outputs (tar + zstd) and the log under `.systo/cache/<hash>`.
    Persistent tasks are not cached and nothing may depend on them.
 6. Report: per-task status (hit, miss, failed, skipped), timings, and with
    `--summarize` a JSON run summary.
 
 Correctness is checked by comparing against Turborepo itself: for a set of
-fixture monorepos, `turbo run ... --dry=json` and `hemo run ... --dry=json`
+fixture monorepos, `turbo run ... --dry=json` and `systo run ... --dry=json`
 must agree on tasks, dependencies and hit/miss behavior after edits.
 
 ## Benchmark (decided)
@@ -156,13 +156,13 @@ Results include losses.
    (`$schema`, `ui`, `daemon`, `tags`, `boundaries`, `telemetry`) are accepted
    and ignored, with a note in verbose mode. `cacheDir` is honoured. Keys or
    flags that would change the task graph, the hash or the outputs and that
-   hemo doesn't implement are errors naming the key.
-6. `--dry=json` and `--summarize` use hemo's own documented format. The test
-   harness normalises hemo's and Turborepo's output for comparison. Matching
+   systo doesn't implement are errors naming the key.
+6. `--dry=json` and `--summarize` use systo's own documented format. The test
+   harness normalises systo's and Turborepo's output for comparison. Matching
    Turborepo's undocumented format is not a goal.
 7. Written in Blood. When a building block falls short (`yaml`, `.gitignore`
    handling, process-group control and cleanup on Ctrl-C), we fix or write it
-   in Blood inside hemo and offer the fix upstream, without waiting for it. A C
+   in Blood inside systo and offer the fix upstream, without waiting for it. A C
    library through FFI is the last resort, only for a single, isolated piece,
    named in the README.
 8. Binaries: macOS arm64 with an ad-hoc signature (npm and the install script

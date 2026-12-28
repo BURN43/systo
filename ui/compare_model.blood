@@ -3,7 +3,7 @@
 namespace checkui
 
 /// The product name shown everywhere in the UI. Renaming is this one line.
-pub const APP_NAME: str = "hemo"
+pub const APP_NAME: str = "systo"
 pub const APP_VERSION: str = "0.1.0"
 
 pub struct DryTask {
@@ -23,14 +23,14 @@ pub struct DrySummary {
 pub struct DryDiff {
     pub valid: bool,
     pub turbo_tasks: u64
-    pub hemo_tasks: u64
+    pub systo_tasks: u64
     pub matched: u64
     pub deps_equal: bool
     pub inputs_equal: bool
     pub tasks_equal: bool
     pub identical: bool
     pub only_turbo: Vec<str>
-    pub only_hemo: Vec<str>
+    pub only_systo: Vec<str>
     pub dep_diffs: Vec<str>
     pub input_diffs: Vec<str>
 }
@@ -132,7 +132,7 @@ fn parse_dry_inner(text: str) -> Option<DrySummary> fails { std.json.Bad } {
     .Some(DrySummary { ok: true, error: "", version, packages, tasks })
 }
 
-/// Parses `--dry=json` output from turbo or hemo. Errors never trap; they land in `.error`.
+/// Parses `--dry=json` output from turbo or systo. Errors never trap; they land in `.error`.
 pub fn parse_dry(text: str) -> DrySummary {
     if text.trim().is_empty() { return empty_summary("No dry-run output was produced.") }
     let r: Option<Option<DrySummary>> = try {
@@ -176,14 +176,14 @@ fn capped(ids: Vec<str>, limit: u64) -> Vec<str> {
 
 pub fn diff_dry(t: DrySummary, c: DrySummary) -> DryDiff {
     let only_turbo = Vec.new<str>()
-    let only_hemo = Vec.new<str>()
+    let only_systo = Vec.new<str>()
     let dep_diffs = Vec.new<str>()
     let input_diffs = Vec.new<str>()
     if !t.ok || !c.ok {
         return DryDiff {
-            valid: false, turbo_tasks: t.tasks.len(), hemo_tasks: c.tasks.len(), matched: 0,
+            valid: false, turbo_tasks: t.tasks.len(), systo_tasks: c.tasks.len(), matched: 0,
             deps_equal: false, inputs_equal: false, tasks_equal: false, identical: false,
-            only_turbo, only_hemo, dep_diffs, input_diffs,
+            only_turbo, only_systo, dep_diffs, input_diffs,
         }
     }
     let matched = 0u64
@@ -211,22 +211,22 @@ pub fn diff_dry(t: DrySummary, c: DrySummary) -> DryDiff {
         } else {
             false
         }
-        if !found { only_hemo.push(c.tasks[j].id.clone()) }
+        if !found { only_systo.push(c.tasks[j].id.clone()) }
     }
-    let tasks_equal = only_turbo.is_empty() && only_hemo.is_empty()
+    let tasks_equal = only_turbo.is_empty() && only_systo.is_empty()
     let deps_equal = dep_diffs.is_empty()
     let inputs_equal = input_diffs.is_empty()
     DryDiff {
         valid: true,
         turbo_tasks: t.tasks.len(),
-        hemo_tasks: c.tasks.len(),
+        systo_tasks: c.tasks.len(),
         matched,
         deps_equal,
         inputs_equal,
         tasks_equal,
         identical: tasks_equal && deps_equal && inputs_equal,
         only_turbo,
-        only_hemo,
+        only_systo,
         dep_diffs,
         input_diffs,
     }
@@ -253,25 +253,25 @@ fn ratio_tenths(slow_ms: u64, fast_ms: u64) -> str {
 }
 
 /// True within ±5% of each other, so small timing noise is never sold as a win.
-pub fn about_same(hemo_ms: u64, turbo_ms: u64) -> bool {
-    if hemo_ms == 0u64 || turbo_ms == 0u64 { return false }
-    let big = if hemo_ms > turbo_ms { hemo_ms } else { turbo_ms }
-    let small = if hemo_ms > turbo_ms { turbo_ms } else { hemo_ms }
+pub fn about_same(systo_ms: u64, turbo_ms: u64) -> bool {
+    if systo_ms == 0u64 || turbo_ms == 0u64 { return false }
+    let big = if systo_ms > turbo_ms { systo_ms } else { turbo_ms }
+    let small = if systo_ms > turbo_ms { turbo_ms } else { systo_ms }
     big * 100u64 <= small * 105u64
 }
 
 /// "2.6× faster" / "1.1× slower" / "about the same" (±5%); "" without timings.
-pub fn speed_label(hemo_ms: u64, turbo_ms: u64) -> str {
-    if hemo_ms == 0u64 || turbo_ms == 0u64 { return "" }
-    if about_same(hemo_ms, turbo_ms) { return "about the same" }
-    if hemo_ms < turbo_ms { "${ratio_tenths(turbo_ms, hemo_ms)}× faster" }
-    else { "${ratio_tenths(hemo_ms, turbo_ms)}× slower" }
+pub fn speed_label(systo_ms: u64, turbo_ms: u64) -> str {
+    if systo_ms == 0u64 || turbo_ms == 0u64 { return "" }
+    if about_same(systo_ms, turbo_ms) { return "about the same" }
+    if systo_ms < turbo_ms { "${ratio_tenths(turbo_ms, systo_ms)}× faster" }
+    else { "${ratio_tenths(systo_ms, turbo_ms)}× slower" }
 }
 
-/// The calm one-line summary: "hemo 800ms · Turborepo 2.1s · 2.6× faster".
-pub fn speed_headline(hemo_ms: u64, turbo_ms: u64) -> str {
-    let out = "${APP_NAME} ${duration_label(hemo_ms)} · Turborepo ${duration_label(turbo_ms)}"
-    let speed = speed_label(hemo_ms, turbo_ms)
+/// The calm one-line summary: "systo 800ms · Turborepo 2.1s · 2.6× faster".
+pub fn speed_headline(systo_ms: u64, turbo_ms: u64) -> str {
+    let out = "${APP_NAME} ${duration_label(systo_ms)} · Turborepo ${duration_label(turbo_ms)}"
+    let speed = speed_label(systo_ms, turbo_ms)
     if !speed.is_empty() { out.push(" · ${speed}") }
     out
 }
@@ -287,8 +287,8 @@ pub fn mismatch_line(d: DryDiff) -> str {
     if !d.valid || d.identical { return "" }
     let out = ""
     let count = 0u64
-    if !d.tasks_equal || d.turbo_tasks != d.hemo_tasks {
-        out.push("Task list differs (Turborepo ${d.turbo_tasks}, hemo ${d.hemo_tasks})")
+    if !d.tasks_equal || d.turbo_tasks != d.systo_tasks {
+        out.push("Task list differs (Turborepo ${d.turbo_tasks}, systo ${d.systo_tasks})")
         count += 1u64
     }
     if !d.inputs_equal {
@@ -311,15 +311,15 @@ pub fn mismatch_line(d: DryDiff) -> str {
 /// The one-line plan check: "Same 13 tasks · same dependencies · same inputs", or what differs.
 pub fn checks_line(d: DryDiff) -> str {
     if !d.valid { return "Comparison not available" }
-    if d.identical && d.turbo_tasks == d.hemo_tasks {
+    if d.identical && d.turbo_tasks == d.systo_tasks {
         return "Same ${d.turbo_tasks} tasks · same dependencies · same inputs"
     }
     mismatch_line(d)
 }
 
 /// One-line text summary for Copy result.
-pub fn result_summary(hemo_ms: u64, turbo_ms: u64, d: DryDiff) -> str {
-    let out = speed_headline(hemo_ms, turbo_ms)
+pub fn result_summary(systo_ms: u64, turbo_ms: u64, d: DryDiff) -> str {
+    let out = speed_headline(systo_ms, turbo_ms)
     let check = checks_line(d)
     if !check.is_empty() { out.push(" · ${check}") }
     out
@@ -379,7 +379,7 @@ fn join_first(ids: Vec<str>) -> str {
 pub fn format_diff(d: DryDiff) -> str {
     if !d.valid { return "Comparison is not available because at least one dry run failed." }
     let out = ""
-    out.push("Tasks: turbo ${d.turbo_tasks}, hemo ${d.hemo_tasks} (${d.matched} matched)\n")
+    out.push("Tasks: turbo ${d.turbo_tasks}, systo ${d.systo_tasks} (${d.matched} matched)\n")
     if d.deps_equal {
         out.push("Dependencies: equal on all ${d.matched} matched tasks\n")
     } else {
@@ -393,8 +393,8 @@ pub fn format_diff(d: DryDiff) -> str {
     if !d.only_turbo.is_empty() {
         out.push("Only in turbo: ${d.only_turbo.len()} · ${join_first(capped(d.only_turbo, 3u64))}\n")
     }
-    if !d.only_hemo.is_empty() {
-        out.push("Only in hemo: ${d.only_hemo.len()} · ${join_first(capped(d.only_hemo, 3u64))}\n")
+    if !d.only_systo.is_empty() {
+        out.push("Only in systo: ${d.only_systo.len()} · ${join_first(capped(d.only_systo, 3u64))}\n")
     }
     if d.identical { out.push("Result: dry-run plans match.\n") }
     out

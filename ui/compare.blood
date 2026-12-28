@@ -1,18 +1,18 @@
 /// The single compare screen: state, message handling and native draw for
-/// "How fast would hemo be on my repo?".
+/// "How fast would systo be on my repo?".
 namespace checkui
 
 pub struct DryView {
     pub turbo_ok: bool
-    pub hemo_ok: bool
+    pub systo_ok: bool
     pub turbo_ms: u64
-    pub hemo_ms: u64
+    pub systo_ms: u64
     pub turbo_exit: i64
-    pub hemo_exit: i64
+    pub systo_exit: i64
     pub turbo_err: str
-    pub hemo_err: str
+    pub systo_err: str
     pub turbo_raw: str
-    pub hemo_raw: str
+    pub systo_raw: str
     pub diff: DryDiff
 }
 
@@ -29,9 +29,9 @@ pub struct CompareState {
     pub busy: str
     pub note: str
     pub turbo_bin: str
-    pub hemo_bin: str
+    pub systo_bin: str
     pub turbo_hint: str
-    pub hemo_hint: str
+    pub systo_hint: str
     /// Turbo found at startup: `$TURBO_BIN`, `turbo` on PATH 2.x, or the parity dev path.
     pub turbo_sys_bin: str
     pub turbo_sys_hint: str
@@ -51,18 +51,18 @@ pub struct CompareState {
     /// Per-tool dry-run progress so each running row resolves with its own time.
     pub turbo_done_ms: u64
     pub turbo_done_ok: bool
-    pub hemo_done_ms: u64
-    pub hemo_done_ok: bool
+    pub systo_done_ms: u64
+    pub systo_done_ok: bool
     pub real_started: bool
     pub real_finished: bool
     pub stopped: bool
     pub real_note: str
     pub turbo_out: str
-    pub hemo_out: str
+    pub systo_out: str
     pub turbo_exit: i64
-    pub hemo_exit: i64
+    pub systo_exit: i64
     pub turbo_ms: u64
-    pub hemo_ms: u64
+    pub systo_ms: u64
     /// Repo and task the user confirmed for a real run; both empty means no consent.
     pub consent_repo: str
     pub consent_task: str
@@ -92,9 +92,9 @@ pub fn initial_compare() -> CompareState {
         busy: "",
         note: "",
         turbo_bin: "",
-        hemo_bin: "",
+        systo_bin: "",
         turbo_hint: "",
-        hemo_hint: "",
+        systo_hint: "",
         turbo_sys_bin: "",
         turbo_sys_hint: "",
         turbo_version: "",
@@ -109,18 +109,18 @@ pub fn initial_compare() -> CompareState {
         dry: .None,
         turbo_done_ms: 0u64,
         turbo_done_ok: false,
-        hemo_done_ms: 0u64,
-        hemo_done_ok: false,
+        systo_done_ms: 0u64,
+        systo_done_ok: false,
         real_started: false,
         real_finished: false,
         stopped: false,
         real_note: "",
         turbo_out: "",
-        hemo_out: "",
+        systo_out: "",
         turbo_exit: 0,
-        hemo_exit: 0,
+        systo_exit: 0,
         turbo_ms: 0u64,
-        hemo_ms: 0u64,
+        systo_ms: 0u64,
         consent_repo: "",
         consent_task: "",
         copied: "",
@@ -150,7 +150,7 @@ pub fn reset_consent(mut c: CompareState) {
 fn real_precheck(c: CompareState) -> str {
     if c.repo.is_empty() { return "Choose a repository first." }
     if c.turbo_bin.is_empty() { return "Turborepo is needed for the comparison." }
-    if c.hemo_bin.is_empty() { return "${APP_NAME}’s engine binary was not found." }
+    if c.systo_bin.is_empty() { return "${APP_NAME}’s engine binary was not found." }
     if c.task.trim().is_empty() { return "Pick a task first." }
     ""
 }
@@ -279,18 +279,18 @@ fn clear_results(mut c: CompareState) {
     c.dry = .None
     c.turbo_done_ms = 0u64
     c.turbo_done_ok = false
-    c.hemo_done_ms = 0u64
-    c.hemo_done_ok = false
+    c.systo_done_ms = 0u64
+    c.systo_done_ok = false
     c.real_started = false
     c.real_finished = false
     c.stopped = false
     c.real_note = ""
     c.turbo_out.clear()
-    c.hemo_out.clear()
+    c.systo_out.clear()
     c.turbo_exit = 0
-    c.hemo_exit = 0
+    c.systo_exit = 0
     c.turbo_ms = 0u64
-    c.hemo_ms = 0u64
+    c.systo_ms = 0u64
 }
 
 fn reset_stop(s: AppState) {
@@ -356,7 +356,7 @@ fn start_dry(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.C
         s.compare.note = "Turborepo is needed for the comparison."
         return false
     }
-    if s.compare.hemo_bin.is_empty() {
+    if s.compare.systo_bin.is_empty() {
         s.compare.note = "${APP_NAME}’s engine binary was not found."
         return false
     }
@@ -374,8 +374,8 @@ fn start_dry(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.C
     s.compare.note = ""
     reset_stop(s)
     let t_cache = fresh_dir("turbo-cache")
-    let c_cache = fresh_dir("hemo-cache")
-    let sent = send_compare_job(s, CompareJob { kind: .Dry { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), hemo_bin: s.compare.hemo_bin.clone(), t_cache, c_cache } })
+    let c_cache = fresh_dir("systo-cache")
+    let sent = send_compare_job(s, CompareJob { kind: .Dry { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), systo_bin: s.compare.systo_bin.clone(), t_cache, c_cache } })
     if !sent {
         s.compare.busy = ""
         s.compare.note = "The background worker is not available."
@@ -384,7 +384,7 @@ fn start_dry(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.C
     true
 }
 
-/// Launches turbo then hemo for real. Refuses unless the user confirmed this repo and task.
+/// Launches turbo then systo for real. Refuses unless the user confirmed this repo and task.
 fn start_real(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if !take_consent(mut s.compare) {
         s.compare.note = "A real run needs confirmation: press Run for real…, then Run anyway."
@@ -405,8 +405,8 @@ fn start_real(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.
     s.compare.real_note = "Dependencies must already be installed. Each tool gets its own temp cache dir, and tasks can write into the repo."
     reset_stop(s)
     let t_cache = fresh_dir("turbo-cache")
-    let c_cache = fresh_dir("hemo-cache")
-    let sent = send_compare_job(s, CompareJob { kind: .Real { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), hemo_bin: s.compare.hemo_bin.clone(), t_cache, c_cache } })
+    let c_cache = fresh_dir("systo-cache")
+    let sent = send_compare_job(s, CompareJob { kind: .Real { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), systo_bin: s.compare.systo_bin.clone(), t_cache, c_cache } })
     if !sent {
         s.compare.busy = ""
         s.compare.real_started = false
@@ -533,35 +533,35 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
                 s.compare.turbo_done_ms = ms
                 s.compare.turbo_done_ok = ok
             } else {
-                s.compare.hemo_done_ms = ms
-                s.compare.hemo_done_ok = ok
+                s.compare.systo_done_ms = ms
+                s.compare.systo_done_ok = ok
             }
         },
-        .DryDone { turbo, hemo } => {
+        .DryDone { turbo, systo } => {
             s.compare.busy = ""
             s.compare.phase = ""
             let ts = parse_dry(turbo.out)
-            let cs = parse_dry(hemo.out)
+            let cs = parse_dry(systo.out)
             let t_err = if !turbo.ok { if turbo.err.trim().is_empty() { "Turborepo didn’t produce a plan." } else { turbo.err.clone() } } else if !ts.ok { ts.error.clone() } else { "" }
-            let c_err = if !hemo.ok { if hemo.err.trim().is_empty() { "${APP_NAME} didn’t produce a plan." } else { hemo.err.clone() } } else if !cs.ok { cs.error.clone() } else { "" }
+            let c_err = if !systo.ok { if systo.err.trim().is_empty() { "${APP_NAME} didn’t produce a plan." } else { systo.err.clone() } } else if !cs.ok { cs.error.clone() } else { "" }
             let diff = diff_dry(ts, cs)
             s.compare.dry = .Some(DryView {
                 turbo_ok: turbo.ok && ts.ok,
-                hemo_ok: hemo.ok && cs.ok,
+                systo_ok: systo.ok && cs.ok,
                 turbo_ms: turbo.ms,
-                hemo_ms: hemo.ms,
+                systo_ms: systo.ms,
                 turbo_exit: turbo.exit_code,
-                hemo_exit: hemo.exit_code,
+                systo_exit: systo.exit_code,
                 turbo_err: t_err,
-                hemo_err: c_err,
+                systo_err: c_err,
                 turbo_raw: raw_text(turbo.out, turbo.err),
-                hemo_raw: raw_text(hemo.out, hemo.err),
+                systo_raw: raw_text(systo.out, systo.err),
                 diff: diff.clone(),
             })
             s.compare.turbo_done_ms = turbo.ms
             s.compare.turbo_done_ok = turbo.ok && ts.ok
-            s.compare.hemo_done_ms = hemo.ms
-            s.compare.hemo_done_ok = hemo.ok && cs.ok
+            s.compare.systo_done_ms = systo.ms
+            s.compare.systo_done_ok = systo.ok && cs.ok
             s.compare.note = ""
             s.compare.anim_step = anim_first_step(s.compare.reduce_motion)
             s.compare.press_primary = false
@@ -572,14 +572,14 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
                 s.compare.turbo_exit = 0
                 s.compare.turbo_ms = 0u64
             } else {
-                s.compare.hemo_out.clear()
-                s.compare.hemo_exit = 0
-                s.compare.hemo_ms = 0u64
+                s.compare.systo_out.clear()
+                s.compare.systo_exit = 0
+                s.compare.systo_ms = 0u64
             }
         },
         .RealOutput { which, text } => {
             if which == 0u8 { append_capped(mut s.compare.turbo_out, text, 200_000u64) }
-            else { append_capped(mut s.compare.hemo_out, text, 200_000u64) }
+            else { append_capped(mut s.compare.systo_out, text, 200_000u64) }
         },
         .RealDone { which, ok, exit_code, ms, stopped } => {
             let _ = ok
@@ -588,8 +588,8 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
                 s.compare.turbo_exit = exit_code
                 s.compare.turbo_ms = ms
             } else {
-                s.compare.hemo_exit = exit_code
-                s.compare.hemo_ms = ms
+                s.compare.systo_exit = exit_code
+                s.compare.systo_ms = ms
             }
         },
         .RealFinished { stopped } => {
@@ -601,7 +601,7 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
                 s.compare.note = "Real run stopped."
             } else {
                 let t_ok = s.compare.turbo_exit == 0
-                let c_ok = s.compare.hemo_exit == 0
+                let c_ok = s.compare.systo_exit == 0
                 if t_ok && c_ok { s.compare.note = "Real run finished: both tools exited 0." }
                 else if t_ok != c_ok { s.compare.note = "Real run finished: exit codes differ — see the outputs above." }
                 else { s.compare.note = "Real run finished: both tools failed — see the outputs above." }
@@ -616,13 +616,13 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
 // ---------------------------------------------------------------------------
 // Derived labels (pure, testable)
 
-/// The quiet footer line: "Turborepo 2.11.17 · hemo 0.1.0" for whichever versions are known.
+/// The quiet footer line: "Turborepo 2.11.17 · systo 0.1.0" for whichever versions are known.
 pub fn footer_versions(c: CompareState) -> str {
     let out = ""
     if !c.turbo_version.is_empty() {
         out.push("Turborepo ${c.turbo_version}")
     }
-    if !c.hemo_bin.is_empty() {
+    if !c.systo_bin.is_empty() {
         if !out.is_empty() { out.push(" · ") }
         out.push("${APP_NAME} ${APP_VERSION}")
     }
@@ -631,8 +631,8 @@ pub fn footer_versions(c: CompareState) -> str {
 
 /// Dev-only note when the engine binary is missing; never shown as an error.
 pub fn dev_note(c: CompareState) -> str {
-    if !c.hemo_bin.is_empty() { return "" }
-    "Development build: ${APP_NAME}’s engine binary wasn’t found. Set HEMO_BIN or build out/${APP_NAME}."
+    if !c.systo_bin.is_empty() { return "" }
+    "Development build: ${APP_NAME}’s engine binary wasn’t found. Set SYSTO_BIN or build out/${APP_NAME}."
 }
 
 /// True when the error on screen is a failed clone.
@@ -652,9 +652,9 @@ pub fn error_title(c: CompareState) -> str {
     if !c.repo_error.is_empty() { return c.repo_error.clone() }
     match c.dry {
         .Some(d) => {
-            if !d.turbo_ok && !d.hemo_ok { return "The comparison didn’t finish." }
+            if !d.turbo_ok && !d.systo_ok { return "The comparison didn’t finish." }
             if !d.turbo_ok { return "Turborepo couldn’t plan task ${c.task}." }
-            if !d.hemo_ok { return "${APP_NAME} couldn’t plan task ${c.task}." }
+            if !d.systo_ok { return "${APP_NAME} couldn’t plan task ${c.task}." }
             "The comparison didn’t finish."
         },
         .None => "",
@@ -688,9 +688,9 @@ pub fn error_raw(c: CompareState) -> str {
             if !d.turbo_ok {
                 out.push("Turborepo (exit ${d.turbo_exit}):\n${d.turbo_raw}\n")
             }
-            if !d.hemo_ok {
+            if !d.systo_ok {
                 if !out.is_empty() { out.push("\n") }
-                out.push("${APP_NAME} (exit ${d.hemo_exit}):\n${d.hemo_raw}\n")
+                out.push("${APP_NAME} (exit ${d.systo_exit}):\n${d.systo_raw}\n")
             }
             out
         },
@@ -932,11 +932,11 @@ fn draw_task_picker(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme, enabled: 
 
 fn draw_bars(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
     let reduce = c.reduce_motion
-    let max_ms = std.num.max<u64>(d.hemo_ms, d.turbo_ms)
+    let max_ms = std.num.max<u64>(d.systo_ms, d.turbo_ms)
     if max_ms == 0u64 { return }
     let max_f = max_ms.to_f32()
     let base_t = std.num.max<f32>(d.turbo_ms.to_f32() / max_f, 0.05)
-    let base_c = std.num.max<f32>(d.hemo_ms.to_f32() / max_f, 0.05)
+    let base_c = std.num.max<f32>(d.systo_ms.to_f32() / max_f, 0.05)
     let step = c.anim_step
     let mid = c.mid_progress
     let (wt, wc) = if mid > 0.0 {
@@ -945,7 +945,7 @@ fn draw_bars(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
         (base_t, base_c)
     } else {
         let a = v.spring("bar-turbo", bar_target_weight(base_t, step, 1u8, false), bar_token())
-        let b = v.spring("bar-hemo", bar_target_weight(base_c, step, 2u8, false), bar_token())
+        let b = v.spring("bar-systo", bar_target_weight(base_c, step, 2u8, false), bar_token())
         (a, b)
     }
     let label_t = v.style(ui.Style { font: sans(13.5, ui.FACE_REGULAR), color: .Some(t.muted) })
@@ -958,7 +958,7 @@ fn draw_bars(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
         clip_children: true,
     })
     let turbo_fill = v.style(ui.Style { bg: .Some(text_tertiary()), corners: .Capsule })
-    let hemo_fill = v.style(ui.Style { bg: .Some(accent_base()), corners: .Capsule })
+    let systo_fill = v.style(ui.Style { bg: .Some(accent_base()), corners: .Capsule })
     let cols: [ui.GridTrack; 3] = [.Fixed { pt: 88.0 }, .Fr { n: 1.0 }, .Fixed { pt: 58.0 }]
     v.col("bars", ui.Box { w: .Fill, gap: S12 }, |mut v| {
         // Both bars share the same track columns, so their lengths compare directly.
@@ -977,19 +977,19 @@ fn draw_bars(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
                 v.text("bar-turbo-time", duration_label(d.turbo_ms), time_t)
             })
         })
-        v.grid("bar-hemo", ui.Box { w: .Fill, gap: S12, align: .Center }, cols, |mut v| {
-            v.text("bar-hemo-label", APP_NAME, label_c)
-            v.col("bar-hemo-track", ui.Box { w: .Fill, h: .Fixed(10.0), style: track_st }, |mut v| {
+        v.grid("bar-systo", ui.Box { w: .Fill, gap: S12, align: .Center }, cols, |mut v| {
+            v.text("bar-systo-label", APP_NAME, label_c)
+            v.col("bar-systo-track", ui.Box { w: .Fill, h: .Fixed(10.0), style: track_st }, |mut v| {
                 let w = wc
                 let rest = if 1.0 - w < 0.0005 { 0.0005 } else { 1.0 - w }
                 let gcols: [ui.GridTrack; 2] = [.Fr { n: w }, .Fr { n: rest }]
                 v.grid("g", ui.Box { w: .Fill, h: .Fixed(10.0) }, gcols, |mut v| {
-                    v.col("fill", ui.Box { w: .Fill, h: .Fixed(10.0), style: hemo_fill }, |mut _v| {})
+                    v.col("fill", ui.Box { w: .Fill, h: .Fixed(10.0), style: systo_fill }, |mut _v| {})
                     v.rect("rest", ui.Box { w: .Fill, h: .Fixed(10.0) })
                 })
             })
-            v.row("bar-hemo-time-box", ui.Box { w: .Fill, justify: .End }, |mut v| {
-                v.text("bar-hemo-time", duration_label(d.hemo_ms), time_c)
+            v.row("bar-systo-time-box", ui.Box { w: .Fill, justify: .End }, |mut v| {
+                v.text("bar-systo-time", duration_label(d.systo_ms), time_c)
             })
         })
     })
@@ -1002,11 +1002,11 @@ fn draw_result(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
         pad: ui.Insets.all(24.0),
     })
     let matched = d.diff.identical
-    let about = about_same(d.hemo_ms, d.turbo_ms)
-    let faster = d.hemo_ms < d.turbo_ms
-    // Red only for a matching plan where hemo is actually faster; slower, "about the same"
+    let about = about_same(d.systo_ms, d.turbo_ms)
+    let faster = d.systo_ms < d.turbo_ms
+    // Red only for a matching plan where systo is actually faster; slower, "about the same"
     // and mismatching plans keep a neutral hero, and mismatches use a smaller size.
-    let loud = hero_loud(matched, d.hemo_ms, d.turbo_ms)
+    let loud = hero_loud(matched, d.systo_ms, d.turbo_ms)
     let hero_font = tabular(if matched { 52.0 } else { 32.0 }, ui.FACE_SEMIBOLD)
     let hero_st = v.style(ui.Style { font: hero_font, color: .Some(if loud { accent_bright() } else { text_primary() }) })
     let differ_st = v.style(ui.Style { font: sans(13.0, ui.FACE_MEDIUM), color: .Some(warning()) })
@@ -1015,7 +1015,7 @@ fn draw_result(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
     let mark_st = v.style(ui.Style { font: sans(14.0, ui.FACE_SEMIBOLD), color: .Some(success()) })
     let dot_st = v.style(ui.Style { font: sans(14.0, ui.FACE_REGULAR), color: .Some(t.subtle) })
     let warn_st = v.style(ui.Style { font: sans(14.0, ui.FACE_MEDIUM), color: .Some(warning()) })
-    let final_mult = speed_mult(d.hemo_ms, d.turbo_ms)
+    let final_mult = speed_mult(d.systo_ms, d.turbo_ms)
     let mid = c.mid_progress
     let shown_mult = if about {
         final_mult
@@ -1163,7 +1163,7 @@ fn draw_details(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
             v.row("raw-cols", ui.Box { h: .Fixed(raw_h), w: .Fill, gap: S12, align: .Start, style: inner_st }, |mut v| {
                 raw_output_panel(mut v, "raw-turbo", "Turborepo dry-run output", d.turbo_raw, section_st, out_st, faint_st)
                 v.rect("raw-sep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
-                raw_output_panel(mut v, "raw-hemo", "${APP_NAME} dry-run output", d.hemo_raw, section_st, out_st, faint_st)
+                raw_output_panel(mut v, "raw-systo", "${APP_NAME} dry-run output", d.systo_raw, section_st, out_st, faint_st)
             })
             v.rect("details-rule-2", ui.Box { h: .Fixed(1.0), style: rule_st })
         }
@@ -1192,7 +1192,7 @@ fn draw_details(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
         } else if !c.real_started {
             v.row("real-row", ui.Box { w: .Fill, align: .Center, gap: S12 }, |mut v| {
                 let has_result = c.dry is .Some(_)
-                blood_button(mut v, "compare-real", "Run for real…", BtnKind.Secondary, run || !has_result || c.repo.is_empty() || c.turbo_bin.is_empty() || c.hemo_bin.is_empty(), Msg.CompareReal, reduce, false)
+                blood_button(mut v, "compare-real", "Run for real…", BtnKind.Secondary, run || !has_result || c.repo.is_empty() || c.turbo_bin.is_empty() || c.systo_bin.is_empty(), Msg.CompareReal, reduce, false)
                 v.text("real-help", "Runs turbo then ${APP_NAME} on the repository’s own scripts; asks for confirmation first.", faint_st)
             })
             if !c.note.is_empty() { v.text("details-note", c.note, sub_st) }
@@ -1207,7 +1207,7 @@ fn draw_details(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
             v.row("real-cols", ui.Box { h: .Fill, w: .Fill, gap: 16.0, align: .Start, style: inner_st }, |mut v| {
                 output_lines_panel(mut v, "real-turbo", "Turborepo", c.turbo_exit, c.turbo_ms, c.turbo_ms > 0u64 || c.real_finished, c.turbo_out, out_st, section_st, muted_mono, fail_c, ok_c, faint_st, rule_st)
                 v.rect("vsep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
-                output_lines_panel(mut v, "real-hemo", APP_NAME, c.hemo_exit, c.hemo_ms, c.hemo_ms > 0u64 || c.real_finished, c.hemo_out, out_st, section_st, muted_mono, fail_c, ok_c, faint_st, rule_st)
+                output_lines_panel(mut v, "real-systo", APP_NAME, c.systo_exit, c.systo_ms, c.systo_ms > 0u64 || c.real_finished, c.systo_out, out_st, section_st, muted_mono, fail_c, ok_c, faint_st, rule_st)
             })
         }
     })
@@ -1428,7 +1428,7 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
                             v.col("running", ui.Box { w: .Fill, gap: S12, style: run_st }, |mut v| {
                                 draw_tool_row(mut v, "row-turbo", "Turborepo", s.turbo_done_ms > 0u64, s.turbo_done_ok, s.turbo_done_ms, t, reduce)
                                 v.rect("run-rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
-                                draw_tool_row(mut v, "row-hemo", APP_NAME, s.hemo_done_ms > 0u64, s.hemo_done_ok, s.hemo_done_ms, t, reduce)
+                                draw_tool_row(mut v, "row-systo", APP_NAME, s.systo_done_ms > 0u64, s.systo_done_ok, s.systo_done_ms, t, reduce)
                             })
                             v.row("run-actions", ui.Box { w: .Fill, align: .Center, gap: 12.0 }, |mut v| {
                                 blood_button(mut v, "compare-stop", "Stop", BtnKind.Secondary, false, Msg.StopCompare, reduce, s.press_primary)
@@ -1474,7 +1474,7 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
                                 draw_turbo_notice(s, mut v, t)
                             } else {
                                 v.row("repo-actions", ui.Box { w: .Fill, align: .Center, gap: 12.0 }, |mut v| {
-                                    blood_button(mut v, "compare-go", "Compare", BtnKind.Primary, s.hemo_bin.is_empty(), Msg.CompareDry, reduce, s.press_primary)
+                                    blood_button(mut v, "compare-go", "Compare", BtnKind.Primary, s.systo_bin.is_empty(), Msg.CompareDry, reduce, s.press_primary)
                                     v.text("compare-hint", "Dry run only — nothing is built or changed.", doc_st)
                                     v.space()
                                     if !s.note.is_empty() { v.text("note", s.note, meta_st) }

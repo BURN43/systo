@@ -1,0 +1,63 @@
+namespace systo.summary
+
+test "package colors are stable per package name" {
+    assert package_color("web") == package_color("web")
+    assert package_color("web") >= 31 && package_color("web") <= 36
+    assert colored_prefix("web:build: ", "web", false) == "web:build: "
+    let colored = colored_prefix("web:build: ", "web", true)
+    assert colored.starts_with("\u{1b}[${package_color("web")}m")
+    assert colored.ends_with("web:build: \u{1b}[0m")
+}
+
+test "color decisions honor explicit modes, NO_COLOR, FORCE_COLOR, TERM and tty" {
+    provide { std.sys.Env.Test, std.sys.Stdio.Capture } {
+        // explicit modes ignore the environment
+        assert !color_enabled(std.sys.ColorMode.Never, 1)
+        assert color_enabled(std.sys.ColorMode.Always, 1)
+
+        // auto: non-tty is plain, tty is colored
+        std.sys.Stdio.Capture.set_tty(false)
+        assert !color_enabled(std.sys.ColorMode.Auto, 1)
+        std.sys.Stdio.Capture.set_tty(true)
+        assert color_enabled(std.sys.ColorMode.Auto, 1)
+
+        // NO_COLOR wins over FORCE_COLOR
+        std.sys.Env.Test.set("FORCE_COLOR", "1")
+        assert color_enabled(std.sys.ColorMode.Auto, 1)
+        std.sys.Env.Test.set("NO_COLOR", "1")
+        assert !color_enabled(std.sys.ColorMode.Auto, 1)
+        std.sys.Env.Test.set("NO_COLOR", "")
+
+        // FORCE_COLOR enables even when piped; "0" does not
+        std.sys.Stdio.Capture.set_tty(false)
+        std.sys.Env.Test.set("FORCE_COLOR", "1")
+        assert color_enabled(std.sys.ColorMode.Auto, 1)
+        std.sys.Env.Test.set("FORCE_COLOR", "0")
+        assert !color_enabled(std.sys.ColorMode.Auto, 1)
+        std.sys.Env.Test.set("FORCE_COLOR", "")
+        std.sys.Env.Test.set("CLICOLOR_FORCE", "1")
+        assert color_enabled(std.sys.ColorMode.Auto, 1)
+        std.sys.Env.Test.set("CLICOLOR_FORCE", "")
+
+        // TERM=dumb disables a tty
+        std.sys.Stdio.Capture.set_tty(true)
+        std.sys.Env.Test.set("TERM", "dumb")
+        assert !color_enabled(std.sys.ColorMode.Auto, 1)
+    }
+}
+
+test "env trace summary lists names and counts but never values" {
+    let hash_part = "{\"mode\":\"strict\",\"framework_inference\":true,\"global_env\":[],\"global_pass_through_env\":[],\"global_vars\":[\"GLOBAL_SECRET=top-secret-value\"],\"framework\":\"\",\"task_vars\":[\"API_URL=super-secret-value\"]}"
+    let t = systo.env.TaskEnv {
+        hash_part,
+        child: ["API_URL=super-secret-value", "PATH=/usr/bin"],
+        framework: .None,
+    }
+    let line = env_line("web#build", t)
+    assert line.contains("passed 2 (API_URL,PATH)")
+    assert line.contains("hashed 2 (API_URL,GLOBAL_SECRET)")
+    assert line.contains("framework none")
+    assert !line.contains("super-secret-value")
+    assert !line.contains("top-secret-value")
+    assert !line.contains("/usr/bin")
+}

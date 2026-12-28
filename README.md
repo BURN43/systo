@@ -1,4 +1,4 @@
-# hemo
+# systo
 
 **The simplicity of Turborepo. Without the JavaScript limitation.**
 
@@ -6,59 +6,59 @@ A fast, language-agnostic monorepo task runner in a single native binary: run,
 orchestrate and cache tasks across any programming language.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/BURN43/hemo/actions/workflows/ci.yml/badge.svg)](https://github.com/BURN43/hemo/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/hemo.svg)](https://www.npmjs.com/package/hemo)
-[![Release](https://img.shields.io/github/v/release/BURN43/hemo.svg)](https://github.com/BURN43/hemo/releases)
+[![CI](https://github.com/BURN43/systo/actions/workflows/ci.yml/badge.svg)](https://github.com/BURN43/systo/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/systo.svg)](https://www.npmjs.com/package/systo)
+[![Release](https://img.shields.io/github/v/release/BURN43/systo.svg)](https://github.com/BURN43/systo/releases)
 
-## Why hemo
+## Why systo
 
 - **Drop-in for Turborepo 2.11.17.** Reads your existing `turbo.json` and
-  workspace; swap `turbo` for `hemo`.
-- **Language-agnostic.** `hemo.toml` runs commands in any language (Python, Go,
+  workspace; swap `turbo` for `systo`.
+- **Language-agnostic.** `systo.toml` runs commands in any language (Python, Go,
   Rust, mixed), and `workspace.blood` / `package.blood` work with no config
   file. JS workspaces keep working as before.
 - **One small native binary.** About 3 MB, no Node.js runtime required, no
   daemon, local content-addressed cache, and no wrong cache hits. Parity and
-  benchmarks are scripted and include the cases where hemo loses.
+  benchmarks are scripted and include the cases where systo loses.
 
 ## Install
 
 Prebuilt binaries are published on the
-[GitHub Releases page](https://github.com/BURN43/hemo/releases) together with
+[GitHub Releases page](https://github.com/BURN43/systo/releases) together with
 `SHA256SUMS`.
 
 Windows: experimental — not covered by CI parity runs; please report issues.
 
-**npm** (package `hemo`, command `hemo`):
+**npm** (package `systo`, command `systo`):
 
 ```sh
-npm install --save-dev hemo
-npx hemo build
+npm install --save-dev systo
+npx systo build
 ```
 
 **Homebrew** (macOS arm64 and Linux):
 
 ```sh
 brew tap BURN43/tap
-brew install hemo
+brew install systo
 ```
 
-**Install script** (verifies the release checksum, installs to `~/.local/bin/hemo`,
+**Install script** (verifies the release checksum, installs to `~/.local/bin/systo`,
 no sudo):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/BURN43/hemo/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh
 ```
 
-**hemo Compare** (macOS app, beta): download
-`hemo-compare-<version>-macos-arm64.dmg` and `SHA256SUMS` from the
-[release page](https://github.com/BURN43/hemo/releases), verify with
-`shasum -a 256 -c --ignore-missing SHA256SUMS`, drag **hemo Compare** to
+**systo Compare** (macOS app, beta): download
+`systo-compare-<version>-macos-arm64.dmg` and `SHA256SUMS` from the
+[release page](https://github.com/BURN43/systo/releases), verify with
+`shasum -a 256 -c --ignore-missing SHA256SUMS`, drag **systo Compare** to
 Applications, and on first open right-click → **Open** (ad-hoc signed, not
-notarized). It compares hemo with Turborepo on a monorepo: paste a local
+notarized). It compares systo with Turborepo on a monorepo: paste a local
 folder path or git URL (cloned shallowly), press **Compare**, and it runs
-`turbo --dry=json` and `hemo --dry=json` only — no repository script is
-executed. The result is a short summary such as `hemo 800ms · Turborepo 2.1s · 2.6×
+`turbo --dry=json` and `systo --dry=json` only — no repository script is
+executed. The result is a short summary such as `systo 800ms · Turborepo 2.1s · 2.6×
 faster`; differing ids, raw output and **Run for real** live under
 **Details**, and a real run asks for explicit confirmation for that repo and
 task.
@@ -70,20 +70,20 @@ platform details.
 
 ### Turborepo repo
 
-hemo reads your existing `turbo.json`, so trying it means swapping one command:
+systo reads your existing `turbo.json`, so trying it means swapping one command:
 
 ```sh
-npx hemo build          # or: hemo run build
-hemo run lint test --filter=web...
+npx systo build          # or: systo run build
+systo run lint test --filter=web...
 ```
 
-The cache lives in `.hemo/cache` inside the monorepo. `hemo --dry=json` shows
-the task graph, inputs and hashes without running anything; `hemo build --force`
+The cache lives in `.systo/cache` inside the monorepo. `systo --dry=json` shows
+the task graph, inputs and hashes without running anything; `systo build --force`
 ignores cache hits.
 
-### Any language (`hemo.toml`)
+### Any language (`systo.toml`)
 
-Write a `hemo.toml` at the repo root and run shell commands in any language:
+Write a `systo.toml` at the repo root and run shell commands in any language:
 
 ```toml
 [tasks.build]
@@ -121,7 +121,7 @@ snapshot, 2026-12-28:
 | monorepo-benchmarks (110) | 1.09x faster | 1.63x faster | 1.25x faster | 2.11x faster |
 | turborepo (19) | 1.43x faster | 1.88x faster | 1.78x faster | 2.93x faster |
 
-Where hemo is slower, it is listed too: cold runs on create-t3-turbo are 4%
+Where systo is slower, it is listed too: cold runs on create-t3-turbo are 4%
 slower, and peak memory is higher than Turborepo on several repositories
 (147 MiB vs 14 MiB on monorepo-benchmarks) while lower on others. Executable
 size is 1886 KiB vs 53873 KiB.
@@ -132,11 +132,11 @@ and method): [docs/benchmarks.md](docs/benchmarks.md). Raw generated output:
 
 ## Compatibility
 
-hemo targets Turborepo 2.11.17. See
+systo targets Turborepo 2.11.17. See
 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for the feature matrix and known
 differences.
 
-In short: no remote cache (by design), no watch mode for `hemo.toml` v2 repos
+In short: no remote cache (by design), no watch mode for `systo.toml` v2 repos
 yet, no TUI/daemon/prune, yarn and bun lockfiles are hashed whole, and
 unsupported Turborepo keys and flags are refused or reported rather than
 silently ignored.

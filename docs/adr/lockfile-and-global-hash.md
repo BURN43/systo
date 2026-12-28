@@ -9,7 +9,7 @@ Like Turborepo's `globalCacheInputs`:
 
 - the files matched by `globalDependencies`: `!` patterns exclude, a pattern
   naming a directory covers its files, git-ignored and hidden files count,
-  `node_modules` never does (hemo also skips its own `.hemo`);
+  `node_modules` never does (systo also skips its own `.systo`);
 - the root `package.json` `engines` (other fields such as `description` or
   `scripts` don't change the global hash);
 - the root package's external dependency closure, and the files of the
@@ -39,7 +39,7 @@ definition, so an edit that leaves the definitions alone misses nothing.
 
 ## Deliberate differences from Turborepo
 
-- **Resolution is hashed.** hemo hashes each package's id plus its resolution
+- **Resolution is hashed.** systo hashes each package's id plus its resolution
   (integrity, tarball, ...). Turborepo hashes only key and version, so a
   changed integrity with the same version is a hit there and a miss here.
   Stricter, never a wrong hit.

@@ -1,0 +1,32 @@
+class Systo < Formula
+  desc "Turborepo-compatible monorepo task runner"
+  homepage "https://github.com/BURN43/systo"
+  version "@VERSION@"
+  license "MIT"
+
+  on_macos do
+    on_arm do
+      url "@BASE_URL@/systo-macos-arm64"
+      sha256 "@SHA256_MACOS_ARM64@"
+    end
+  end
+
+  on_linux do
+    on_intel do
+      url "@BASE_URL@/systo-linux-x64"
+      sha256 "@SHA256_LINUX_X64@"
+    end
+    on_arm do
+      url "@BASE_URL@/systo-linux-arm64"
+      sha256 "@SHA256_LINUX_ARM64@"
+    end
+  end
+
+  def install
+    bin.install Dir["systo-*"].first => "systo"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/systo --version")
+  end
+end

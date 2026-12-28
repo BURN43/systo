@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to hemo are recorded here. The format follows
+All notable changes to systo are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/). Versions before 0.1.0 are
 pre-release.
@@ -9,7 +9,7 @@ pre-release.
 
 ## 0.1.0-beta.1 — unreleased
 
-First public beta. Previously named clot (pre-release).
+First public beta. Previously named clot, then hemo (pre-release).
 
 ### Added
 
@@ -17,7 +17,7 @@ First public beta. Previously named clot (pre-release).
   package `turbo.json` with `extends`, workspaces, lockfile-aware hashing,
   environment modes and framework inference) and runs the same task graph
   with the same cache hits and misses in the parity suite.
-- **v2 configuration.** `hemo.toml` for any language (shell commands, explicit
+- **v2 configuration.** `systo.toml` for any language (shell commands, explicit
   packages, dependencies and per-package overrides) and native Blood
   workspaces (`workspace.blood`, `package.blood`) with default `build` and
   `test` tasks and no config file.
@@ -29,7 +29,7 @@ First public beta. Previously named clot (pre-release).
 - **Git-range filters** in `--filter`, such as `[main...HEAD]`, alongside
   names, globs, directories and dependency selectors.
 - **Tracing with `-vv`** to inspect config, hashing and cache decisions.
-- **macOS Compare app (beta).** A native DMG that compares hemo with
+- **macOS Compare app (beta).** A native DMG that compares systo with
   Turborepo on a monorepo.
 - **Experimental Windows support** through Blood (no prebuilt binary yet).
 
@@ -37,11 +37,11 @@ First public beta. Previously named clot (pre-release).
 
 - Prebuilt binaries for macOS arm64 (macOS 14.4+), Linux x86-64 and Linux
   arm64 (static musl).
-- npm package `hemo` and platform packages, Homebrew formula for
+- npm package `systo` and platform packages, Homebrew formula for
   `BURN43/tap`, and `install.sh`.
 
 ### Known limits
 
 - No remote cache, by design: Blood's TLS is unaudited.
-- No watch mode for `hemo.toml` v2 repos yet.
+- No watch mode for `systo.toml` v2 repos yet.
 - yarn and bun lockfiles are hashed whole.

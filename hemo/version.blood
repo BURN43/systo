@@ -1,4 +1,0 @@
-namespace hemo
-
-/// hemo's version, printed by `hemo --version` and recorded in run summaries.
-pub const VERSION: str = "0.1.0"

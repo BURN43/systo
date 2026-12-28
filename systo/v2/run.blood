@@ -1,0 +1,101 @@
+namespace systo.v2
+
+/// Which config loader owns this repo: v1 (`turbo.json`) or v2 (`systo.toml` / `workspace.blood`).
+@derive(std.Show)
+pub enum Loader {
+    V1,
+    V2(str),
+}
+
+/// Finds the config root at or above `start`. A directory with both `turbo.json` and
+/// `systo.toml` is refused: keep one (turbo.json selects the v1 loader, systo.toml the v2 one).
+pub fn detect(start: str) -> Loader needs { std.sys.Fs } fails { systo.Error } {
+    let dir = std.path.normalize(start)
+    loop {
+        let turbo = file_exists(systo.workspace.join_rel(dir, "turbo.json"))?
+        let toml = file_exists(systo.workspace.join_rel(dir, "systo.toml"))?
+        let blood = file_exists(systo.workspace.join_rel(dir, "workspace.blood"))?
+        let pnpm = file_exists(systo.workspace.join_rel(dir, "pnpm-workspace.yaml"))?
+        let manifest = systo.workspace.join_rel(dir, "package.json")
+        let js_ws = if file_exists(manifest)? {
+            (systo.workspace.read_manifest(manifest)?.workspaces is .Some(_))
+        } else { false }
+        if turbo && toml {
+            fail systo.Error { message: "$dir has both turbo.json and systo.toml; keep one (turbo.json uses the Turborepo-compatible v1 loader, systo.toml the v2 loader)" }
+        }
+        if turbo { return .V1 }
+        if toml || blood { return .V2(dir) }
+        if pnpm || js_ws { return .V1 }
+        let .Ok(up) = try std.path.parent(dir) else { break }
+        if up == dir || up == "" { break }
+        dir = up
+    }
+    .V1
+}
+
+/// The v2 pipeline: `systo.toml` and/or a Blood workspace, same graph, hash, cache and executor
+/// as v1, and command tasks run through `sh -c` in the package directory.
+pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { systo.Error } {
+    let (ws, turbo) = load(root)?
+    if !systo.inputs.in_git_repo(root)? {
+        std.sys.Stdio.eprintln("systo: warning: not a git repository: inputs are the files on disk not matched by .gitignore")
+    }
+    let cache_dir = systo.config.cache_dir(opts.cache_dir, turbo)
+    if opts.verbosity > 0 {
+        std.sys.Stdio.eprintln("systo: note: cache directory: $cache_dir")
+    }
+    let g = if opts.filters.is_empty() {
+        systo.graph.build(ws, turbo, opts.tasks)?
+    } else {
+        systo.graph.build_scoped(ws, turbo, opts.tasks, systo.filter.select(ws, opts.filters)?)?
+    }
+    let concurrency = if opts.concurrency_given { opts.concurrency } else { systo.config.concurrency(turbo)? ?? opts.concurrency }
+    systo.graph.check_persistent(g, if opts.dry == systo.cli.DryMode.Off { .Some(concurrency) } else { .None })?
+    let info = systo.summary.RunInfo {
+        id: systo.run.run_id(),
+        command: "systo ${std.text.join(args, " ")}",
+        package_manager: ws.package_manager.command(),
+        exit_code: 0,
+    }
+    let envs = systo.env.graph(ws, g, systo.env.current()?, systo.env.settings(turbo, opts.env_mode, opts.framework_inference)?)
+    let hashes = systo.hash.graph(ws, turbo, g, envs)?
+    let plans = systo.run.cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)))?
+    let facts = systo.run.task_facts(g, hashes, plans)
+    if opts.dry == systo.cli.DryMode.Json {
+        systo.run.say(systo.summary.encode(systo.summary.with_facts(systo.summary.of_dry(g, info), facts)))?
+        return 0
+    }
+    if opts.dry == systo.cli.DryMode.Text {
+        systo.run.say(systo.summary.encode_text(systo.summary.with_facts(systo.summary.of_dry(g, info), facts)))?
+        return 0
+    }
+    let exec_opts = systo.exec.Options {
+        root: root.clone(),
+        command: systo.exec.script_command(ws.package_manager),
+        continue_on_error: opts.continue_on_error,
+        concurrency,
+        env: systo.run.child_envs(envs, hashes),
+        cache: plans,
+    }
+    let report = systo.exec.run(g, exec_opts)?
+    let results = report.results
+    let code = systo.exec.exit_code_of(report)
+    if opts.summarize {
+        info.exit_code = code
+        for i in 0..g.nodes.len() {
+            let .Some(f) = facts.lookup(g.nodes[i].id) else { continue }
+            let actual = f.clone()
+            actual.cache_status = if results[i].cache_hit { "HIT" } else { "MISS" }
+            facts.insert(g.nodes[i].id.clone(), actual)
+        }
+        let path = systo.summary.write(root, systo.summary.with_facts(systo.summary.of_run(g, results, info), facts))?
+        std.sys.Stdio.eprintln("systo: run summary: $path")
+    }
+    code
+}
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } fails { systo.Error } {
+    std.sys.Fs.exists(path) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
+    }
+}

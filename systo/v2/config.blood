@@ -1,0 +1,204 @@
+namespace systo.v2
+
+/// Per-package settings of `systo.toml` (`[packages."name"]` or `[packages."./dir"]`).
+@derive(std.Show)
+pub struct PkgConfig {
+    pub dir: Option<str> = .None,
+    pub deps: Vec<str> = [],
+    pub tasks: Map<str, systo.config.TaskDef> = Map.new(),
+}
+
+/// `systo.toml` (v2 format, TOML): language-agnostic tasks with direct shell commands.
+@derive(std.Show)
+pub struct Config {
+    pub tasks: Map<str, systo.config.TaskDef> = Map.new(),
+    pub global_env: Vec<str> = [],
+    pub global_dependencies: Vec<str> = [],
+    pub global_pass_through_env: Vec<str> = [],
+    pub cache_dir: Option<str> = .None,
+    pub env_mode: Option<str> = .None,
+    pub concurrency: Option<str> = .None,
+    pub packages: Map<str, PkgConfig> = Map.new(),
+}
+
+/// Parses `src` as `systo.toml`; `path` names the file in error messages. Unknown keys are
+/// errors, so a typo never silently changes what runs or what is cached.
+pub fn parse(src: str, path: str) -> Config fails { systo.Error } {
+    let root = toml.parse(src) catch {
+        toml.Error { line, col, msg, .. } => fail systo.Error { message: "$path:$line:$col: invalid TOML: $msg" },
+    }
+    let .Table { entries } = root else {
+        fail systo.Error { message: "$path: expected a TOML table at the top level" }
+    }
+    let cfg = Config {}
+    for e in entries {
+        let k = e.key.clone()
+        if k == "tasks" {
+            cfg.tasks = parse_tasks(e.value, path, "")?
+        } else if k == "packages" {
+            cfg.packages = parse_packages(e.value, path)?
+        } else if k == "global_env" || k == "globalEnv" {
+            cfg.global_env = str_list(e.value, path, k)?
+        } else if k == "global_dependencies" || k == "globalDependencies" {
+            cfg.global_dependencies = str_list(e.value, path, k)?
+        } else if k == "global_pass_through_env" || k == "globalPassThroughEnv" {
+            cfg.global_pass_through_env = str_list(e.value, path, k)?
+        } else if k == "cache_dir" || k == "cacheDir" {
+            cfg.cache_dir = .Some(one_str(e.value, path, k)?)
+        } else if k == "env_mode" || k == "envMode" {
+            let m = one_str(e.value, path, k)?
+            if m != "strict" && m != "loose" {
+                fail systo.Error { message: "$path: `$k` must be \"strict\" or \"loose\"" }
+            }
+            cfg.env_mode = .Some(m)
+        } else if k == "concurrency" {
+            cfg.concurrency = .Some(concurrency_value(e.value, path)?)
+        } else if k == "$$schema" {
+            // harmless
+        } else {
+            fail systo.Error { message: "$path: unknown key `$k` in systo.toml" }
+        }
+    }
+    cfg
+}
+
+priv fn parse_tasks(v: toml.Value, path: str, prefix: str) -> Map<str, systo.config.TaskDef> fails { systo.Error } {
+    let out: Map<str, systo.config.TaskDef> = Map.new()
+    let .Table { entries } = v else {
+        fail systo.Error { message: "$path: `${prefix}tasks` must be a table" }
+    }
+    for e in entries {
+        out.insert(e.key.clone(), parse_task(e.value, path, "${prefix}tasks.${e.key}")?)
+    }
+    out
+}
+
+priv fn parse_packages(v: toml.Value, path: str) -> Map<str, PkgConfig> fails { systo.Error } {
+    let out: Map<str, PkgConfig> = Map.new()
+    let .Table { entries } = v else {
+        fail systo.Error { message: "$path: `packages` must be a table" }
+    }
+    for e in entries {
+        let name = e.key.clone()
+        let .Table { entries: fields } = e.value else {
+            fail systo.Error { message: "$path: `packages.\"$name\"` must be a table" }
+        }
+        let p = PkgConfig {}
+        for f in fields {
+            let fk = f.key.clone()
+            if fk == "dir" || fk == "path" {
+                p.dir = .Some(one_str(f.value, path, "packages.\"$name\".$fk")?)
+            } else if fk == "deps" || fk == "dependencies" {
+                p.deps = str_list(f.value, path, "packages.\"$name\".$fk")?
+            } else if fk == "tasks" {
+                p.tasks = parse_tasks(f.value, path, "packages.\"$name\".")?
+            } else {
+                fail systo.Error { message: "$path: unknown key `$fk` under `packages.\"$name\"`" }
+            }
+        }
+        out.insert(name, p)
+    }
+    out
+}
+
+/// One task definition. Snake_case and turbo's camelCase names are both accepted.
+pub fn parse_task(v: toml.Value, path: str, name: str) -> systo.config.TaskDef fails { systo.Error } {
+    let .Table { entries } = v else {
+        fail systo.Error { message: "$path: `$name` must be a table" }
+    }
+    let d = systo.config.TaskDef {}
+    for e in entries {
+        let k = e.key.clone()
+        if k == "depends_on" || k == "dependsOn" {
+            d.depends_on = .Some(str_list(e.value, path, "$name.$k")?)
+        } else if k == "inputs" {
+            d.inputs = .Some(str_list(e.value, path, "$name.$k")?)
+        } else if k == "outputs" {
+            d.outputs = .Some(str_list(e.value, path, "$name.$k")?)
+        } else if k == "env" {
+            d.env = .Some(str_list(e.value, path, "$name.$k")?)
+        } else if k == "pass_through_env" || k == "passThroughEnv" {
+            d.pass_through_env = .Some(str_list(e.value, path, "$name.$k")?)
+        } else if k == "cache" {
+            d.cache = .Some(one_bool(e.value, path, "$name.$k")?)
+        } else if k == "persistent" {
+            d.persistent = .Some(one_bool(e.value, path, "$name.$k")?)
+        } else if k == "interactive" {
+            d.interactive = .Some(one_bool(e.value, path, "$name.$k")?)
+        } else if k == "output_logs" || k == "outputLogs" {
+            d.output_logs = .Some(one_str(e.value, path, "$name.$k")?)
+        } else if k == "command" {
+            d.command = .Some(one_str(e.value, path, "$name.$k")?)
+        } else {
+            fail systo.Error { message: "$path: unknown key `$k` in task `$name`" }
+        }
+    }
+    d
+}
+
+priv fn pick<T: Clone>(over: Option<T>, base: Option<T>) -> Option<T> {
+    if over is .Some(v) { .Some(v.clone()) } else { base }
+}
+
+/// `base` with every field `over` sets taking its value.
+pub fn merge_task(base: systo.config.TaskDef, over: systo.config.TaskDef) -> systo.config.TaskDef {
+    systo.config.TaskDef {
+        depends_on: pick(over.depends_on, base.depends_on),
+        inputs: pick(over.inputs, base.inputs),
+        outputs: pick(over.outputs, base.outputs),
+        cache: pick(over.cache, base.cache),
+        env: pick(over.env, base.env),
+        pass_through_env: pick(over.pass_through_env, base.pass_through_env),
+        persistent: pick(over.persistent, base.persistent),
+        interactive: pick(over.interactive, base.interactive),
+        output_logs: pick(over.output_logs, base.output_logs),
+        extends: pick(over.extends, base.extends),
+        command: pick(over.command, base.command),
+    }
+}
+
+priv fn one_str(v: toml.Value, path: str, key: str) -> str fails { systo.Error } {
+    let .Str { v: s } = v else {
+        fail systo.Error { message: "$path: `$key` must be a string" }
+    }
+    s.clone()
+}
+
+priv fn one_bool(v: toml.Value, path: str, key: str) -> bool fails { systo.Error } {
+    let .Bool { v: b } = v else {
+        fail systo.Error { message: "$path: `$key` must be true or false" }
+    }
+    b
+}
+
+priv fn concurrency_value(v: toml.Value, path: str) -> str fails { systo.Error } {
+    match v {
+        .Int { v: n } => {
+            if n < 1 {
+                fail systo.Error { message: "$path: `concurrency` must be at least 1" }
+            }
+            "$n"
+        },
+        .Str { v: s } => {
+            if s.ends_with("%") {
+                fail systo.Error { message: "$path: `concurrency` percentages are not supported yet" }
+            }
+            s.clone()
+        },
+        _ => fail systo.Error { message: "$path: `concurrency` must be a number or a string" },
+    }
+}
+
+priv fn str_list(v: toml.Value, path: str, key: str) -> Vec<str> fails { systo.Error } {
+    let .Array { items } = v else {
+        fail systo.Error { message: "$path: `$key` must be an array of strings" }
+    }
+    let out: Vec<str> = []
+    for item in items {
+        let .Str { v: s } = item else {
+            fail systo.Error { message: "$path: `$key` must be an array of strings" }
+        }
+        out.push(s.clone())
+    }
+    out
+}

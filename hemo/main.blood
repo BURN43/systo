@@ -1,9 +1,0 @@
-namespace hemo
-
-/// The `hemo` program.
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env } {
-    let cwd = std.sys.Fs.resolve(".") ?? "."
-    provide { std.tasks.PoolTasks, std.sys.Signals.Live, std.os.Libc } {
-        run.execute(std.os.args(), cwd)
-    }
-}

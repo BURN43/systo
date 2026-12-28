@@ -1,4 +1,4 @@
 {
-  "comment": "Scenarios hemo still fails. CI runs --expected-failures with this file: an unlisted failure or a listed scenario that passes fails the build. Remove a scenario as soon as it passes; never add one that existed before (check-shrink.ts). See README.",
+  "comment": "Scenarios systo still fails. CI runs --expected-failures with this file: an unlisted failure or a listed scenario that passes fails the build. Remove a scenario as soon as it passes; never add one that existed before (check-shrink.ts). See README.",
   "failing": {}
 }
