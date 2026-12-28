@@ -30,6 +30,21 @@ pub struct Ended {
 /// to `STOP_GRACE_NS`, then kills the group; `STOP_NOW` kills it at once. When the process
 /// exits but its group keeps a pipe open, the group is killed after `DRAIN_NS`.
 pub fn run_prefixed(argv: Vec<str>, cwd: str, env: Option<Vec<str>>, prefix: str, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>) -> Ended needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let none = std.bytes.Bytes.new()
+    run_logged(argv, cwd, env, prefix, Output { live: true, capture: false }, stop, lock, mut none)?
+}
+
+/// What happens to a task's output lines.
+@derive(Copy)
+pub struct Output {
+    /// written to clot's stdout/stderr as they come, prefixed
+    pub live: bool,
+    /// appended to the log (unprefixed, stdout and stderr in the order they came)
+    pub capture: bool,
+}
+
+/// `run_prefixed`, with the output shown live or not and captured into `log` or not.
+pub fn run_logged(argv: Vec<str>, cwd: str, env: Option<Vec<str>>, prefix: str, out: Output, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>, mut log: std.bytes.Bytes) -> Ended needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let cmd = std.sys.command(argv[0])
     for i in 1..argv.len() {
         cmd.args.push(argv[i].clone())
@@ -40,10 +55,10 @@ pub fn run_prefixed(argv: Vec<str>, cwd: str, env: Option<Vec<str>>, prefix: str
     opts.stdin = .Null
     opts.own_group = true
     let child = std.sys.spawn_io(cmd, opts)?
-    pump(prefix, move child, stop, lock)?
+    pump(prefix, out, move child, stop, lock, mut log)?
 }
 
-priv fn pump(prefix: str, move c: std.sys.IoChild, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>) -> Ended needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+priv fn pump(prefix: str, o: Output, move c: std.sys.IoChild, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>, mut log: std.bytes.Bytes) -> Ended needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let pid = c.pid()
     let out = std.bytes.Bytes.new()
     let err = std.bytes.Bytes.new()
@@ -80,13 +95,13 @@ priv fn pump(prefix: str, move c: std.sys.IoChild, stop: std.sync.Atomic<u64>, l
             if out_open {
                 if read_slice(mut c, false, mut out, READ_SLICE_NS)? is .Some(n) {
                     if n == 0 { out_open = false }
-                    write_lines(prefix, mut out, !out_open, false, lock)?
+                    write_lines(prefix, mut out, !out_open, false, o, lock, mut log)?
                 }
             }
             if err_open {
                 if read_slice(mut c, true, mut err, if out_open { 0 } else { READ_SLICE_NS })? is .Some(n) {
                     if n == 0 { err_open = false }
-                    write_lines(prefix, mut err, !err_open, true, lock)?
+                    write_lines(prefix, mut err, !err_open, true, o, lock, mut log)?
                 }
             }
         }
@@ -101,8 +116,8 @@ priv fn pump(prefix: str, move c: std.sys.IoChild, stop: std.sync.Atomic<u64>, l
     if out_open || err_open || leader is .None {
         // stopped, or the leader is gone but its group still holds a pipe: kill the group
         c.abort()
-        write_lines(prefix, mut out, true, false, lock)?
-        write_lines(prefix, mut err, true, true, lock)?
+        write_lines(prefix, mut out, true, false, o, lock, mut log)?
+        write_lines(prefix, mut err, true, true, o, lock, mut log)?
         return Ended { exit: leader ?? std.sys.Exit.Signal { number: 9 }, stopped }
     }
     Ended { exit: c.close_exit()?, stopped }
@@ -132,25 +147,19 @@ priv fn read_slice(mut c: std.sys.IoChild, stderr: bool, mut into: std.bytes.Byt
 }
 
 /// Writes every complete line in `buf` as `prefix + line` (one write per line, under `lock`)
-/// and keeps the incomplete tail; with `last`, the tail is written too, with a newline added.
-priv fn write_lines(prefix: str, mut buf: std.bytes.Bytes, last: bool, stderr: bool, lock: std.sync.Mutex<u8>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+/// when `o.live`, appends it to `log` when `o.capture`, and keeps the incomplete tail; with
+/// `last`, the tail is taken too, with a newline added.
+priv fn write_lines(prefix: str, mut buf: std.bytes.Bytes, last: bool, stderr: bool, o: Output, lock: std.sync.Mutex<u8>, mut log: std.bytes.Bytes) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let v = buf.view_of()
     let start: u64 = 0
     for i in 0..v.len() {
         if v[i] == '\n' {
-            let line = std.bytes.Bytes.new()
-            line.push_str(prefix)
-            line.push_bytes(v[start..i + 1])
-            write_line(line, stderr, lock)?
+            emit(prefix, v[start..i + 1], false, stderr, o, lock, mut log)?
             start = i + 1
         }
     }
     if last && start < v.len() {
-        let line = std.bytes.Bytes.new()
-        line.push_str(prefix)
-        line.push_bytes(v[start..v.len()])
-        line.push_str("\n")
-        write_line(line, stderr, lock)?
+        emit(prefix, v[start..v.len()], true, stderr, o, lock, mut log)?
         start = v.len()
     }
     if start > 0 {
@@ -158,6 +167,29 @@ priv fn write_lines(prefix: str, mut buf: std.bytes.Bytes, last: bool, stderr: b
         rest.push_bytes(v[start..v.len()])
         buf = rest
     }
+}
+
+/// One line (with its newline unless `add_newline`) to the terminal and/or the log.
+priv fn emit(prefix: str, line: [u8], add_newline: bool, stderr: bool, o: Output, lock: std.sync.Mutex<u8>, mut log: std.bytes.Bytes) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if o.capture {
+        log.push_bytes(line)
+        if add_newline { log.push_str("\n") }
+    }
+    if o.live {
+        let full = std.bytes.Bytes.new()
+        full.push_str(prefix)
+        full.push_bytes(line)
+        if add_newline { full.push_str("\n") }
+        write_line(full, stderr, lock)?
+    }
+}
+
+/// Writes the lines of a captured `log` to stdout as `prefix + line` (a cache replay).
+pub fn replay(prefix: str, log: [u8], lock: std.sync.Mutex<u8>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    buf.push_bytes(log)
+    let none = std.bytes.Bytes.new()
+    write_lines(prefix, mut buf, true, false, Output { live: true, capture: false }, lock, mut none)?
 }
 
 priv fn write_line(line: std.bytes.Bytes, stderr: bool, lock: std.sync.Mutex<u8>) needs { std.sys.Stdio } fails { std.sys.IoError } {

@@ -14,7 +14,7 @@ pub struct RunInfo {
 
 @derive(std.Json, std.Show)
 pub struct CacheStatus {
-    /// `HIT` or `MISS`; always `MISS` until the cache exists
+    /// `HIT` (restored from the cache) or `MISS`
     pub status: str,
 }
 

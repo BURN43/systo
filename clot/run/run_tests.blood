@@ -401,3 +401,44 @@ test "only declared variables change the task hash" {
         assert (c ?? "") != a
     }
 }
+
+/// npm workspace in a git repo with one package `lib`: `build` appends to the ignored `ran.txt`
+/// and writes `dist/o.txt` (`outputs: ["dist/**"]`).
+priv fn cache_repo(root: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"npm@11.0.0\", \"workspaces\": [\"packages/*\"] }")?
+    put("$root/turbo.json", "{ \"tasks\": { \"build\": { \"outputs\": [\"dist/**\"] } } }")?
+    put("$root/.gitignore", "dist/\nran.txt\n.clot/\n")?
+    put("$root/packages/lib/package.json", manifest("lib", "echo ran >> ran.txt; mkdir -p dist && echo out > dist/o.txt && echo building", []))?
+    let cmd = std.sys.command("git")
+    cmd.args.push("init")
+    cmd.args.push("-q")
+    cmd.cwd = root.clone()
+    let _ = std.sys.Process.run_status(cmd)?
+}
+
+test "a second run is a cache hit: outputs restored, log replayed, script not run; --force runs it" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try cache_repo(root)
+        let first = execute(["build"], root)
+        std.sys.Fs.remove_tree("$root/packages/lib/dist") ?? ()
+        let dry = execute(["build", "--dry=json"], root)
+        let dry_out = stdout_text()
+        let second = execute(["build"], root)
+        let ran_twice = std.sys.Fs.read_text("$root/packages/lib/ran.txt") ?? ""
+        let restored = std.sys.Fs.read_text("$root/packages/lib/dist/o.txt") ?? ""
+        let forced = execute(["build", "--force"], root)
+        let ran_forced = std.sys.Fs.read_text("$root/packages/lib/ran.txt") ?? ""
+        let out = stdout_text()
+        t.close()?
+        r?
+        assert first == 0 && dry == 0 && second == 0 && forced == 0
+        assert dry_out.contains("\"HIT\"")
+        assert ran_twice == "ran\n"
+        assert restored == "out\n"
+        assert out.contains("lib:build: cache hit, replaying logs ")
+        assert out.contains("lib:build: cache bypass, force executing ")
+        assert ran_forced == "ran\nran\n"
+    }
+}

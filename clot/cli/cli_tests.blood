@@ -85,3 +85,26 @@ test "--env-mode and --framework-inference" {
     assert !run_opts(["build", "--framework-inference", "false"])?.framework_inference
     assert run_opts(["build", "--framework-inference"])?.framework_inference
 }
+
+test "--force, --cache and --output-logs as in Turborepo 2.11" {
+    let d = run_opts(["build"])?
+    assert !d.force
+    assert d.cache_read && d.cache_write
+    assert d.output_logs == .None
+    assert run_opts(["build", "--force"])?.force
+    assert !run_opts(["build", "--force=false"])?.force
+    let r = run_opts(["build", "--cache=local:r"])?
+    assert r.cache_read && !r.cache_write
+    let w = run_opts(["build", "--cache=local:w,remote:r"])?
+    assert !w.cache_read && w.cache_write
+    // local left out (or empty) turns the local cache off
+    let off = run_opts(["build", "--cache=remote:rw"])?
+    assert !off.cache_read && !off.cache_write
+    let empty = run_opts(["build", "--cache=local:"])?
+    assert !empty.cache_read && !empty.cache_write
+    assert parse_error(["build", "--cache=local:x"]).contains("--cache=local:x")
+    assert parse_error(["build", "--cache=disk:rw"]).contains("--cache=disk:rw")
+    assert run_opts(["build", "--output-logs=new-only"])?.output_logs == .Some(clot.cache.LogMode.NewOnly)
+    assert run_opts(["build", "--output-logs", "none"])?.output_logs == .Some(clot.cache.LogMode.None)
+    assert parse_error(["build", "--output-logs=loud"]).contains("loud")
+}
