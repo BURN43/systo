@@ -4,81 +4,94 @@
 
 # systo
 
-**A drop-in replacement for Turborepo with a stricter cache, in a 3.3 MB binary.**
+**The build and test cache for Blood workspaces.**
 
-Same `turbo.json`. Same commands. No Node.js, no daemon.
+Cached `blood test`, `check`, `lint` and `build` — 9 to 61 ms when nothing changed.
 
 [![CI](https://github.com/BURN43/systo/actions/workflows/ci.yml/badge.svg)](https://github.com/BURN43/systo/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/BURN43/systo?include_prereleases)](https://github.com/BURN43/systo/releases)
-![npm: coming soon](https://img.shields.io/badge/npm-coming%20soon-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-![systo Compare measuring react-router: today's build 7.8 s, systo first run 6.7 s, cached 23 ms](docs/images/systo-hero.gif)
-
 </div>
+
+systo reads `workspace.blood` and each member's `package.blood`, runs every
+member's tasks in dependency order and in parallel, skips members whose inputs
+did not change, and replays their saved logs and outputs. Zero config: `test`,
+`check`, `lint` and `build` are built in.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/blood-bench-dark.svg">
+  <img alt="blood test vs systo on BloodUI, blood-web and flowscope: cached and one-file-change runs, lower is better" src="docs/images/blood-bench-light.svg">
+</picture>
 
 ## Try it
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh
-cd your-turborepo
-systo run build          # instead of: turbo run build
+# or: brew install BURN43/tap/systo
+
+cd your-blood-workspace
+systo run test           # or: systo run check lint test
 ```
 
-Or with Homebrew: `brew install BURN43/tap/systo` (npm: coming soon). macOS arm64 and Linux
-(x64, arm64); Windows via WSL. This is a **beta**.
+Needs Blood 0.0.25 on `PATH`; cached hits do not start Blood. macOS arm64 and
+Linux (x64, arm64); Windows via WSL. This is a **beta** (0.1.0-beta.2), not on
+npm.
 
-No `turbo.json` yet? `systo init` suggests one for a plain pnpm/npm/yarn/bun
-workspace.
+## Numbers
 
-## Why
+Each repo measured in a fresh copy, Apple M5, Blood 0.0.25 default. The
+`blood test` column is its one-file-change run (its warm run).
 
-**Less waiting on the runner.** Measured against Turborepo 2.11.17 on public
-monorepos, same machine, both native binaries:
+| Repo | `blood test` | systo, one file changed | systo, nothing changed |
+|---|---:|---:|---:|
+| flowscope (5 926 tests) | 43.39 s | **5.99 s** | **55.0 ms** |
+| blood-web (12 members, 77 tests) | 387 ms | **217 ms** | **14.5 ms** |
+| BloodUI (3 members, 186 tests) | 4.23 s | **461 ms** | **8.8 ms** |
 
-| Repo | Nothing changed (cached) | One file changed |
-|---|---|---|
-| n8n (129 packages) | **530 ms** vs 1 291 ms | **711 ms** vs 3 890 ms |
-| langfuse (14) | **117 ms** vs 359 ms | **268 ms** vs 959 ms |
-| monorepo-benchmarks (110) | **1.08 s** vs 3.83 s | **1.31 s** vs 6.20 s |
-| astro (619) | 449 ms vs **412 ms** | 15.8 s vs **14.0 s** |
+Cold runs with no cache are about the same or slightly slower than `blood test`:
+BloodUI 10.93 s vs 10.97 s and blood-web 5.53 s vs 5.64 s are level, flowscope
+was 435.41 s vs 411.92 s (one cold run, noisy). systo does not make Blood
+compile or test faster; it replays cached results. Full tables, ranges, losses
+and the `check lint test` rows: [bench/BLOOD.md](bench/BLOOD.md).
 
-systo is faster on most repos and slower on some: astro above, and first runs
-without a cache on four repos (up to 1.19×). All numbers, including the
-losses: [docs/benchmarks.md](docs/benchmarks.md).
+## Why it's correct
 
-**A stricter cache.** A wrong cache hit ships stale code. systo closes six
-cases where Turborepo reuses a result it shouldn't, for example a file edited
-while the task runs, a path like `app/[id]/page.tsx`, or a `file:` dependency
-outside the repo. [The full list](docs/COMPATIBILITY.md#intended-differences-where-systo-is-stricter-than-turborepo).
+- **Dependencies from `package.blood`.** Workspace and `.Path` dependencies
+  become graph edges, so `^build` / `^test` run in order and a dependency's
+  change misses its dependents.
+- **Inputs that matter.** `package.lock`, `.blood-version`, `workspace.blood`,
+  `blood-lint.json` and the values of `BLOOD_*` variables are hashed; changing
+  one invalidates the cache.
+- **Per-member test scope.** Each member's `test` runs only its own test files;
+  a leaf edit re-runs that member and leaves the others cached (BloodUI
+  re-ran 1 of 3 test tasks, flowscope 1 of 2).
+- **Model-checked scheduler.** The scheduler is checked with Blood's `verify`,
+  and a cache hit never invokes Blood.
 
-**Small.** One 3.3 MB binary (Turborepo installs ~54 MB) and less memory on
-10 of 11 tested repos.
+Details and limits: [docs/blood.md](docs/blood.md).
 
-**Works without a task runner.** The macOS app *systo Compare* measures your
-repo: today's build, systo's first run, systo cached. Above: react-router,
-7.8 s → 23 ms when nothing changed.
+## For coding agents
 
-**Made for coding agents.** Agents rebuild and retest all day. Give yours
-[docs/agents.md](docs/agents.md):
+Agents rebuild and retest all day; cached runs are 9–61 ms and need no Blood.
+Point yours at [docs/agents.md](docs/agents.md):
 
 ```text
 Set up systo from https://github.com/BURN43/systo and read docs/agents.md. Use `systo run` for build, test and lint in this repo.
 ```
 
-## Good to know
+## Also a drop-in for Turborepo
 
-- Reads `turbo.json` / `turbo.jsonc` as Turborepo 2.11.17 does; unsupported
-  keys are reported, not ignored. [Compatibility](docs/COMPATIBILITY.md).
-- Local cache only (`.systo/cache`); no remote cache yet. For CI, keep it with
-  your CI's cache step: [example](docs/installing.md#sharing-the-cache-in-ci).
-- Not only JavaScript: `systo.toml` runs Go, Rust, Python or mixed repos.
-  [Configuration](docs/configuration.md).
-- Blood workspaces (`workspace.blood` / `package.blood`): one `systo run test`
-  caches per member and passes `BLOOD_*` toolchain vars. [Blood](docs/blood.md).
-- Tested on large public repos (astro, n8n, nuxt, prisma, react-router, …):
-  [bench/BIGREPOS.md](bench/BIGREPOS.md).
-- Written in [Blood](https://blood-lang.org); the scheduler is model-checked.
+For JS workspaces, systo reads `turbo.json` / `turbo.jsonc` as Turborepo
+2.11.17 does: same config, same commands, no Node and no daemon, one 3.3 MB
+binary (Turborepo's is ~54 MB). Its cache is stricter: six cases where
+Turborepo reuses a result it shouldn't are closed, and unsupported keys are
+reported, not ignored. It was faster on most public monorepos and slower on
+some (e.g. n8n cached 530 ms vs 1 291 ms; astro cached 449 ms vs 412 ms).
+Feature matrix: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). All numbers,
+including losses: [docs/benchmarks.md](docs/benchmarks.md). Local cache only
+(`.systo/cache`); CI cache example in
+[docs/installing.md](docs/installing.md#sharing-the-cache-in-ci).
 
 ## How it was made
 
@@ -102,9 +115,9 @@ on public repos were the judges. The commit history is the real one.
 
 ## Docs
 
-[Installing](docs/installing.md) · [Configuration](docs/configuration.md) ·
-[Compatibility](docs/COMPATIBILITY.md) · [Benchmarks](docs/benchmarks.md) ·
-[For agents](docs/agents.md) · [Contributing](CONTRIBUTING.md) ·
-[All docs](docs/README.md)
+[Blood workspaces](docs/blood.md) · [Installing](docs/installing.md) ·
+[Configuration](docs/configuration.md) · [Compatibility](docs/COMPATIBILITY.md) ·
+[Benchmarks](docs/benchmarks.md) · [For agents](docs/agents.md) ·
+[Contributing](CONTRIBUTING.md) · [All docs](docs/README.md)
 
 MIT licensed.
