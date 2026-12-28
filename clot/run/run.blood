@@ -58,6 +58,17 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
     let envs = clot.env.graph(ws, g, clot.env.current()?, clot.env.settings(turbo, opts.env_mode, opts.framework_inference)?)
     let hashes = clot.hash.graph(ws, turbo, g, envs)?
     let plans = cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)))?
+    let trace = opts.verbosity >= 2
+    if trace {
+        for i in 0..g.nodes.len() {
+            let n = g.nodes[i].clone()
+            let h = hashes[i].hash.clone()
+            std.sys.Stdio.eprintln("clot: trace: ${n.id}: hash $h")
+            std.sys.Stdio.eprintln("clot: trace: ${n.id}: cache key $h")
+            std.sys.Stdio.eprintln("clot: trace: ${n.id}: cache lookup ${cache_status(plans.get_cloned(i) ?? .None)}")
+            std.sys.Stdio.eprintln(clot.summary.env_line(n.id, envs[i]))
+        }
+    }
     let facts = task_facts(g, hashes, plans)
     if opts.dry == clot.cli.DryMode.Json {
         say(clot.summary.encode(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
@@ -67,6 +78,7 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         say(clot.summary.encode_text(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
         return 0
     }
+    let color = clot.summary.color_enabled(opts.color ?? std.sys.ColorMode.Auto, 1)
     let exec_opts = clot.exec.Options {
         root: root.clone(),
         command: clot.exec.script_command(ws.package_manager),
@@ -74,6 +86,8 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         concurrency,
         env: child_envs(envs, hashes),
         cache: plans,
+        color,
+        trace,
     }
     let report = clot.exec.run(g, exec_opts)?
     let results = report.results

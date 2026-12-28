@@ -1,0 +1,92 @@
+namespace clot.summary
+
+/// ANSI colors for task prefixes, as Turborepo's stream UI: one color per package, stable for
+/// a package name across runs.
+priv fn package_slot(pkg: str) -> u64 {
+    let h: u64 = 0
+    let bs: [u8] = pkg
+    for b in bs {
+        h = (h * 33 + b.to_u64()) % 1_000_003
+    }
+    h % 6
+}
+
+/// SGR color code (31-36) of `pkg`, from its name alone.
+pub fn package_color(pkg: str) -> u8 {
+    let palette: [u8] = [36, 35, 33, 32, 31, 34]
+    palette[package_slot(pkg)]
+}
+
+/// `prefix` wrapped in `pkg`'s color (reset after it, as turbo does), or plain when off.
+pub fn colored_prefix(prefix: str, pkg: str, color: bool) -> str {
+    if !color { return prefix.clone() }
+    "\u{1b}[${package_color(pkg)}m${prefix}\u{1b}[0m"
+}
+
+/// Whether ANSI color is emitted on `fd`, deciding like `std.sys.ColorMode.is_enabled`:
+/// explicit modes first; auto honors NO_COLOR, FORCE_COLOR/CLICOLOR_FORCE, CLICOLOR=0,
+/// TERM=dumb and whether `fd` is a terminal.
+pub fn color_enabled(mode: std.sys.ColorMode, fd: i32) -> bool needs { std.sys.Env, std.sys.Stdio } {
+    match mode {
+        .Never => false,
+        .Always => true,
+        .Auto => {
+            if env_non_empty("NO_COLOR") { return false }
+            if env_force("FORCE_COLOR") || env_force("CLICOLOR_FORCE") { return true }
+            if std.sys.Env.var("CLICOLOR") is .Some(v) && v == "0" { return false }
+            if std.sys.Env.var("TERM") is .Some(t) && t == "dumb" { return false }
+            std.sys.Stdio.is_tty(fd)
+        },
+    }
+}
+
+priv fn env_non_empty(name: str) -> bool needs { std.sys.Env } {
+    let .Some(v) = std.sys.Env.var(name) else { return false }
+    !v.is_empty()
+}
+
+priv fn env_force(name: str) -> bool needs { std.sys.Env } {
+    let .Some(v) = std.sys.Env.var(name) else { return false }
+    !v.is_empty() && v != "0"
+}
+
+/// The fields of a task's `env.hash_part` needed to summarize it without values.
+@derive(std.Json)
+priv struct HashedEnv {
+    mode: str,
+    framework_inference: bool,
+    global_env: Vec<str>,
+    global_pass_through_env: Vec<str>,
+    global_vars: Vec<str>,
+    framework: str,
+    task_vars: Vec<str>,
+}
+
+priv fn name_of(entry: str) -> str {
+    let kv = std.text.split_once(entry, "=") ?? std.text.Pair { before: entry.clone(), after: "" }
+    kv.before.clone()
+}
+
+priv fn join_names(names: Vec<str>) -> str {
+    if names.is_empty() { "-" } else { std.text.join(names, ",") }
+}
+
+/// A `-vv` trace line for a task's environment: only variable names and counts, never values.
+pub fn env_line(id: str, t: clot.env.TaskEnv) -> str {
+    let passed: Vec<str> = []
+    for e in t.child { passed.push(name_of(e)) }
+    let hashed: Vec<str> = []
+    match try std.json.decode<HashedEnv>(t.hash_part) {
+        .Ok(h) => {
+            for e in h.global_vars { hashed.push(name_of(e)) }
+            for e in h.task_vars {
+                let n = name_of(e)
+                if !hashed.contains(n) { hashed.push(n) }
+            }
+        },
+        .Err(_) => {},
+    }
+    hashed.sort()
+    let fw = if t.framework is .Some(f) { f.clone() } else { "none" }
+    "clot: trace: env $id: passed ${passed.len()} (${join_names(passed)}), hashed ${hashed.len()} (${join_names(hashed)}), framework $fw"
+}
