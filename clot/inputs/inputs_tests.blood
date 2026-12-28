@@ -87,7 +87,7 @@ test "listing equals git ls-files --cached --others --exclude-standard plus syml
         let t = std.test.TempDir.with_prefix("clot-inputs")?
         let root = t.path()
         let r = try edge_repo(root)
-        let got = try list("$root/pkg", [".clot"])
+        let got = try list(root, "$root/pkg", [".clot"])
         let want = try git_listing("$root/pkg")
         t.close()?
         r?
@@ -114,7 +114,7 @@ test "the root package leaves out nested packages and .clot" {
         let t = std.test.TempDir.with_prefix("clot-inputs")?
         let root = t.path()
         let r = try edge_repo(root)
-        let got = try list(root, ["pkg", ".clot"])
+        let got = try list(root, root, ["pkg", ".clot"])
         t.close()?
         r?
         assert paths(got?) == [".gitignore", "package.json"]
@@ -129,7 +129,7 @@ test "outside a git repo the walk alone is the listing" {
             put("$root/package.json", "{}")?
             put("$root/src/a.ts", "a\n")?
         }
-        let got = try list(root, [])
+        let got = try list(root, root, [])
         t.close()?
         r?
         assert paths(got?) == ["package.json", "src/a.ts"]
@@ -141,7 +141,7 @@ test "symlinks are listed as symlinks, files as files" {
         let t = std.test.TempDir.with_prefix("clot-inputs")?
         let root = t.path()
         let r = try edge_repo(root)
-        let got = try list("$root/pkg", [".clot"])
+        let got = try list(root, "$root/pkg", [".clot"])
         t.close()?
         r?
         for e in got? {
@@ -165,9 +165,162 @@ test "package.json and turbo.json are inputs even when git ignores them" {
             put("$root/turbo.json", "{}")?
             put("$root/src/a.ts", "a\n")?
         }
-        let got = try with_config_files(root, list(root, []) ?? [])
+        let got = try with_config_files(root, list(root, root, []) ?? [])
         t.close()?
         r?
         assert paths(got?) == [".gitignore", "package.json", "src/a.ts", "turbo.json"]
+    }
+}
+
+/// `pkg` with a file kept and one excluded by a sparse checkout.
+priv fn sparse_repo(root: str) needs { std.sys.Fs, std.sys.Process } fails { clot.Error } {
+    let _ = git(root, ["init", "-q"])?
+    put("$root/pkg/package.json", "{}")?
+    put("$root/pkg/src/a.ts", "a\n")?
+    put("$root/pkg/docs/d.md", "d\n")?
+    put("$root/cfg/c.json", "{}")?
+    let _ = git(root, ["add", "-A"])?
+    let _ = git(root, ["commit", "-q", "-m", "init"])?
+    let _ = git(root, ["sparse-checkout", "set", "--no-cone", "/*", "!/pkg/docs/", "!/cfg/"])?
+}
+
+priv fn index_of(es: Vec<Entry>, path: str) -> str {
+    for e in es {
+        if e.path == path { return e.index.clone() }
+    }
+    "missing"
+}
+
+/// Replaces the index content of the sparse file `path`, as a pull of an upstream change would.
+priv fn change_in_index(root: str, path: str) needs { std.sys.Fs, std.sys.Process } fails { clot.Error } {
+    put("$root/new", "changed\n")?
+    let oid = git(root, ["hash-object", "-w", "new"])?.lines()[0].clone()
+    let _ = git(root, ["update-index", "--cacheinfo", "100644,$oid,$path"])?
+    let _ = git(root, ["update-index", "--skip-worktree", path.clone()])?
+}
+
+test "sparse files are inputs, taken from the index" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let root = t.path()
+        let pkg = "$root/pkg"
+        let r = try sparse_repo(root)
+        let blob = try git(root, ["rev-parse", "HEAD:pkg/docs/d.md"])
+        let before = try list(root, pkg, [])
+        let globbed = try select(root, pkg, .Some(["docs/**", "$$TURBO_ROOT$$/cfg"]), [])
+        let excluded = try select(root, pkg, .Some(["$$TURBO_DEFAULT$$", "!docs/**"]), [])
+        let c = try change_in_index(root, "pkg/docs/d.md")
+        let after = try list(root, pkg, [])
+        t.close()?
+        r?
+        c?
+        let before_entries = before?
+        assert paths(before_entries) == ["docs/d.md", "package.json", "src/a.ts"]
+        // 33188 is the file mode 100644
+        assert index_of(before_entries, "docs/d.md") == "33188 ${std.text.trim(blob?)}"
+        assert index_of(before_entries, "src/a.ts") == ""
+        assert paths(globbed?) == ["../cfg/c.json", "docs/d.md", "package.json"]
+        assert paths(excluded?) == ["package.json", "src/a.ts"]
+        assert index_of(after?, "docs/d.md") != index_of(before_entries, "docs/d.md")
+    }
+}
+
+test "a sparse index is refused, naming the fix" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let root = t.path()
+        let r = try {
+            sparse_repo(root)?
+            let _ = git(root, ["sparse-checkout", "disable"])?
+            let _ = git(root, ["sparse-checkout", "set", "--cone", "--sparse-index", "pkg/src"])?
+        }
+        let got = try list(root, "$root/pkg", [])
+        t.close()?
+        r?
+        match got {
+            .Ok(_) => assert false,
+            .Err(e) => assert e.message.contains("--no-sparse-index"),
+        }
+    }
+}
+
+test "without git, .gitignore files up to the repo root apply, none above it" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let above = t.path()
+        let root = "$above/repo"
+        let r = try {
+            put("$above/.gitignore", "*.ts\n")?
+            put("$root/.gitignore", "node_modules/\ndist/\n")?
+            put("$root/pkg/.gitignore", "local.txt\n")?
+            put("$root/pkg/package.json", "{}")?
+            put("$root/pkg/src/a.ts", "a\n")?
+            put("$root/pkg/local.txt", "l\n")?
+            put("$root/pkg/dist/out.js", "o\n")?
+            put("$root/pkg/node_modules/x/i.js", "x\n")?
+            put("$root/pkg2/b.ts", "b\n")?
+        }
+        let got = try list(root, "$root/pkg", [])
+        t.close()?
+        r?
+        assert paths(got?) == [".gitignore", "package.json", "src/a.ts"]
+    }
+}
+
+test "submodule files are inputs, also force-added ones; an uninitialised submodule has none" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let base = t.path()
+        let lib = "$base/lib"
+        let root = "$base/repo"
+        let r = try {
+            put("$lib/.gitignore", "*.gen\n")?
+            put("$lib/s.txt", "s\n")?
+            put("$lib/f.gen", "f\n")?
+            let _ = git(lib, ["init", "-q"])?
+            let _ = git(lib, ["add", "-A"])?
+            let _ = git(lib, ["add", "-f", "f.gen"])?
+            let _ = git(lib, ["commit", "-q", "-m", "lib"])?
+            put("$root/pkg/package.json", "{}")?
+            let _ = git(root, ["init", "-q"])?
+            let _ = git(root, ["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", lib, "pkg/vendor"])?
+            let _ = git(root, ["add", "-A"])?
+            let _ = git(root, ["commit", "-q", "-m", "init"])?
+            put("$root/pkg/vendor/untracked.txt", "u\n")?
+            put("$root/pkg/vendor/x.gen", "x\n")?
+        }
+        let full = try list(root, "$root/pkg", [])
+        let d = try git(root, ["submodule", "--quiet", "deinit", "-f", "pkg/vendor"])
+        let empty = try list(root, "$root/pkg", [])
+        t.close()?
+        r?
+        let _ = d?
+        assert paths(full?) == ["package.json", "vendor/.gitignore", "vendor/f.gen", "vendor/s.txt", "vendor/untracked.txt"]
+        assert paths(empty?) == ["package.json"]
+    }
+}
+
+test "the global ignore file is the one git would use" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let home = t.path()
+        let r = try {
+            put("$home/.gitconfig", "[core]\n\texcludesFile = ~/mine\n")?
+            put("$home/other", "[user]\n\tname = x\n")?
+            put("$home/set", "[core]\n\texcludesfile = \"/abs/ig\"\n")?
+            put("$home/include", "[include]\n\tpath = x\n")?
+        }
+        let dflt = global_ignore(home, "", .None)
+        let other = global_ignore(home, "", .Some("$home/other"))
+        let set = global_ignore(home, "/xdg", .Some("$home/set"))
+        let null = global_ignore(home, "/xdg", .Some("/dev/null"))
+        let include = global_ignore(home, "", .Some("$home/include"))
+        t.close()?
+        r?
+        assert dflt == .Some("$home/mine")
+        assert other == .Some("$home/.config/git/ignore")
+        assert set == .Some("/abs/ig")
+        assert null == .Some("/xdg/git/ignore")
+        assert include == .None
     }
 }

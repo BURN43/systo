@@ -103,9 +103,19 @@ pub fn file(path: str, file_kind: std.sys.FileKind) -> str needs { std.sys.Fs } 
 pub fn files(dir: str, entries: Vec<clot.inputs.Entry>) -> Vec<FileHash> needs { std.sys.Fs } fails { clot.Error } {
     let out: Vec<FileHash> = []
     for e in entries {
-        out.push(FileHash { path: e.path.clone(), hash: file(std.path.join(dir, e.path), e.kind)? })
+        let hash = if e.index == "" { file(std.path.join(dir, e.path), e.kind)? } else { index_hash(e.index) }
+        out.push(FileHash { path: e.path.clone(), hash })
     }
     out
+}
+
+/// The hash of a file a sparse checkout left out: of its index mode and object id. It differs
+/// from the hash of the same file on disk, which costs a miss, never a wrong hit.
+priv fn index_hash(index: str) -> str {
+    let h = std.hash.Blake3.new()
+    h.update([0x67])
+    h.update(std.bytes.of_str(index))
+    std.enc.hex_32(h.finish())
 }
 
 /// A task's hash and the input files that went into it.
@@ -182,6 +192,13 @@ pub fn global_part(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, l
     } else {
         put(mut h, file(manifest_path, .File)?)
     }
+    // a lockfile outside a sparse checkout still says which dependencies are meant
+    for e in clot.inputs.sparse(ws.root)? {
+        if e.path == "pnpm-lock.yaml" || e.path == "package-lock.json" || e.path == "yarn.lock" || e.path == "bun.lock" || e.path == "bun.lockb" {
+            put(mut h, e.path)
+            put(mut h, e.index)
+        }
+    }
     let internal = ws.root_package.deps.clone()
     internal.sort()
     put_count(mut h, internal.len())
@@ -238,6 +255,12 @@ pub fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.
         if e.kind == std.sys.FileKind.Dir { continue }
         if !matches_any(includes, e.rel) || matches_any(excludes, e.rel) { continue }
         out.push(FileHash { path: e.rel.clone(), hash: file(e.path, e.kind)? })
+    }
+    for e in clot.inputs.sparse(root)? {
+        let segments = std.text.split(e.path, "/")
+        if segments.contains("node_modules") || segments.contains(".clot") { continue }
+        if !matches_any(includes, e.path) || matches_any(excludes, e.path) { continue }
+        out.push(FileHash { path: e.path.clone(), hash: index_hash(e.index) })
     }
     let errors = w.all_errors()
     if !errors.is_empty() {
