@@ -1,12 +1,12 @@
 [tasks.build]
 depends_on = ["^build"]
-inputs = ["src/**", "scripts/**", "package.json", "Cargo.toml"]
+inputs = ["src/**", "scripts/**", "package.json", "Cargo.toml", "Cargo.lock"]
 outputs = ["dist/**", "target/**"]
 cache = true
 
 [tasks.test]
 depends_on = ["build"]
-inputs = ["src/**", "scripts/**", "package.json", "Cargo.toml"]
+inputs = ["src/**", "scripts/**", "package.json", "Cargo.toml", "Cargo.lock"]
 outputs = []
 cache = true
 

@@ -16,9 +16,10 @@ caches `dist/**` and `bin/**`, and reuses those results on the next run.
 
 Each package's task uses an explicit shell `command` under
 `[packages."<name>".tasks.<task>]`. The Go package has a real `go.mod` and
-`main.go`; if `go` is on `PATH` the scripts run `go build` and `go test`,
-otherwise they write a shell stand-in with the same output. (This example
-was verified on a machine without Go, using that fallback.)
+`main.go` with a unit test; if Go is installed the scripts run `go build` and
+`go test` (verified with Go 1.27.5), and a failing build fails the task.
+Only without Go do they print a `NOTE:` and write a shell stand-in with the
+same output, so the example still runs anywhere.
 
 ## Files
 
