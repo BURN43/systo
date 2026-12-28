@@ -393,6 +393,32 @@ pub fn is_recursive_script(script: str) -> bool {
     false
 }
 
+/// Package filters of a pnpm recursive script (`--filter=X`, `--filter X`, `-F X`, `-FX`),
+/// in order. Passed through to systo/turbo unchanged: `./packages/**/*` selects the same
+/// packages in pnpm 11.7 and turbo/systo 2.11 (verified on react-router).
+pub fn script_filters(script: str) -> Vec<str> {
+    let toks = script_tokens(script)
+    let out: Vec<str> = []
+    if toks.is_empty() { return out }
+    let parts = std.text.split(toks[0].clone(), "/")
+    if parts[parts.len() - 1u64] != "pnpm" { return out }
+    let i: u64 = 0
+    while i < toks.len() {
+        let t = toks[i].clone()
+        if (t == "--filter" || t == "-F") && i + 1u64 < toks.len() {
+            out.push(toks[i + 1u64].clone())
+            i += 1u64
+        } else if t.starts_with("--filter=") {
+            out.push(t[9..t.len()].clone())
+        } else if t.starts_with("-F") && t.len() > 2u64 {
+            let rest = t[2..t.len()].clone()
+            if rest.starts_with("=") { out.push(rest[1..rest.len()].clone()) } else { out.push(rest) }
+        }
+        i += 1u64
+    }
+    out
+}
+
 /// Shell-ish tokens: whitespace split, quotes stripped.
 priv fn script_tokens(script: str) -> Vec<str> {
     let b: [u8] = script
@@ -538,6 +564,12 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
             if !root_scripts.contains(name) { continue }
             let script = root_scripts.lookup(name.clone()) ?? ""
             if is_recursive_script(script.clone()) {
+                let filters = script_filters(script.clone())
+                if !filters.is_empty() {
+                    let fargs: Vec<str> = []
+                    for f in filters { fargs.push("--filter=$f") }
+                    std.sys.Stdio.eprintln("systo: note: your $name runs only ${std.text.join(filters, ", ")}; use `systo run $name ${std.text.join(fargs, " ")}`")
+                }
                 std.sys.Stdio.eprintln("systo: note: skipping root script `$name` ($script): recursive runner; it would double-run workspace packages")
             } else {
                 root_task_names.push(name.clone())
@@ -786,6 +818,31 @@ pub fn run(opts: systo.cli.InitOptions, cwd: str) -> bool needs { std.sys.Fs, st
         fail systo.Error { message: "already configured: $root has a turbo.json, turbo.jsonc or systo.toml; remove it before running `systo init`" }
     }
     let ws = systo.workspace.load(root)?
+    if opts.print_scope {
+        let out = "{\n  \"tasks\": {"
+        let rows: Vec<str> = []
+        for name in selected_task_names(ws, opts.extra_tasks.clone()) {
+            if ws.single_package || !ws.root_package.scripts.contains(name.clone()) { continue }
+            let script = ws.root_package.scripts.lookup(name.clone()) ?? ""
+            let filters = script_filters(script)
+            if filters.is_empty() { continue }
+            let count = match try systo.filter.select(ws, filters.clone()) {
+                .Ok(names) => names.len(),
+                .Err(_) => 0u64,
+            }
+            let fq: Vec<str> = []
+            for f in filters { fq.push(json_str(f.clone())) }
+            rows.push("    \"$name\": { \"filters\": [${std.text.join(fq, ", ")}], \"packages\": $count }")
+        }
+        if !rows.is_empty() { out.push("\n") }
+        out.push(std.text.join(rows, ",\n"))
+        if !rows.is_empty() { out.push("\n  ") }
+        out.push("}\n}\n")
+        std.sys.Stdio.write_out(out) catch {
+            std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot write to stdout: $kind" },
+        }
+        return true
+    }
     if opts.snapshot is .Some(out_path) {
         let snap = snapshot(ws)?
         write_text(out_path, encode_snapshot(snap))?

@@ -142,6 +142,43 @@ test "init detects npm, yarn and bun workspaces" {
 }
 
 @timeout(ms: 120000)
+test "script_filters extracts pnpm package filters in order" {
+    assert script_filters("pnpm run --filter=\"./packages/**/*\" build") == ["./packages/**/*"]
+    assert script_filters("pnpm --filter @x/a --filter=!@x/b run build") == ["@x/a", "!@x/b"]
+    assert script_filters("pnpm -F @x/a run build") == ["@x/a"]
+    assert script_filters("pnpm -F@x/a run build") == ["@x/a"]
+    assert script_filters("pnpm --filter=@x/a run build") == ["@x/a"]
+    assert script_filters("pnpm -r build") == []
+    assert script_filters("npm run build --workspaces") == []
+}
+
+@timeout(ms: 120000)
+test "init notes filtered root scripts and --print-scope reports filters and package count" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-scope")?
+        let root = t.path()
+        let r = try pnpm_repo(root)
+        let r1 = try put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"pnpm@10.4.1\", \"scripts\": { \"build\": \"pnpm run --filter=\\\"./apps/*\\\" build\" } }")
+        let code = systo.run.execute(["init", "--print"], root)
+        let err = stderr_text()
+        let base = stdout_text().len()
+        let code2 = systo.run.execute(["init", "--print-scope"], root)
+        let all = stdout_text()
+        let scope = all[base..all.len()]
+        t.close()?
+        r?
+        r1?
+        assert code == 0 && code2 == 0
+        assert err.contains("your build runs only ./apps/*; use `systo run build --filter=./apps/*`")
+        assert err.contains("skipping root script `build`")
+        let doc = std.json.Value.parse(scope)?
+        let build = doc.get("tasks")?.get("build")?
+        assert build.get("filters")?.at(0)?.as_str() == .Some("./apps/*")
+        assert build.get("packages")?.as_u64() == .Some(2u64)
+    }
+}
+
+@timeout(ms: 120000)
 test "is_recursive_script recognises package-manager recursive forms" {
     let yes: Vec<str> = [
         "pnpm -r build", "pnpm --recursive build", "pnpm run -r build",
