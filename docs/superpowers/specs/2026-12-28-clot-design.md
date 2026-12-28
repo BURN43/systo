@@ -97,6 +97,13 @@ Chosen: C, with A first. Version 1 is A; the internal model (packages, tasks,
 inputs, outputs, env, edges) is format-neutral so B's format can map onto it
 in version 2.
 
+Version 2 direction (decided 2026-12-28): a plain, language-agnostic config
+file for any repo (Python, Go, Rust, mixed), plus Blood as the home language:
+clot understands Blood workspaces (`workspace.blood`, `package.blood`) with no
+config at all, so mixed Blood + TypeScript + other repos run under one tool.
+Config written in Blood itself (like Zig's `build.zig`) was rejected for now:
+it would make non-Blood developers learn Blood to use clot.
+
 ## How it works (decided parts)
 
 1. Discover: find the repo root, package manager (by lockfile), workspace
