@@ -4,6 +4,8 @@ on:
   pull_request:
   workflow_dispatch:
 permissions: { contents: read }
+env:
+  BLOOD_INSTALL_SHA256: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
 jobs:
   test:
     strategy:
@@ -12,10 +14,16 @@ jobs:
         os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install Blood (pinned)
         run: |
           curl -fsSL https://blood-lang.org/install.sh -o /tmp/blood-install.sh
+          if command -v sha256sum >/dev/null 2>&1; then
+            got="$(sha256sum /tmp/blood-install.sh | cut -d' ' -f1)"
+          else
+            got="$(shasum -a 256 /tmp/blood-install.sh | cut -d' ' -f1)"
+          fi
+          [ "$got" = "$BLOOD_INSTALL_SHA256" ] || { echo "::error::blood install.sh sha256 mismatch: $got"; exit 1; }
           BLOOD_VERSION="$(cat .blood-version)" sh /tmp/blood-install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - run: blood --version
@@ -38,16 +46,22 @@ jobs:
     defaults:
       run: { working-directory: parity }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { fetch-depth: 0 }
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with: { package_json_file: parity/package.json }
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
       - name: Install Blood (pinned)
         working-directory: .
         run: |
           curl -fsSL https://blood-lang.org/install.sh -o /tmp/blood-install.sh
+          if command -v sha256sum >/dev/null 2>&1; then
+            got="$(sha256sum /tmp/blood-install.sh | cut -d' ' -f1)"
+          else
+            got="$(shasum -a 256 /tmp/blood-install.sh | cut -d' ' -f1)"
+          fi
+          [ "$got" = "$BLOOD_INSTALL_SHA256" ] || { echo "::error::blood install.sh sha256 mismatch: $got"; exit 1; }
           BLOOD_VERSION="$(cat .blood-version)" sh /tmp/blood-install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Build clot
