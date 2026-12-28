@@ -8,7 +8,7 @@ binary.
   `turbo.json` and workspace; swap `turbo` for `clot`.
 - **Language-agnostic task execution.** `clot.toml` defines tasks for any
   language (Python, Go, Rust, mixed), and JS workspaces keep working as before.
-- **1.8 MB standalone binary.** One static executable, no install tree.
+- **~3 MB standalone binary** (Turborepo: ~54 MB). One executable, no install tree.
 - **No Node.js runtime required.** Your package scripts still run through your
   package manager.
 - **Native Blood workspace support.** `workspace.blood` and `package.blood` are
@@ -41,6 +41,15 @@ command is still `clot`):
 npm install --save-dev clot-run
 npx clot build
 ```
+
+### clot Compare (macOS app, beta)
+
+A native app that compares clot with Turborepo on a monorepo (macOS arm64,
+14.4+, needs `npm i -g turbo`). Download `clot-compare-<version>-macos-arm64.dmg`
+and `SHA256SUMS` from the [release page](https://github.com/BURN43/clot/releases),
+verify with `shasum -a 256 -c --ignore-missing SHA256SUMS`, drag **clot Compare**
+to Applications, and on first open right-click → **Open** (ad-hoc signed, not
+notarized). Windows and Linux app builds: later.
 
 See [docs/installing.md](docs/installing.md) for options, manual installs and
 platform details. No release has been tagged yet; the commands above work from
@@ -251,28 +260,29 @@ in [parity/README.md](parity/README.md); the benchmark harness is in
 [bench/](bench/) ([results](bench/RESULTS.md)). See
 [docs/releasing.md](docs/releasing.md) for releasing.
 
-### Check UI (`ui/`)
+### Compare app (`ui/`)
 
-`ui/` is a small Blood TUI to run and watch the checks live. It is its own
-package (not a root workspace member), so normal test runs do not build it.
+`ui/` is the small one-screen Blood app that answers "How fast would clot be on
+my repo?": paste a local folder path or git URL, press **Compare** (a URL is
+shallow-cloned first), and it compares `turbo --dry=json` with `clot --dry=json`
+for the chosen task (default `build`). Dry runs only plan; no repository script
+is executed. The result is a calm summary such as
+`clot 800ms · Turborepo 2.1s · 2.6× faster` with a one-line check
+(`Same 13 tasks ✓ · dependencies ✓ · inputs ✓`); differing ids, raw output and
+**Run for real** live under **Details**, and a real run asks for explicit
+confirmation for that repo and task.
+
+It is its own package (not a root workspace member), so normal test runs do not
+build it:
 
 ```sh
 cd ui
-blood run              # or: blood build checkui.main -o out/ui && ./out/ui
+blood build checkui.main -o out/ui && ./out/ui
+blood check && blood test --all-reaching && blood lint
 ```
 
-- Up/Down or `j`/`k` select a step; Enter runs it; `a` runs all; `r` reruns the
-  last set; `f` edits the `blood test -k` filter (Enter runs it); `p` cycles the
-  parity scenario; `q` quits. The same actions are available as buttons.
-- Steps: blood check, blood test, blood test -k, blood lint, build clot, exec
-  stop-check/dev-check, parity harness tests, and one parity scenario (or all).
-  Commands run from the repo root under `nice -n 19`.
-- Each step shows pending/running/pass/fail, live elapsed time and its output
-  tail. A run writes `ui/reports/last-run.json` (structured) and
-  `ui/reports/last-run.html` (static report) for CI artifacts or Pages.
-- Headless for CI: `cd ui && blood run -- --headless [--all|--only id,id]
-  [--filter TEXT] [--scenario NAME] [--verbose]`.
-- Check the UI itself with `cd ui && blood check && blood test && blood lint`.
+The internal checks live only in `scripts/check-local.sh`. See
+[ui/README.md](ui/README.md) for lookup order, process audit and tests.
 
 ## License
 

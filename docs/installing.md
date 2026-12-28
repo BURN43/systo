@@ -16,6 +16,23 @@ Intel Macs and Windows have no prebuilt binary.
 
 Windows: experimental — not covered by CI parity runs; please report issues.
 
+## clot Compare (macOS app, beta)
+
+A native app that compares clot with Turborepo on a monorepo, for macOS arm64
+(14.4 or newer) with `turbo` installed (`npm i -g turbo`).
+
+1. Download `clot-compare-<version>-macos-arm64.dmg` and `SHA256SUMS` from the
+   [release page](https://github.com/BURN43/clot/releases).
+2. Verify the DMG in the folder holding both files:
+   ```sh
+   shasum -a 256 -c --ignore-missing SHA256SUMS
+   ```
+3. Open the DMG and drag **clot Compare** to Applications.
+4. First open: right-click (Control-click) **clot Compare** → **Open**, because
+   the app is ad-hoc signed, not notarized. You only need to do this once.
+
+Windows and Linux app builds: later.
+
 ## npm (JavaScript projects)
 
 ```sh

@@ -28,14 +28,20 @@ uploads everything as workflow artifacts (`release`, `npm-stage`,
    then `codesign --force --sign - --identifier dev.clot.clot`. Linux:
    `--target <arch>-unknown-linux-musl` with `BLOOD_CPU=generic`; the job fails
    if the binary has a `NEEDED` entry or an interpreter (i.e. is not static).
-3. **package** writes `SHA256SUMS`, runs `test/install.test.sh` and the npm
-   tests, stages the npm packages with `npm/scripts/stage.mjs`.
+   On macOS the job also runs `scripts/build-macos-app.sh <version>`, which
+   builds the native UI (`CLOT_UI_ENTRY`, default `checkui.main`), signs
+   `clot Compare.app` ad hoc and packs
+   `clot-compare-<version>-macos-arm64.dmg`, uploaded as the `macos-app-dmg`
+   artifact.
+3. **package** writes `SHA256SUMS` (3 binaries + the DMG), runs
+   `test/install.test.sh` and the npm tests, stages the npm packages with
+   `npm/scripts/stage.mjs`.
 4. **verify** (all three platforms) installs from the release files with
    `install.sh` (`file://`) and with npm (`npm/test/e2e.sh`), and compares the
    output with the binary's own.
 5. **publish** (tag, not dry run, `release` environment): checks
-   `SHA256SUMS` again, `gh release create` with the 3 binaries and
-   `SHA256SUMS`, then `npm publish --provenance` for the three platform
+   `SHA256SUMS` again, `gh release create` with the 3 binaries, the macOS
+   DMG and `SHA256SUMS`, then `npm publish --provenance` for the three platform
    packages and then `clot-run`.
 
 ## Homebrew formula and tap
@@ -89,6 +95,13 @@ node npm/scripts/stage.mjs --version X.Y.Z --dist dist --out npm-stage --allow-m
 `sh npm/test/e2e.sh dist/clot-<target> --version` then packs, installs
 offline and runs `npx clot`.
 
+On Apple silicon, `sh scripts/build-macos-app.sh [version]` builds the same
+`clot Compare.app` and DMG as the release workflow into `dist/` (version
+defaults to the built clot's `--version`) and adds the DMG's sha256 to
+`dist/SHA256SUMS`. `sh packaging/macos/test.sh` validates the built bundle
+(plist, signature, arm64); without a built bundle it only checks the template
+and script syntax, which is what `check-local.sh` runs.
+
 ## Pre-release checklist
 
 Owner approval is required for every step marked **(owner)**; none of them
@@ -119,8 +132,8 @@ for public repositories, so the repository has to be public first.
       (or run the workflow on the tag with `dry-run` unticked).
 - [ ] **(owner)** Approve the `release` environment deployment (this is the
       publish gate).
-- [ ] After publish: check the GitHub release has 3 binaries +
-      `SHA256SUMS`, the four npm packages are on npm, and
+- [ ] After publish: check the GitHub release has 3 binaries, the macOS
+      DMG + `SHA256SUMS`, the four npm packages are on npm, and
       `curl -fsSL https://raw.githubusercontent.com/BURN43/clot/main/install.sh | sh`
       plus `npm install -D clot-run` work on a clean machine.
 - [ ] **(owner)** Create `BURN43/homebrew-tap`, add the rendered

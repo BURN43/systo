@@ -1,12 +1,9 @@
-# clot desktop UI (`checkui`)
+# clot Compare app (`checkui`)
 
-Native Blood UI with two screens:
-
-- **Checks** — runs the nine clot self-checks (type check, tests, lint, build, process
-  tests, dev server test, harness self-test, parity) one or all at once; headless mode still
-  writes `ui/reports/last-run.json` + `.html`.
-- **Compare** — compares clot against Turborepo 2.11.17 on any monorepo: a local folder or a
-  git URL (shallow-cloned into the temp folder).
+A one-screen native Blood app that answers: **"How fast would clot be on my repo?"**
+It compares clot against Turborepo on any monorepo: a local folder or a git URL
+(shallow-cloned into the temp folder). Dry-run only; repository scripts never run
+without explicit confirmation.
 
 ## Build and run
 
@@ -16,6 +13,10 @@ blood check && blood test --all-reaching && blood lint
 blood build checkui.main -o out/ui
 ./out/ui
 ```
+
+The app entry point is `checkui.main`. The macOS bundle
+(`scripts/build-macos-app.sh`) builds that same entry as
+`Contents/MacOS/clot-compare` with `clot` next to it.
 
 Requires Blood 0.0.25 and the toolchain for the target platform:
 
@@ -36,26 +37,57 @@ On Windows the build produces `out\ui.exe`; the UI starts `turbo.cmd` / `clot.ex
 no process code. The process plumbing lives in `compare_runner.blood`. A later `ui.web`
 surface can reuse the model and views with a server-side runner.
 
-## Using Compare
+## Using the app
 
-1. Paste a **local folder path** and press **Open folder**, or paste a **git URL** and press
-   **Clone**. Opening checks for `turbo.json` and a workspace (`package.json` `workspaces` or
-   `pnpm-workspace.yaml`) and shows the repo name, packages and configured tasks. The last
-   local path is remembered in `<temp>/clot-compare/last-path.txt` and reopened on next start.
-   `ui.desktop` has no folder picker, so the path is a text field.
-2. Pick a **task** (default `build`; editable, known tasks from `turbo.json` appear as chips).
-3. **Compare (dry run)** runs `turbo run <task> --dry=json` and
-   `clot run <task> --dry=json --cache-dir=<temp>` in the repo and shows wall time, task
-   counts, and whether task sets, dependencies and inputs match (with counts and up to three
-   differing task ids). Nothing is executed and the repo is not written to.
-4. **Run for real** first shows a warning panel for the open repository and task with the
-   exact commands; nothing runs until **Run anyway** is pressed (**Cancel** drops it). It then
-   runs `turbo run <task>` then `clot run <task>` (sequentially, each with its own temp cache
-   dir), streams both outputs live and shows exit codes and wall time. The repo's dependencies
-   must already be installed; tasks may write build output into the repo. **Stop** kills the
-   running process group. Consent is per repository path + task: changing the repo or the
-   task, opening another repo, cloning, or cancelling resets it, and there is no auto-run on
-   startup, when reopening the last path, or after a clone.
+One screen, Blood look: the title **clot**, the subtitle "Compare clot with Turborepo on
+your repo", one input (local folder path or git URL), one primary button **Compare**, a
+small secondary **task** field (default `build`) and **Stop**.
+
+1. Paste a **local folder path** or a **git URL** and press **Compare**.
+   - A local folder is opened directly and dry-run compared.
+   - A git URL is shallow-cloned into the temp folder, opened and then dry-run compared
+     automatically. The clone never starts a real run.
+   - The last local path is remembered in `<temp>/clot-compare/last-path.txt` and reopened
+     on next start (never compared or run automatically).
+2. The calm result says how faster/slower clot was, e.g.
+   `clot 800ms · Turborepo 2.1s · 2.6× faster`, and one check line:
+   `Same 13 tasks ✓ · dependencies ✓ · inputs ✓` (or what differs).
+3. **Details** is collapsed by default and holds everything else: repo info, the full
+   diff text with differing task ids, both raw dry-run outputs, and **Run for real**.
+   Raw and differing values are never shown in the calm summary.
+
+### Run for real
+
+**Run for real** is inside Details and never starts directly. It first shows a warning
+panel for the open repository and task with the exact commands:
+
+> This runs the repository's own build scripts on your machine with your user
+> permissions. Only continue for repositories you trust.
+
+Nothing runs until **Run anyway** is pressed (**Cancel** drops it). It then runs
+`turbo run <task>` then `clot run <task>` (sequentially, each with its own temp cache
+dir), streams both outputs live under Details and shows exit codes and wall time.
+The repo's dependencies must already be installed; tasks may write build output into the repo.
+**Stop** kills the running process group. Consent is per repository path + task: changing
+the repo or the task, opening another repo, cloning, or cancelling resets it; there is no
+auto-run on startup, when reopening the last path, or after a clone.
+
+### Binaries
+
+- **clot**: next to the running UI executable first (same directory as argv[0], e.g.
+  `Contents/MacOS/clot` inside the macOS bundle, so the app works moved anywhere), then
+  `$CLOT_BIN`, then `<repo>/out/clot` (+ `.exe` on Windows). Build the dev binary with
+  `blood build clot.main -o out/clot` from the repo root.
+- **Turbo**: `$TURBO_BIN`, then `turbo` on `PATH` if `turbo --version` reports 2.x, then
+  the dev parity path `<repo>/parity/node_modules/.bin/turbo`. The compared repo's own
+  `node_modules/.bin/turbo` is foreign code: it is never used automatically. When no other
+  turbo exists the app shows `Turborepo not found. Install it with \`npm i -g turbo\`,
+  then press Compare again.` and offers **Use this repository's own turbo (runs code from
+  the repository)**; only pressing that opts in for the open repo, and the opt-in resets
+  when another repo is opened. No `npx` or downloads are used.
+
+All clone/cache scratch files go under the platform temp dir (`$TMPDIR` / `%TEMP%` / `%TMP%`,
+falling back to `/tmp` on unix or `.` on Windows).
 
 ### What Compare runs (audit)
 
@@ -66,39 +98,33 @@ surface can reuse the model and views with a server-side runner.
   -c filter.lfs.process= -c filter.lfs.smudge= -c filter.lfs.clean=
   -c filter.lfs.required=false -c submodule.recurse=false` and `GIT_TERMINAL_PROMPT=0`.
   Submodules are not fetched, git hooks are disabled, LFS/filter drivers and fsmonitor cannot
-  run, and the file protocol is refused. The clone only opens the repo afterwards; it never
-  starts a run.
-- **Binary lookup** runs `turbo --version` on `PATH` when no `TURBO_BIN` or
-  `parity/node_modules/.bin/turbo` exists; that is the user's own turbo binary, not repo code.
+  run, and the file protocol is refused. The clone only opens the repo (and dry-run compares
+  it); it never starts a real run.
+- **Binary lookup** runs the user's `turbo --version` on `PATH` when no `TURBO_BIN` exists;
+  that is the user's own turbo binary, not repo code.
 - **Compare (dry run)** runs `turbo run <task> --dry=json` and
   `clot run <task> --dry=json --cache-dir=<temp>`. Neither executes repository scripts: clot's
   dry mode returns before its executor (only config, lockfiles, files and the git index are
   read, hashed and planned), and turbo's dry mode only builds the task graph (it may ask the
   package manager it detects for its version, e.g. `pnpm --version`, which is not repo code).
   The parity harness also fails a dry scenario if anything executed.
-- **Run for real** is the only path that runs repository code: `turbo run <task>` and
+- **The compared repo's own turbo**, if the user opts in, runs with the same dry-run
+  arguments; the opt-in is explicit and per repo.
+- **Run for real** is the only path that runs repository scripts: `turbo run <task>` and
   `clot run <task>` execute the repo's own build scripts. It is gated in `compare.blood`
   (`request_real` → `start_real` + `take_consent`) and the UI cannot start it without a
   matching repo+task confirmation; `compare_tests.blood` proves refusal without consent,
   reset on repo/task change, and that clone completion never starts a run.
 
-### Binaries
-
-- Turbo: `$TURBO_BIN`, else `<repo>/parity/node_modules/.bin/turbo` (`turbo.cmd` on Windows),
-  else `turbo` on `PATH` if `turbo --version` reports 2.x. Otherwise the UI shows
-  `cd parity && pnpm install`.
-- clot: `$CLOT_BIN`, else `<repo>/out/clot` (+ `.exe` on Windows). Build it with
-  `blood build clot.main -o out/clot` from the repo root.
-
-All clone/cache scratch files go under the platform temp dir (`$TMPDIR` / `%TEMP%` / `%TMP%`,
-falling back to `/tmp` on unix or `.` on Windows).
-
 ## Tests
 
 ```sh
-blood test --all-reaching   # model tests: dry JSON parsing, diffing, summary text, draw smoke
+blood test --all-reaching   # model tests: dry JSON parsing, diffing, summary text, lookup order, consent, draw smoke
 ```
 
-Verified on macOS: check/lint/tests clean, `out/ui` starts, and a dry-run comparison through the
-worker against a temp copy of a Turborepo fixture matched 13/13 tasks with equal dependencies
-and inputs. Linux and Windows builds/behaviour are not verified here.
+Internal repository checks are not part of the app; run `sh scripts/check-local.sh` from the
+repo root instead.
+
+Verified on macOS: check/lint/tests clean, the app builds via `checkui.main`, and the built
+bundle resolves `clot` from its own executable directory when moved outside the repo.
+Linux and Windows builds/behaviour are not verified here.
