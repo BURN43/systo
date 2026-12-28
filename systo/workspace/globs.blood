@@ -118,11 +118,8 @@ priv fn is_file(path: str) -> bool needs { std.sys.Fs } fails { systo.Error } {
 
 /// The kind of `path`, `.None` when it doesn't exist.
 priv fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { systo.Error } {
-    let exists = std.sys.Fs.exists(path) catch {
-        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
-    }
-    if !exists { return .None }
     let st = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
         std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
     }
     .Some(st.kind)

@@ -137,13 +137,24 @@ pub fn restore_traced(p: Plan, hashes: std.sync.Atomic<u64>) -> Option<Vec<u8>> 
         _ => fail systo.Error { message: "$mpath: not a systo cache manifest" },
     }
     if m.version != FORMAT_PLAIN && m.version != FORMAT_ZSTD { return .None }
-    let log = std.sys.Fs.read(std.path.join(e, LOG)) catch {
-        std.sys.IoError { kind, path } => fail systo.Error { message: "cannot read $path: $kind" },
+    // The replayed log is only used with Full logs; other modes skip reading it.
+    let log: Vec<u8> = if p.logs == .Full {
+        std.sys.Fs.read(std.path.join(e, LOG)) catch {
+            std.sys.IoError { kind, path } => fail systo.Error { message: "cannot read $path: $kind" },
+        }
+    } else {
+        []
     }
-    let sf = read_state(p)
+    let any_file = false
+    for it in m.entries {
+        if it.kind == "file" && it.hash != "" { any_file = true }
+    }
+    let empty = StatFile { version: 1, recorded_ns: 0, files: [] }
+    let sf = if any_file { read_state(p) } else { empty }
     let recorded: Map<str, StatItem> = Map.new()
     for f in sf.files { recorded.insert(f.path.clone(), f.clone()) }
     let rec_sec = (sf.recorded_ns / 1_000_000_000) * 1_000_000_000
+    let dirty = false
     for i in 0..m.entries.len() {
         let it = m.entries[i].clone()
         let to = std.path.normalize(std.path.join(p.package_dir, it.path))
@@ -204,6 +215,7 @@ pub fn restore_traced(p: Plan, hashes: std.sync.Atomic<u64>) -> Option<Vec<u8>> 
                 }
             }
             rename_into(tmp, to, mpath)?
+            dirty = true
         } else if it.kind == "symlink" {
             io(try std.sys.Fs.symlink(it.target, tmp.clone()))?
             rename_into(tmp, to, mpath)?
@@ -213,7 +225,7 @@ pub fn restore_traced(p: Plan, hashes: std.sync.Atomic<u64>) -> Option<Vec<u8>> 
     }
     // rewrite the manifest atomically to mark the entry recently used for cache pruning
     std.sys.Fs.write_atomic(mpath, std.bytes.of_str(text)) ?? ()
-    write_state(p, m.entries)
+    if dirty { write_state(p, m.entries) }
     .Some(log)
 }
 
