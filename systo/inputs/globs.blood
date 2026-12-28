@@ -235,8 +235,58 @@ priv fn walk_globs(dir: str, includes: Vec<str>, excludes: Vec<str>, never: str,
     for base in bases.items_view() {
         collect(dir, base, inc, exc, never, follow, [], mut found, mut seen)?
     }
+    // Literal-first: an input/output pattern that names an existing path is selected literally,
+    // even when its characters would otherwise be glob syntax (`src/[id]/page.js`).
+    for g in includes {
+        let abs = std.path.normalize(std.path.join(dir, g))
+        if literal_kind(abs) is .Some(_) {
+            collect_literal(dir, g, abs, exc, never, follow, [], mut found, mut seen)?
+        }
+    }
     found.sort_by { a, b => a.path.cmp(b.path) }
     found
+}
+
+/// `lstat` that answers `.None` for any error (a glob-looking path may raise ENOTDIR on a file
+/// symlink, not just NotFound).
+priv fn literal_kind(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    .Some(st.kind)
+}
+
+priv fn collect_literal(dir: str, rel: str, abs: str, exc: Compiled, never: str, follow: bool, chain: Vec<str>, mut found: Vec<Entry>, mut seen: Set<str>) needs { std.sys.Fs } fails { systo.Error } {
+    if abs == never || abs.starts_with("$never/") { return }
+    let .Some(kind) = kind_on_disk(abs)? else { return }
+    if rel != "." && exc.matches(rel) { return }
+    match kind {
+        .Dir => {
+            if !follow { add(mut found, mut seen, rel, kind) }
+            let entries = std.sys.Fs.list(abs) catch {
+                std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot list $abs: $kind" },
+            }
+            for e in entries {
+                collect_literal(dir, under(rel, e.name), std.path.join(abs, e.name), exc, never, follow, chain, mut found, mut seen)?
+            }
+        },
+        .Symlink => {
+            if !follow {
+                add(mut found, mut seen, rel, kind)
+                return
+            }
+            let .Some((real, target)) = resolved(abs)? else { return }
+            if target == std.sys.FileKind.Dir {
+                if chain.contains(real) { return }
+                let next = chain.clone()
+                next.push(real.clone())
+                collect_literal(dir, rel, real, exc, never, follow, next, mut found, mut seen)?
+            } else {
+                add(mut found, mut seen, rel, std.sys.FileKind.File)
+            }
+        },
+        _ => add(mut found, mut seen, rel, kind),
+    }
 }
 
 /// Adds what lies at `rel` (relative to `dir`) and below it to `found` when it is selected.
