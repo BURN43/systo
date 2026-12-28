@@ -112,6 +112,24 @@ Or just add a `workspace.blood` with `members` globs: Blood packages get
 default `build` and `test` tasks with no config file. Full schema and rules:
 [docs/configuration.md](docs/configuration.md).
 
+### Sharing the cache in CI
+
+systo has no remote cache (yet). In CI, keep the local cache between runs with
+your CI's cache step, so unchanged packages come from cache on every pipeline.
+GitHub Actions:
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: .systo/cache
+    key: systo-${{ runner.os }}-${{ github.sha }}
+    restore-keys: systo-${{ runner.os }}-
+- run: npx systo run build test lint
+```
+
+Each run restores the newest cache from earlier runs, then saves its own.
+A cache entry is only reused when all task inputs match, as locally.
+
 ## Benchmarks
 
 Measured by `sh bench/run.sh` against Turborepo 2.11.17 on public monorepos
