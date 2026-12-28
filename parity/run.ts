@@ -161,7 +161,10 @@ function consistency(r: ScenarioResult): string[] {
     const ran = new Set(s.executed.map((id) => {
       if (!id.includes("#") || s.tasks[id]) return id;
       const task = id.split("#").pop()!;
-      return bare.has(task) ? task : id;
+      if (bare.has(task)) return task;
+      // Root-package tasks are reported as `//#task`, while npm logs the root package name.
+      if (s.tasks[`//#${task}`] && !s.tasks[id]) return `//#${task}`;
+      return id;
     }));
     for (const [id, t] of Object.entries(s.tasks)) {
       if (t.cache === "hit" && ran.has(id)) out.push(`step ${s.step}: ${id} reported as hit but its script ran`);

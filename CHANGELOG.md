@@ -9,6 +9,11 @@ pre-release.
 
 ### Added
 
+- **Root app tasks in `systo init`.** Workspaces whose main app is the root
+  package (e.g. Shopify apps with `extensions/*`) now get `"//#<task>"`
+  entries with the generic dependencies and root framework/observed outputs;
+  recursive root scripts (`pnpm -r build`, `turbo …`, …) are skipped with a
+  note. `init` self-checks that every selected root script is covered.
 - **Single-package repositories** (one `package.json`, no workspaces) like
   Turborepo 2.11.17: bare task ids (`build`), ignored `^` dependencies,
   `--filter=./` / `--filter=//`, and `--single-package` for monorepos.

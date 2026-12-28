@@ -108,6 +108,20 @@ and a warning is printed on stderr; a package whose framework is also unknown
 gets `outputs: []` with a louder warning that cache hits will not restore
 files. Without `--observe`, framework detection is used directly.
 
+When the main app lives in the workspace root (for example a Shopify app with
+root `build`/`lint`/`typecheck` and script-less `extensions/*`), every selected
+root script also gets a root task `"//#<task>"` with the same dependencies as
+the generic task and root outputs from framework inference (React Router v7
+`build/**`, Next `.next/**` + `!.next/cache/**`, Vite `dist/**`, Remix
+`build/**` + `public/build/**`) or from observation of the root directory.
+Workspace package subdirectories, `node_modules` and ignored typegen caches
+such as `.react-router/` are not treated as root outputs. Root scripts that
+are recursive runners (`turbo`, `systo`, `pnpm -r`/`--recursive`/`--filter`,
+`npm run … --workspaces`/`-ws`, `yarn workspaces`, `lerna`, `nx`,
+`bun --filter`) are skipped with a stderr note, since they would run the
+packages a second time. `init` verifies that every selected non-recursive root
+script is covered by a `//#task` before writing the config.
+
 ## Schema
 
 ```toml

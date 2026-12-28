@@ -1,0 +1,11 @@
+{
+  "name": "parity-root-app",
+  "private": true,
+  "packageManager": "npm@11.0.0",
+  "workspaces": ["extensions/*"],
+  "scripts": {
+    "build": "node tools/build.mjs build",
+    "lint": "node tools/check.mjs lint",
+    "typecheck": "node tools/check.mjs typecheck"
+  }
+}
