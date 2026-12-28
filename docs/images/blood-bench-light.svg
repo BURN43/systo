@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="569" viewBox="0 0 1200 569" role="img" aria-labelledby="title desc">
+<title id="title">Blood workspaces: blood test vs systo</title>
+<desc id="desc">blood test warm store, systo fully cached run, and systo after a one-file change per repository. Lower is better. systo replays cached test results; it does not make the compiler faster.</desc>
+<rect width="1200" height="569" fill="#ffffff"/>
+<style>text{font-family:"IBM Plex Mono", ui-monospace, monospace;font-variant-numeric:tabular-nums}</style>
+<text x="32" y="42" fill="#111111" font-size="24" font-weight="700" letter-spacing="0.02em">Blood workspaces: blood test vs systo</text>
+<text x="32" y="66" fill="#555555" font-size="13">Lower is better. systo replays cached test results; it does not make the compiler faster.</text>
+<rect x="32" y="84" width="12" height="12" rx="1" fill="#6b6b6b"/><text x="50" y="95" fill="#111111" font-size="12">blood test (warm)</text>
+<rect x="205" y="84" width="12" height="12" rx="1" fill="#dc1f3a"/><text x="223" y="95" fill="#111111" font-size="12">systo cached</text>
+<rect x="323" y="84" width="12" height="12" rx="1" fill="#8a6d1f"/><text x="341" y="95" fill="#111111" font-size="12">systo one-file change</text>
+<line x1="32" y1="120" x2="1168" y2="120" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="158" fill="#111111" font-size="15" font-weight="700">BloodUI  (3 members, 186 tests)</text>
+<line x1="32" y1="166" x2="1168" y2="166" stroke="#e0e0e0" stroke-width="1"/>
+<rect x="32" y="172" width="740" height="16" rx="2" fill="#f0f0f0"/>
+<rect x="32" y="172" width="68.9" height="16" rx="2" fill="#6b6b6b"/>
+<text x="108.9" y="185" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">blood test</tspan> 3.97 s</text>
+<rect x="32" y="197" width="740" height="16" rx="2" fill="#f0f0f0"/>
+<rect x="32" y="197" width="2.0" height="16" rx="2" fill="#dc1f3a"/>
+<text x="42.0" y="210" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo cached</tspan> 8.8 ms</text>
+<rect x="32" y="222" width="740" height="16" rx="2" fill="#f0f0f0"/>
+<rect x="32" y="222" width="76.9" height="16" rx="2" fill="#8a6d1f"/>
+<text x="116.9" y="235" font-size="12" fill="#111111"><tspan fill="#8a6d1f" font-weight="700">systo one-file change</tspan> 4.43 s</text>
+<text x="1168" y="158" fill="#555555" font-size="13" text-anchor="end">one-file: about the same</text>
+<text x="32" y="293" fill="#111111" font-size="15" font-weight="700">blood-web  (12 members, 77 tests)</text>
+<line x1="32" y1="301" x2="1168" y2="301" stroke="#e0e0e0" stroke-width="1"/>
+<rect x="32" y="307" width="740" height="16" rx="2" fill="#f0f0f0"/>
+<rect x="32" y="307" width="6.6" height="16" rx="2" fill="#6b6b6b"/>
+<text x="46.6" y="320" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">blood test</tspan> 381 ms</text>
+<rect x="32" y="332" width="740" height="16" rx="2" fill="#f0f0f0"/>
+<rect x="32" y="332" width="2.0" height="16" rx="2" fill="#dc1f3a"/>
+<text x="42.0" y="345" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo cached</tspan> 14.5 ms</text>
+<rect x="32" y="357" width="740" height="16" rx="2" fill="#f0f0f0"/>
+<rect x="32" y="357" width="3.8" height="16" rx="2" fill="#8a6d1f"/>
+<text x="43.8" y="370" font-size="12" fill="#111111"><tspan fill="#8a6d1f" font-weight="700">systo one-file change</tspan> 217 ms</text>
+<text x="1168" y="293" fill="#111111" font-size="13" text-anchor="end">one-file: systo 1.8× faster</text>
+<text x="32" y="428" fill="#111111" font-size="15" font-weight="700">flowscope  (5 members, 5926 tests)</text>
+<line x1="32" y1="436" x2="1168" y2="436" stroke="#e0e0e0" stroke-width="1"/>
+<rect x="32" y="442" width="740" height="16" rx="2" fill="#f0f0f0"/>
+<rect x="32" y="442" width="740.0" height="16" rx="2" fill="#6b6b6b"/>
+<text x="780.0" y="455" font-size="12" fill="#111111"><tspan fill="#555555" font-weight="700">blood test</tspan> 42.62 s</text>
+<rect x="32" y="467" width="740" height="16" rx="2" fill="#f0f0f0"/>
+<rect x="32" y="467" width="2.0" height="16" rx="2" fill="#dc1f3a"/>
+<text x="42.0" y="480" font-size="12" fill="#111111"><tspan fill="#dc1f3a" font-weight="700">systo cached</tspan> 55.0 ms</text>
+<rect x="32" y="492" width="740" height="16" rx="2" fill="#f0f0f0"/>
+<rect x="32" y="492" width="104.0" height="16" rx="2" fill="#8a6d1f"/>
+<text x="144.0" y="505" font-size="12" fill="#111111"><tspan fill="#8a6d1f" font-weight="700">systo one-file change</tspan> 5.99 s</text>
+<text x="1168" y="428" fill="#111111" font-size="13" text-anchor="end">one-file: systo 7.2× faster</text>
+<line x1="32" y1="535" x2="1168" y2="535" stroke="#e0e0e0" stroke-width="1"/>
+<text x="32" y="555" fill="#555555" font-size="11">Source bench/BLOOD.md · cold runs and check/lint tables in bench/BLOOD.md</text>
+</svg>

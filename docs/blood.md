@@ -133,36 +133,42 @@ In addition to the normal default inputs:
 
 ## Numbers
 
-Measured 2026-12-28 on macOS arm64, Blood 0.0.25, on fresh `cp -cR` copies of
-public test repos under `/tmp`-style scratch dirs (so each cold run starts with a
-cold Blood store too). Machine and state vary; rerun on your machine.
+Measured 2026-12-28 on macOS arm64 (Apple M5), systo 0.1.0-beta.2 (commit
+`68a8492`), Blood 0.0.25 default, on fresh `cp -cR` copies of public repos
+(cold Blood store, `blood pkg fetch` first, `nice -n 19`). Full tables,
+ranges, check/lint rows and findings: [bench/BLOOD.md](../bench/BLOOD.md);
+reproduce with `sh bench/blood.sh`. Chart: `images/blood-bench-light.svg` and
+`images/blood-bench-dark.svg`.
 
-| Repo | Root `blood test` cold | `systo run test` cold | `systo run test` cached |
-|---|---|---|---|
-| BloodUI (3 members, 186 tests) | 11.22 s | 10.76 s (174 + 9 + 3) | 9.7 ms ± 2.0 ms (hyperfine, 5 runs) |
-| blood-web (12 members, 77 tests) | 6.50 s | 5.44 s (49 + 9 + 1 + 11 + 7) | 13.0 ms ± 0.9 ms (hyperfine, 5 runs) |
+| Repo | `blood test` cold | `blood test` warm | `systo run test` cold | `systo run test` cached | one-file change: blood vs systo |
+|---|---|---|---|---|---|
+| BloodUI (3 members, 186 tests) | 10.97 s | 3.97 s | 10.93 s | 8.8 ms ± 0.3 ms | 4.23 s vs 4.43 s |
+| blood-web (12 members, 77 tests) | 5.64 s | 381 ms | 5.53 s | 14.5 ms ± 0.8 ms | 387 ms vs 217 ms |
+| flowscope (5 members, 5926 tests) | 411.92 s | 42.62 s | 435.41 s | 55.0 ms ± 1.0 ms | 43.39 s vs 5.99 s |
 
-Same copies, warm Blood store: `blood test` at BloodUI root took 4.47 s (140 run,
-46 cached) and at blood-web root 0.59 s (6 run, 71 cached). systo's cached run is
-~10–13 ms because Blood is not invoked at all.
+Cold runs can be slower for systo than `blood test` (flowscope); systo's win is
+the cached run (Blood is not started) and, where inputs are member-scoped, the
+one-file change (flowscope 7.2× faster). On BloodUI a leaf edit of `cli/main.blood`
+re-runs the root `bloodui` member too because its inputs cover nested member
+files, so the one-file row is about the same as `blood test` (4.43 s vs 4.23 s).
 
-`BloodUI` build: `bloodui.cli` cold 1.73 s, second `systo run build` 0.00 s
-(cache hit restores the binary); running `systo run test` after a build is still
-a cache hit. `blood-web` fresh-copy cold `systo run build` took 1.01 s with 0
-failures: `landing` and `blood_lang_site` (native `main`) build in parallel with
-their own slots, while the seven wasm/cdylib `.root` entries are skipped with a
-note instead of failing.
+`systo run check lint test` against `blood check && blood lint && blood test`:
+BloodUI 4.59 s vs 4.97 s one-file change (cached 9.1 ms vs 4.20 s warm);
+blood-web 257 ms vs 530 ms one-file change (cached 15.6 ms vs 355 ms warm);
+flowscope 6.25 s vs 45.69 s one-file change (cached 60.9 ms vs 45.45 s warm;
+cold 417.37 s vs 412.16 s). Flowscope check/lint/test cold rows are single runs.
 
-Dependency-change invalidation on BloodUI: after a cached run, editing a root
-source file makes `bloodui#test` and its dependent `bloodui.c_abi#test` MISS,
-while unrelated `bloodui.cli#test` stays HIT.
-
-Flowscope and llama.blood were checked for graph discovery: flowscope reports
-5 test tasks with `flowscope_cli#test` depending on `flowscope#test`, and
-llama.blood reports 8 build/test tasks with `gate0`, `gate1` and `llama_blood_server`
-depending on `bcpp`. Their `package.lock` files pin Blood 0.0.23 and 0.0.22; the
-installed 0.0.25 refuses them until `blood pkg update` updates the lock, for
-plain `blood test` and systo alike.
+Flowscope and llama.blood pin Blood 0.0.23 and 0.0.22. Install them with
+`blood toolchain install 0.0.23` (and `0.0.22`) and set `BLOOD_TOOLCHAIN=0.0.23`
+(and `0.0.22`); systo passes `BLOOD_*` to Blood and hashes the value, so plain
+`blood test` and systo work without updating the lock. Flowscope was run with
+`--filter=// --filter=flowscope --filter=flowscope_cli` to keep the Blood
+members and root check/lint tasks. llama.blood runs but 51 of 132 tests fail
+with `bcpp.GpuError` on this Mac, so it is not in the table. Blood's own
+workspace is blocked by a member-name parsing bug (`pkg/git/package.blood` names
+a `Dep { name: "walk" }` in a comment before `Package { name: "git" }`; see
+bench/BLOOD.md for the minimal repro). v8-blood's cold `blood test` did not
+finish in 10 min on macOS arm64 and its README targets x64 Linux.
 
 ## Limits
 
