@@ -22,10 +22,6 @@ priv fn pnpm_repo(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     put("$root/packages/lib/package.json", "{ \"name\": \"@x/lib\", \"scripts\": { \"build\": \"tsup src/index.ts\", \"test\": \"vitest run\" }, \"devDependencies\": { \"tsup\": \"8.0.0\" } }")?
 }
 
-priv fn workspace_config(code: u64) -> Vec<str> {
-    ["init", "--print", "--task", "format"]
-}
-
 @timeout(ms: 120000)
 test "init --print suggests tasks, dependencies and per-framework outputs for a pnpm workspace" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
