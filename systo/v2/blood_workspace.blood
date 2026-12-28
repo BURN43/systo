@@ -308,6 +308,7 @@ pub fn to_turbo(cfg: Config, ws: systo.workspace.Workspace, blood: Vec<BloodPkg>
                     depends_on: .Some(["^build"]),
                     command: .Some("blood build $entry -o out/$name --slot systo-$name-build"),
                     outputs: .Some(["out/$name"]),
+                    env: .Some(["BLOOD_*"]),
                 })
             } else {
                 // Keep the task excluded so `^build` of a dependent stays a no-op instead of failing.
@@ -327,6 +328,7 @@ pub fn to_turbo(cfg: Config, ws: systo.workspace.Workspace, blood: Vec<BloodPkg>
             tasks.insert("$name#test", systo.config.TaskDef {
                 depends_on: .Some(["^test"]),
                 command: .Some(test_cmd),
+                env: .Some(["BLOOD_*"]),
             })
         }
     }
@@ -339,7 +341,7 @@ pub fn to_turbo(cfg: Config, ws: systo.workspace.Workspace, blood: Vec<BloodPkg>
                 } else {
                     "blood lint --slot systo-root-lint"
                 }
-                tasks.insert("//#$task", systo.config.TaskDef { command: .Some(cmd.clone()) })
+                tasks.insert("//#$task", systo.config.TaskDef { command: .Some(cmd.clone()), env: .Some(["BLOOD_*"]) })
             }
         }
     }
