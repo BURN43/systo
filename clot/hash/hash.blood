@@ -22,13 +22,13 @@ pub struct TaskParts {
     pub files: Vec<FileHash>,
     /// direct dependencies as (`pkg#task`, their task hash)
     pub deps: Vec<(str, str)>,
-    /// Extension point (T7): hash of `globalDependencies` files, `globalEnv` and other
-    /// run-wide settings. `""` until filled.
+    /// Extension point (T8): hash of `globalDependencies` files and other run-wide settings.
+    /// `""` until filled. `globalEnv`, `globalPassThroughEnv` and the env mode are in `env`.
     pub global: str,
     /// the task's hashed environment (`clot.env.TaskEnv.hash_part`): env mode, `globalEnv`,
     /// `env` and framework variables with their values
     pub env: str,
-    /// Extension point (T7): the package's external dependency closure from the lockfile.
+    /// Extension point (T8): the package's external dependency closure from the lockfile.
     /// `""` until filled.
     pub external_deps: str,
 }
@@ -148,12 +148,13 @@ pub fn graph(ws: clot.workspace.Workspace, g: clot.graph.TaskGraph, env: Vec<clo
     out
 }
 
-/// Extension point (T7): run-wide hash input (`globalDependencies`, `globalEnv`, ...).
+/// Extension point (T8): run-wide hash input (`globalDependencies`, ...); the environment
+/// settings are hashed through `clot.env` instead.
 priv fn global_part(_ws: clot.workspace.Workspace) -> str {
     ""
 }
 
-/// Extension point (T7): the package's external dependencies resolved from the lockfile.
+/// Extension point (T8): the package's external dependencies resolved from the lockfile.
 priv fn external_deps_part(_ws: clot.workspace.Workspace, _n: clot.graph.TaskNode) -> str {
     ""
 }

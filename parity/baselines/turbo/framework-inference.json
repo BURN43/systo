@@ -1,0 +1,402 @@
+{
+  "scenario": "framework-inference",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "alias-app#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "next-app#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "plain#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "vite-app#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "alias-app#build",
+        "next-app#build",
+        "plain#build",
+        "vite-app#build"
+      ],
+      "artifacts": {
+        "apps/alias-app/dist/env.txt": "10a047e1283c",
+        "apps/alias-app/dist/index.txt": "b71270635df8",
+        "apps/next-app/dist/env.txt": "10a047e1283c",
+        "apps/next-app/dist/index.txt": "5332e371252e",
+        "apps/vite-app/dist/env.txt": "10a047e1283c",
+        "apps/vite-app/dist/index.txt": "1df221fcd048",
+        "packages/plain/dist/env.txt": "10a047e1283c",
+        "packages/plain/dist/index.txt": "68efad304125"
+      }
+    },
+    {
+      "step": 2,
+      "kind": "edit",
+      "description": "env NEXT_PUBLIC_API=one"
+    },
+    {
+      "step": 3,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "alias-app#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "next-app#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "plain#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "vite-app#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "next-app#build"
+      ],
+      "artifacts": {
+        "apps/alias-app/dist/env.txt": "10a047e1283c",
+        "apps/alias-app/dist/index.txt": "b71270635df8",
+        "apps/next-app/dist/env.txt": "177d9c53e436",
+        "apps/next-app/dist/index.txt": "5332e371252e",
+        "apps/vite-app/dist/env.txt": "10a047e1283c",
+        "apps/vite-app/dist/index.txt": "1df221fcd048",
+        "packages/plain/dist/env.txt": "10a047e1283c",
+        "packages/plain/dist/index.txt": "68efad304125"
+      }
+    },
+    {
+      "step": 4,
+      "kind": "read",
+      "path": "apps/next-app/dist/env.txt",
+      "content": "NEXT_PUBLIC_API=one\nVITE_API=<unset>\nVITE_SECRET_KEY=<unset>\nGATSBY_API=<unset>\n"
+    },
+    {
+      "step": 5,
+      "kind": "edit",
+      "description": "env VITE_API=one"
+    },
+    {
+      "step": 6,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "alias-app#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "next-app#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "plain#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "vite-app#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "vite-app#build"
+      ],
+      "artifacts": {
+        "apps/alias-app/dist/env.txt": "10a047e1283c",
+        "apps/alias-app/dist/index.txt": "b71270635df8",
+        "apps/next-app/dist/env.txt": "177d9c53e436",
+        "apps/next-app/dist/index.txt": "5332e371252e",
+        "apps/vite-app/dist/env.txt": "3ba41234f982",
+        "apps/vite-app/dist/index.txt": "1df221fcd048",
+        "packages/plain/dist/env.txt": "10a047e1283c",
+        "packages/plain/dist/index.txt": "68efad304125"
+      }
+    },
+    {
+      "step": 7,
+      "kind": "read",
+      "path": "apps/vite-app/dist/env.txt",
+      "content": "NEXT_PUBLIC_API=one\nVITE_API=one\nVITE_SECRET_KEY=<unset>\nGATSBY_API=<unset>\n"
+    },
+    {
+      "step": 8,
+      "kind": "edit",
+      "description": "env VITE_SECRET_KEY=s"
+    },
+    {
+      "step": 9,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "alias-app#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "next-app#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "plain#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "vite-app#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "apps/alias-app/dist/env.txt": "10a047e1283c",
+        "apps/alias-app/dist/index.txt": "b71270635df8",
+        "apps/next-app/dist/env.txt": "177d9c53e436",
+        "apps/next-app/dist/index.txt": "5332e371252e",
+        "apps/vite-app/dist/env.txt": "3ba41234f982",
+        "apps/vite-app/dist/index.txt": "1df221fcd048",
+        "packages/plain/dist/env.txt": "10a047e1283c",
+        "packages/plain/dist/index.txt": "68efad304125"
+      }
+    },
+    {
+      "step": 10,
+      "kind": "run",
+      "args": [
+        "build",
+        "--framework-inference=false"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "alias-app#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "next-app#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "plain#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "vite-app#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "alias-app#build",
+        "next-app#build",
+        "plain#build",
+        "vite-app#build"
+      ],
+      "artifacts": {
+        "apps/alias-app/dist/env.txt": "177d9c53e436",
+        "apps/alias-app/dist/index.txt": "b71270635df8",
+        "apps/next-app/dist/env.txt": "177d9c53e436",
+        "apps/next-app/dist/index.txt": "5332e371252e",
+        "apps/vite-app/dist/env.txt": "177d9c53e436",
+        "apps/vite-app/dist/index.txt": "1df221fcd048",
+        "packages/plain/dist/env.txt": "177d9c53e436",
+        "packages/plain/dist/index.txt": "68efad304125"
+      }
+    },
+    {
+      "step": 11,
+      "kind": "read",
+      "path": "apps/vite-app/dist/env.txt",
+      "content": "NEXT_PUBLIC_API=one\nVITE_API=<unset>\nVITE_SECRET_KEY=<unset>\nGATSBY_API=<unset>\n"
+    },
+    {
+      "step": 12,
+      "kind": "edit",
+      "description": "env VITE_API=two NEXT_PUBLIC_API=two"
+    },
+    {
+      "step": 13,
+      "kind": "run",
+      "args": [
+        "build",
+        "--framework-inference=false"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "alias-app#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "next-app#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "plain#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "vite-app#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "apps/alias-app/dist/env.txt": "177d9c53e436",
+        "apps/alias-app/dist/index.txt": "b71270635df8",
+        "apps/next-app/dist/env.txt": "177d9c53e436",
+        "apps/next-app/dist/index.txt": "5332e371252e",
+        "apps/vite-app/dist/env.txt": "177d9c53e436",
+        "apps/vite-app/dist/index.txt": "1df221fcd048",
+        "packages/plain/dist/env.txt": "177d9c53e436",
+        "packages/plain/dist/index.txt": "68efad304125"
+      }
+    }
+  ]
+}

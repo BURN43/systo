@@ -1,0 +1,11 @@
+{
+  "name": "vite-app",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node ../../tools/build.mjs"
+  },
+  "devDependencies": {
+    "vite": "file:../../stubs/vite"
+  }
+}
