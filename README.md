@@ -130,6 +130,15 @@ GitHub Actions:
 Each run restores the newest cache from earlier runs, then saves its own.
 A cache entry is only reused when all task inputs match, as locally.
 
+## Use with your coding agent
+Coding agents build and test constantly. Give yours systo so repeated runs
+come from the local cache and the task plan is explicit. Copy this prompt:
+```text
+Set up systo from https://github.com/BURN43/systo and read docs/agents.md. Use `systo run` for build, test and lint in this repo.
+```
+[docs/agents.md](docs/agents.md) covers the commands, `--dry=json` fields, exit
+codes and rules for agents.
+
 ## Benchmarks
 
 Measured by `sh bench/run.sh` against Turborepo 2.11.17 on public monorepos
