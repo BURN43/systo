@@ -1,0 +1,208 @@
+{
+  "scenario": "root-app",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "dry",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "//#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "extensions/my-ext/package.json",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      }
+    },
+    {
+      "step": 2,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "//#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "extensions/my-ext/package.json",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      },
+      "executed": [
+        "parity-root-app#build"
+      ],
+      "artifacts": {
+        "build/env.txt": "3d55138f979c",
+        "build/index.txt": "beba4963456c"
+      }
+    },
+    {
+      "step": 3,
+      "kind": "dry",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "//#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "extensions/my-ext/package.json",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      }
+    },
+    {
+      "step": 4,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "//#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "extensions/my-ext/package.json",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "build/env.txt": "3d55138f979c",
+        "build/index.txt": "beba4963456c"
+      }
+    },
+    {
+      "step": 5,
+      "kind": "edit",
+      "description": "delete build"
+    },
+    {
+      "step": 6,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "//#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "extensions/my-ext/package.json",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "build/env.txt": "3d55138f979c",
+        "build/index.txt": "beba4963456c"
+      }
+    },
+    {
+      "step": 7,
+      "kind": "read",
+      "path": "build/index.txt",
+      "content": "--- index.ts\nexport const app = 1;\n"
+    },
+    {
+      "step": 8,
+      "kind": "run",
+      "args": [
+        "lint",
+        "typecheck"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "//#lint": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "extensions/my-ext/package.json",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        },
+        "//#typecheck": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "extensions/my-ext/package.json",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      },
+      "executed": [
+        "parity-root-app#lint",
+        "parity-root-app#typecheck"
+      ],
+      "artifacts": {
+        "build/env.txt": "3d55138f979c",
+        "build/index.txt": "beba4963456c"
+      }
+    }
+  ]
+}

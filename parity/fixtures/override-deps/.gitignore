@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.next/
+.turbo/
+.systo/
+.parity-exec.log

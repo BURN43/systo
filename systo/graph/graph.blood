@@ -90,7 +90,21 @@ priv fn build_from(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson,
     let all = scope is .None
     let within = scope ?? []
     let b = Builder { ws: ws.clone(), turbo: turbo.clone(), ids: [], index: Map.new(), edges: [] }
+    let root_name = ws.root_package.name.clone()
     for t in tasks {
+        if ws.single_package {
+            if t.contains("#") {
+                fail systo.Error { message: "task `$t`: package-qualified tasks are not valid in single-package mode" }
+            }
+            if definition_for(turbo, root_name, t) is .Some(_) {
+                if all || within.contains(systo.workspace.ROOT_NAME) || within.contains(root_name) {
+                    b.add(root_name, t)?
+                }
+            } else if !has_any_definition(turbo, t) {
+                fail systo.Error { message: "could not find task `$t` in turbo.json" }
+            }
+            continue
+        }
         if t.contains("#") {
             let (p, name) = split_id(t)
             b.require_package(p, t)?
@@ -174,7 +188,7 @@ priv fn Builder.require_package(b: Builder, name: str, context: str) fails { sys
 
 /// Adds `package#task` and, recursively, what it depends on.
 priv fn Builder.add(mut b: Builder, package: str, task: str) fails { systo.Error } {
-    let id = "$package#$task"
+    let id = if b.ws.single_package { task.clone() } else { "$package#$task" }
     if b.index.contains(id) { return }
     let def = definition_for(b.turbo, package, task) ?? systo.config.TaskDef {}
     b.index.insert(id.clone(), b.ids.len())
@@ -186,6 +200,7 @@ priv fn Builder.add(mut b: Builder, package: str, task: str) fails { systo.Error
         if dep.starts_with("$") {
             fail systo.Error { message: "task `$id`: dependsOn entry `$dep` uses the removed `$$ENV` syntax; use the `env` key instead" }
         } else if dep.starts_with("^") {
+            if b.ws.single_package { continue }
             let name = dep[1..dep.len()].clone()
             let .Some(p) = b.ws.package_view(package) else { continue }
             for d in p.deps {
@@ -211,7 +226,7 @@ priv fn Builder.add(mut b: Builder, package: str, task: str) fails { systo.Error
     for w in wanted {
         let (p, t) = w
         b.add(p, t)?
-        let dep_id = "$p#$t"
+        let dep_id = if b.ws.single_package { t.clone() } else { "$p#$t" }
         if !b.edges[me].contains(dep_id) { b.edges[me].push(dep_id) }
     }
 }
@@ -254,7 +269,11 @@ priv fn Builder.finish(b: Builder) -> TaskGraph fails { systo.Error } {
     }
     let nodes: Vec<TaskNode> = []
     for i in order {
-        let (package, task) = split_id(b.ids[i])
+        let (package, task) = if b.ws.single_package {
+            (b.ws.root_package.name.clone(), b.ids[i].clone())
+        } else {
+            split_id(b.ids[i])
+        }
         let (dir, found_script) = dir_and_script(b.ws, package, task)
         let definition = definition_for(b.turbo, package, task)
         let script: Option<str> = if definition is .None {
@@ -324,7 +343,7 @@ priv fn find_cycle(ids: Vec<str>, deps: Vec<Vec<u64>>) -> Option<Vec<str>> {
 
 /// Directory of `package` and its script for `task`; an empty script counts as none, as in Turborepo.
 priv fn dir_and_script(ws: systo.workspace.Workspace, package: str, task: str) -> (str, Option<str>) {
-    if package == systo.workspace.ROOT_NAME {
+    if package == systo.workspace.ROOT_NAME || (ws.single_package && package == ws.root_package.name) {
         return (ws.root_package.dir.clone(), non_empty(ws.root_package.scripts.lookup(task)))
     }
     for p in ws.packages {

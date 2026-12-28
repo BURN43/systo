@@ -1,0 +1,10 @@
+{
+  "name": "parity-single",
+  "private": true,
+  "packageManager": "pnpm@10.4.1",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "lint": "node tools/check.mjs lint",
+    "test": "node tools/check.mjs test"
+  }
+}

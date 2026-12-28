@@ -39,11 +39,6 @@ priv fn output_dirs() -> Vec<str> {
     [".next", ".nuxt", ".output", ".svelte-kit", "build", "dist", "out", "storybook-static"]
 }
 
-/// Directories never recorded in a snapshot: dependencies, VCS and tool state.
-priv fn snapshot_skip() -> Vec<str> {
-    [".git", ".systo", ".turbo", "node_modules"]
-}
-
 fn read_text(path: str) -> str needs { std.sys.Fs } fails { systo.Error } {
     std.sys.Fs.read_text(path) catch {
         std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
@@ -53,43 +48,66 @@ fn read_text(path: str) -> str needs { std.sys.Fs } fails { systo.Error } {
 
 fn write_text(path: str, text: str) needs { std.sys.Fs } fails { systo.Error } {
     let parent = std.path.parent(path) ?? "."
-    std.sys.Fs.make_dir_all(parent) catch {
-        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot create $parent: $kind" },
+    if parent != "" {
+        std.sys.Fs.make_dir_all(parent) catch {
+            std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot create $parent: $kind" },
+        }
     }
     std.sys.Fs.write(path, std.bytes.of_str(text)) catch {
         std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot write $path: $kind" },
     }
 }
 
+
+
 /// Records the tree of the root package and every workspace package under `root`.
 pub fn snapshot(ws: systo.workspace.Workspace) -> Snapshot needs { std.sys.Fs, std.sys.Env } fails { systo.Error } {
-    let cache = systo.inputs.Cache.new()
     let out: Vec<PackageSnapshot> = []
-    out.push(package_snapshot(ws, ws.root_package, mut cache)?)
+    out.push(package_snapshot(ws, ws.root_package)?)
     for p in ws.packages {
-        out.push(package_snapshot(ws, p, mut cache)?)
+        out.push(package_snapshot(ws, p)?)
     }
     out.sort_by { a, b => a.name.cmp(b.name) }
     Snapshot { version: 1, packages: out }
 }
 
-priv fn package_snapshot(ws: systo.workspace.Workspace, p: systo.workspace.Package, mut cache: systo.inputs.Cache) -> PackageSnapshot needs { std.sys.Fs, std.sys.Env } fails { systo.Error } {
+priv fn is_snapshot_skip(rel: str) -> bool {
+    if rel == ".next/cache" || rel.starts_with(".next/cache/") { return true }
+    let segments = std.text.split(rel, "/")
+    if segments.contains(".git") || segments.contains("node_modules") || segments.contains(".turbo") || segments.contains(".systo") || segments.contains(".cache") { return true }
+    false
+}
+
+/// Walks everything under the package directory, including gitignored build outputs, except
+/// dependencies, VCS state and known caches. Fingerprints are path, size and mtime (ns).
+priv fn package_snapshot(ws: systo.workspace.Workspace, p: systo.workspace.Package) -> PackageSnapshot needs { std.sys.Fs } fails { systo.Error } {
     let abs = std.path.join(ws.root, p.dir)
-    let entries = systo.inputs.list_cached(ws.root, abs, snapshot_skip(), mut cache)?
+    let opts = walk.Options.new([abs.clone()])
+    opts.hidden = true
+    opts.no_ignore = true
+    opts.excludes = [walk.Glob.parse("node_modules"), walk.Glob.parse(".git"), walk.Glob.parse(".turbo"), walk.Glob.parse(".systo"), walk.Glob.parse(".cache")]
+    let w = walk.Walk.new(opts)
     let files: Vec<Fingerprint> = []
     let truncated = false
-    for e in entries {
+    loop {
+        let .Some(e) = w.next() else { break }
         if e.kind == std.sys.FileKind.Dir { continue }
+        let rel = e.rel.clone()
+        if is_snapshot_skip(rel.clone()) { continue }
         if files.len() >= MAX_FILES {
             truncated = true
             break
         }
-        let st = std.sys.Fs.lstat(std.path.join(abs, e.path)) catch {
-            std.sys.IoError { kind: .NotFound, .. } => continue,
+        let st = std.sys.Fs.lstat(e.path) catch {
             std.sys.IoError { .. } => continue,
         }
-        files.push(Fingerprint { path: e.path.clone(), size: st.len, mtime: st.modified.ns })
+        files.push(Fingerprint { path: rel, size: st.len, mtime: st.modified.ns })
     }
+    let errors = w.all_errors()
+    if !errors.is_empty() {
+        fail systo.Error { message: "cannot list the files of $abs: ${errors[0]}" }
+    }
+    files.sort_by { a, b => a.path.cmp(b.path) }
     PackageSnapshot { name: p.name.clone(), dir: p.dir.clone(), truncated, files }
 }
 
@@ -209,6 +227,7 @@ fn load_observation(opts: systo.cli.InitOptions) -> Option<(Snapshot, Snapshot)>
 /// Framework guess for a package (or package override globs from observation).
 fn framework_of(p: systo.workspace.Package) -> str {
     let deps = p.external_deps.clone()
+    if deps.contains("@react-router/dev") || deps.contains("react-router") { return "react-router" }
     let slug = systo.env.detect_slug(deps.clone()) ?? ""
     if slug == "astro" || slug == "vite" || slug == "remix" || slug == "sveltekit" || slug == "nuxtjs" || slug == "nextjs" || slug == "expo" {
         return slug
@@ -223,7 +242,8 @@ fn framework_outputs(fw: str) -> Vec<str> {
     if fw == "nextjs" { return [".next/**", "!.next/cache/**"] }
     if fw == "sveltekit" { return [".svelte-kit/**", "build/**"] }
     if fw == "nuxtjs" { return [".output/**"] }
-    if fw == "remix" || fw == "react-router" { return ["build/**"] }
+    if fw == "remix" { return ["build/**", "public/build/**"] }
+    if fw == "react-router" { return ["build/**"] }
     if fw == "vite" || fw == "astro" || fw == "tsc" { return ["dist/**"] }
     []
 }
@@ -283,12 +303,20 @@ fn json_str_list(items: Vec<str>) -> str {
 
 /// Renders a `turbo.json` for `ws`. `observed` maps package names to the output globs seen in
 /// a baseline build; without it, frameworks inferred from dependencies decide `build` outputs.
-pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: Option<Map<str, Vec<str>>>) -> str fails { systo.Error } {
-    let has_both = false
-    if ws.root_package.scripts.contains("build") && ws.root_package.scripts.contains("test") { has_both = true }
-    for p in ws.packages {
-        if p.scripts.contains("build") && p.scripts.contains("test") { has_both = true }
+/// Scripts that already run every package (or the whole repo) and would double-run if
+/// emitted as a root task too.
+pub fn is_recursive_script(script: str) -> bool {
+    let patterns: Vec<str> = ["turbo ", "systo ", "pnpm -r", "pnpm --recursive", "pnpm --filter", "yarn workspaces", "lerna ", "nx ", "bun --filter"]
+    for pat in patterns {
+        if script.contains(pat) { return true }
     }
+    if script.contains("npm run") && (script.contains("--workspaces") || script.contains(" -ws") || script.contains(" --workspace")) { return true }
+    false
+}
+
+/// The task names selected for `turbo.json`: the common scripts present in the root or any
+/// package, then `extra_tasks` (which are included even when absent).
+pub fn selected_task_names(ws: systo.workspace.Workspace, extra_tasks: Vec<str>) -> Vec<str> {
     let common = ["build", "test", "lint", "typecheck", "check-types", "dev", "start"]
     let tasks: Vec<str> = []
     for name in common {
@@ -301,24 +329,102 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
     for name in extra_tasks {
         if !tasks.contains(name) { tasks.push(name.clone()) }
     }
+    tasks
+}
+
+/// The JSON fields of a task definition, as lines of `"key": value`.
+fn task_fields(name: str, single_package: bool, has_both: bool, build_outputs: Vec<str>) -> Vec<str> {
+    let lines: Vec<str> = []
+    if name == "build" {
+        if !single_package { lines.push("\"dependsOn\": [\"^build\"]") }
+        if !build_outputs.is_empty() { lines.push("\"outputs\": ${json_str_list(build_outputs)}") }
+    } else if name == "test" {
+        if single_package {
+            if has_both { lines.push("\"dependsOn\": [\"build\"]") }
+        } else if has_both {
+            lines.push("\"dependsOn\": [\"^build\", \"build\"]")
+        } else {
+            lines.push("\"dependsOn\": [\"^build\"]")
+        }
+    } else if name == "lint" || name == "typecheck" || name == "check-types" {
+        if !single_package { lines.push("\"dependsOn\": [\"^build\"]") }
+    } else if name == "dev" || name == "start" {
+        lines.push("\"cache\": false")
+        lines.push("\"persistent\": true")
+    } else {
+        if !single_package { lines.push("\"dependsOn\": [\"^$name\"]") }
+    }
+    lines
+}
+
+fn task_entry(key: str, lines: Vec<str>) -> str {
+    if lines.is_empty() { return "    \"$key\": {}" }
+    let sep = if lines.len() > 1 { ",\n      " } else { "" }
+    "    \"$key\": {\n      ${std.text.join(lines, sep)}\n    }"
+}
+
+pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: Option<Map<str, Vec<str>>>) -> str needs { std.sys.Stdio } fails { systo.Error } {
+    let has_both = false
+    if ws.root_package.scripts.contains("build") && ws.root_package.scripts.contains("test") { has_both = true }
+    for p in ws.packages {
+        if p.scripts.contains("build") && p.scripts.contains("test") { has_both = true }
+    }
+    let tasks = selected_task_names(ws, extra_tasks)
     if tasks.is_empty() {
         fail systo.Error { message: "no package scripts to configure: none of build, test, lint, typecheck, check-types, dev or start was found; pass `--task NAME` to include another script" }
     }
 
+    // Root scripts: Turborepo runs the root package's task only when `//#task` exists (or in
+    // single-package mode, where the root is the only package). Recursive runners are skipped.
+    let root_scripts = ws.root_package.scripts.clone()
+    let root_task_names: Vec<str> = []
+    if !ws.single_package {
+        for name in tasks {
+            if !root_scripts.contains(name) { continue }
+            let script = root_scripts.lookup(name.clone()) ?? ""
+            if is_recursive_script(script.clone()) {
+                std.sys.Stdio.eprintln("systo: note: skipping root script `$name` ($script): recursive runner; it would double-run workspace packages")
+            } else {
+                root_task_names.push(name.clone())
+            }
+        }
+    }
+
+    let build_pkgs: Vec<systo.workspace.Package> = []
+    if ws.single_package {
+        if ws.root_package.scripts.contains("build") { build_pkgs.push(ws.root_package.clone()) }
+    } else {
+        for p in ws.packages {
+            if p.scripts.contains("build") { build_pkgs.push(p.clone()) }
+        }
+    }
     let build_names: Vec<str> = []
-    for p in ws.packages {
-        if p.scripts.contains("build") { build_names.push(p.name.clone()) }
+    for p in build_pkgs {
+        build_names.push(p.name.clone())
     }
     let per_pkg: Map<str, Vec<str>> = Map.new()
     let default_outputs: Vec<str> = []
     if observed is .Some(obs) {
-        for name in build_names {
-            per_pkg.insert(name.clone(), obs.get_cloned(name.clone()) ?? [])
+        for p in build_pkgs {
+            if !p.scripts.contains("build") { continue }
+            let seen = obs.get_cloned(p.name.clone()) ?? []
+            if !seen.is_empty() {
+                per_pkg.insert(p.name.clone(), seen)
+                continue
+            }
+            let guess = package_outputs(p)
+            if !guess.is_empty() {
+                std.sys.Stdio.eprintln("systo: warning: no outputs observed for ${p.name}; using framework-inferred outputs ${json_str_list(guess.clone())}. Run the baseline build between snapshots or set outputs in turbo.json")
+                per_pkg.insert(p.name.clone(), guess)
+            } else {
+                std.sys.Stdio.eprintln("systo: warning: no outputs learned for ${p.name}; cache hits will not restore files (set outputs in turbo.json or run the baseline build between snapshots)")
+                per_pkg.insert(p.name.clone(), [])
+            }
         }
         let (d, _) = split_outputs(per_pkg, build_names)
         default_outputs = d
     } else {
-        for p in ws.packages {
+        for p in build_pkgs {
             if !p.scripts.contains("build") { continue }
             let globs = package_outputs(p)
             per_pkg.insert(p.name.clone(), globs.clone())
@@ -334,51 +440,64 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
     let mut_default = default_outputs
     let overrides: Vec<(str, Vec<str>)> = []
     let default_key = set_key(mut_default.clone())
-    if observed is .Some(_) {
-        for name in build_names {
-            let globs = per_pkg.get_cloned(name.clone()) ?? []
-            if set_key(globs.clone()) != default_key { overrides.push((name.clone(), globs)) }
-        }
-    } else {
-        for name in build_names {
-            let globs = per_pkg.get_cloned(name.clone()) ?? []
-            if !globs.is_empty() && set_key(globs.clone()) != default_key {
-                overrides.push((name.clone(), globs))
+    if !ws.single_package {
+        if observed is .Some(_) {
+            for name in build_names {
+                let globs = per_pkg.get_cloned(name.clone()) ?? []
+                if set_key(globs.clone()) != default_key { overrides.push((name.clone(), globs)) }
+            }
+        } else {
+            for name in build_names {
+                let globs = per_pkg.get_cloned(name.clone()) ?? []
+                if !globs.is_empty() && set_key(globs.clone()) != default_key {
+                    overrides.push((name.clone(), globs))
+                }
             }
         }
     }
     overrides.sort_by { a, b => a.0.cmp(b.0) }
+
+    // Root build outputs: observation of the root directory, else root framework inference.
+    let root_outputs: Vec<str> = []
+    if root_task_names.contains("build") {
+        if observed is .Some(obs) {
+            let seen = obs.get_cloned(systo.workspace.ROOT_NAME.clone()) ?? []
+            if !seen.is_empty() {
+                root_outputs = seen
+            } else {
+                let guess = framework_outputs(framework_of(ws.root_package.clone()))
+                if !guess.is_empty() {
+                    std.sys.Stdio.eprintln("systo: warning: no outputs observed for //; using framework-inferred outputs ${json_str_list(guess.clone())}. Run the baseline build between snapshots or set outputs in turbo.json")
+                    root_outputs = guess
+                } else {
+                    std.sys.Stdio.eprintln("systo: warning: no outputs learned for //; cache hits will not restore files (set outputs in turbo.json or run the baseline build between snapshots)")
+                }
+            }
+        } else {
+            root_outputs = framework_outputs(framework_of(ws.root_package.clone()))
+        }
+    }
 
     let out = ""
     out.push("{\n")
     out.push("  \"$$schema\": \"https://turbo.build/schema.json\",\n")
     out.push("  \"tasks\": {\n")
     let entries: Vec<str> = []
-    let outputs_json = json_str_list(mut_default.clone())
     for name in tasks {
-        let lines: Vec<str> = []
-        if name == "build" {
-            lines.push("\"dependsOn\": [\"^build\"]")
-            if !mut_default.is_empty() { lines.push("\"outputs\": $outputs_json") }
-        } else if name == "test" {
-            if has_both {
-                lines.push("\"dependsOn\": [\"^build\", \"build\"]")
-            } else {
-                lines.push("\"dependsOn\": [\"^build\"]")
-            }
-        } else if name == "lint" || name == "typecheck" || name == "check-types" {
-            lines.push("\"dependsOn\": [\"^build\"]")
-        } else if name == "dev" || name == "start" {
-            lines.push("\"cache\": false")
-            lines.push("\"persistent\": true")
-        } else {
-            lines.push("\"dependsOn\": [\"^$name\"]")
-        }
-        let sep = if lines.len() > 1 { ",\n      " } else { "" }
-        entries.push("    \"$name\": {\n      ${std.text.join(lines, sep)}\n    }")
+        let lines = task_fields(name.clone(), ws.single_package, has_both, mut_default)
+        entries.push(task_entry(name.clone(), lines))
     }
     for o in overrides {
-        entries.push("    \"${o.0}#build\": {\n      \"outputs\": ${json_str_list(o.1)}\n    }")
+        // Turborepo's pkg#task entry replaces the generic task definition, so an override must
+        // repeat every field the generic build has (at least dependsOn) and only change outputs.
+        let o_lines: Vec<str> = []
+        if !ws.single_package { o_lines.push("\"dependsOn\": [\"^build\"]") }
+        o_lines.push("\"outputs\": ${json_str_list(o.1)}")
+        entries.push("    \"${o.0}#build\": {\n      ${std.text.join(o_lines, ",\n      ")}\n    }")
+    }
+    for name in root_task_names {
+        let lines = task_fields(name.clone(), false, has_both, root_outputs.clone())
+        entries.push(task_entry("//#$name", lines))
     }
     out.push(std.text.join(entries, ",\n"))
     out.push("\n  }\n}\n")
@@ -389,6 +508,65 @@ fn exists(path: str) -> bool needs { std.sys.Fs } fails { systo.Error } {
     std.sys.Fs.exists(path) catch {
         std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
     }
+}
+
+/// Self-check after generation: loading the suggested config through the normal loader must
+/// give every task the same dependencies as the same config without package overrides.
+/// A pkg#task key replaces the generic task in Turborepo, so forgetting a field would drop
+/// dependencies and cause wrong cache hits.
+pub fn check_generated(ws: systo.workspace.Workspace, json: str, extra_tasks: Vec<str>) -> bool fails { systo.Error } {
+    let turbo = systo.config.parse_turbo(json, "generated turbo.json")?
+    // every selected root script must be covered by //#task or be a deliberate recursive skip
+    for name in selected_task_names(ws, extra_tasks) {
+        if ws.single_package || !ws.root_package.scripts.contains(name.clone()) { continue }
+        let script = ws.root_package.scripts.lookup(name.clone()) ?? ""
+        if is_recursive_script(script) { continue }
+        if !turbo.tasks.contains("//#$name") {
+            fail systo.Error { message: "internal error: root script `$name` is not covered by \"//#$name\"; refusing to write the config" }
+        }
+    }
+    let plain_tasks: Map<str, systo.config.TaskDef> = Map.new()
+    let task_names: Vec<str> = []
+    for k in turbo.tasks.keys_view() {
+        if k.starts_with("//#") {
+            let base = k[3..k.len()].clone()
+            plain_tasks.insert(k.clone(), turbo.tasks.get_cloned(base) ?? systo.config.TaskDef {})
+            continue
+        }
+        if k.contains("#") { continue }
+        plain_tasks.insert(k.clone(), turbo.tasks.get_cloned(k.clone()) ?? systo.config.TaskDef {})
+        task_names.push(k.clone())
+    }
+    let plain = systo.config.TurboJson {
+        extends: turbo.extends.clone(),
+        tasks: plain_tasks,
+        global_dependencies: turbo.global_dependencies.clone(),
+        global_env: turbo.global_env.clone(),
+        global_pass_through_env: turbo.global_pass_through_env.clone(),
+        cache_dir: turbo.cache_dir.clone(),
+        cache_max_size: turbo.cache_max_size.clone(),
+        env_mode: turbo.env_mode.clone(),
+        concurrency: turbo.concurrency.clone(),
+    }
+    let with_generated = systo.graph.build(ws, turbo, task_names.clone())?
+    let without = systo.graph.build(ws, plain, task_names)?
+    let expected: Map<str, Vec<str>> = Map.new()
+    for n in without.nodes {
+        let ds: Vec<str> = []
+        for d in n.deps { ds.push(without.nodes[d].id.clone()) }
+        ds.sort()
+        expected.insert(n.id.clone(), ds)
+    }
+    for n in with_generated.nodes {
+        let got: Vec<str> = []
+        for d in n.deps { got.push(with_generated.nodes[d].id.clone()) }
+        got.sort()
+        let want = expected.get_cloned(n.id.clone()) ?? ["<missing>"]
+        if got != want {
+            fail systo.Error { message: "internal error: generated config changes dependencies of ${n.id} (got [${std.text.join(got, ", ")}], expected [${std.text.join(want, ", ")}]); refusing to write it" }
+        }
+    }
+    true
 }
 
 /// Runs `systo init`.
@@ -409,6 +587,7 @@ pub fn run(opts: systo.cli.InitOptions, cwd: str) -> bool needs { std.sys.Fs, st
         observed = .Some(diff_outputs(p.0, p.1))
     }
     let json = generate(ws, opts.extra_tasks, observed)?
+    let _ = check_generated(ws, json.clone(), opts.extra_tasks.clone())?
     if opts.print {
         std.sys.Stdio.write_out(json) catch {
             std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot write to stdout: $kind" },

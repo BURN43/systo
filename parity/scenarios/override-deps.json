@@ -1,0 +1,12 @@
+{
+  "description": "a package build override keeps ^build: editing a dependency invalidates the overriding package",
+  "fixture": "override-deps",
+  "steps": [
+    { "dry": ["build"] },
+    { "run": ["build"] },
+    { "write": "packages/lib/src/index.ts", "content": "export const x = 2;\n" },
+    { "dry": ["build"], "note": "web#build depends on lib#build, so its hash changes" },
+    { "run": ["build"] },
+    { "read": "apps/web/.next/index.txt" }
+  ]
+}

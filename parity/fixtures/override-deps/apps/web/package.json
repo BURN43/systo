@@ -1,0 +1,11 @@
+{
+  "name": "@x/web",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "node ../../tools/build.mjs"
+  },
+  "dependencies": {
+    "@x/lib": "workspace:*",
+    "next": "14.0.0"
+  }
+}

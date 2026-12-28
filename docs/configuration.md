@@ -27,6 +27,29 @@ over `SYSTO_CONFIG`; without either, `<root>/turbo.json` (and then
 exist, and its contents are hashed as the root `turbo.json` would be: moving the
 same file to `<root>/turbo.json` gives the same task hashes.
 
+## Single-package repositories
+
+A repository root with a `package.json` and no workspace config
+(`pnpm-workspace.yaml` or a `workspaces` field) is a single-package workspace,
+matching Turborepo 2.11.17 single-package mode:
+
+- Task ids are bare names: `build`, not `//#build` or `pkg#build`.
+- `tasks.build` in `turbo.json` applies to the root package. `dependsOn`
+  entries starting with `^` are accepted and ignored (there are no internal
+  dependencies); a plain `build` dependency in `build` is a cycle error.
+- `systo run build --filter=./` and `--filter=//` select the root package;
+  filters by package name fail as in Turborepo.
+- `--single-package` on a monorepo treats the root `package.json` as the only
+  package, ignoring workspaces.
+- src/package hash and cache work as usual (package root is the repo root).
+
+`systo init` on a single-package repo emits the common script tasks without
+`^build` dependencies (`test` depends on `build` when both exist), infers
+`build` outputs from the root package's framework, and learns them from
+`--snapshot`/`--observe` of the root directory. `--config` works the same way.
+`systo.toml` v2 loading is not yet adapted to single-package repos; use
+`turbo.json` (or `--config`).
+
 ## Repos without a task runner
 
 For a plain pnpm, npm, yarn or bun workspace (for example one that only runs
@@ -69,8 +92,9 @@ systo init --print --observe before.json,after.json
 ```
 
 A snapshot records, per package (including `//`), path, size and mtime of the
-files listed by the same gitignore-aware walk used for inputs, skipping
-`node_modules`, `.git`, `.turbo` and `.systo`, capped at 20 000 files per
+files under the package, **including gitignored build outputs** (so `.next`,
+`dist` and friends show up in the diff), skipping `node_modules`, `.git`,
+`.turbo`, `.systo`, `.cache` and `.next/cache`, capped at 20 000 files per
 package (`truncated: true`). The diff infers which top-level build directories
 were created or changed (`dist`, `.next`, `build`, `out`, `.output`,
 `.svelte-kit`, `storybook-static`, `.nuxt`), ignores cache paths
@@ -78,8 +102,25 @@ were created or changed (`dist`, `.next`, `build`, `out`, `.output`,
 `dir/**` globs (`.next` also gets `!.next/cache/**`). Those become `build`
 outputs: the most common set is the default and packages that differ get
 `pkg#build` overrides; packages that produced nothing get `outputs: []`.
-Packages without a `build` script are ignored. Without `--observe`, framework
-detection remains the fallback.
+Packages without a `build` script are ignored. If observation finds no output
+directories for a package that has a build script, the framework guess is used
+and a warning is printed on stderr; a package whose framework is also unknown
+gets `outputs: []` with a louder warning that cache hits will not restore
+files. Without `--observe`, framework detection is used directly.
+
+When the main app lives in the workspace root (for example a Shopify app with
+root `build`/`lint`/`typecheck` and script-less `extensions/*`), every selected
+root script also gets a root task `"//#<task>"` with the same dependencies as
+the generic task and root outputs from framework inference (React Router v7
+`build/**`, Next `.next/**` + `!.next/cache/**`, Vite `dist/**`, Remix
+`build/**` + `public/build/**`) or from observation of the root directory.
+Workspace package subdirectories, `node_modules` and ignored typegen caches
+such as `.react-router/` are not treated as root outputs. Root scripts that
+are recursive runners (`turbo`, `systo`, `pnpm -r`/`--recursive`/`--filter`,
+`npm run … --workspaces`/`-ws`, `yarn workspaces`, `lerna`, `nx`,
+`bun --filter`) are skipped with a stderr note, since they would run the
+packages a second time. `init` verifies that every selected non-recursive root
+script is covered by a `//#task` before writing the config.
 
 ## Schema
 

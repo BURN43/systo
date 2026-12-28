@@ -1,0 +1,9 @@
+{
+  "description": "single-package workspace accepts --filter=./ and --filter=// selecting the root package",
+  "fixture": "single",
+  "steps": [
+    { "dry": ["build", "--filter=./"] },
+    { "run": ["build", "--filter=./"] },
+    { "dry": ["build", "--filter=//"], "note": "already cached" }
+  ]
+}

@@ -9,6 +9,35 @@ pre-release.
 
 ### Added
 
+- **Root app tasks in `systo init`.** Workspaces whose main app is the root
+  package (e.g. Shopify apps with `extensions/*`) now get `"//#<task>"`
+  entries with the generic dependencies and root framework/observed outputs;
+  recursive root scripts (`pnpm -r build`, `turbo …`, …) are skipped with a
+  note. `init` self-checks that every selected root script is covered.
+- **Single-package repositories** (one `package.json`, no workspaces) like
+  Turborepo 2.11.17: bare task ids (`build`), ignored `^` dependencies,
+  `--filter=./` / `--filter=//`, and `--single-package` for monorepos.
+  `systo init` supports them too (tasks without `^build`, framework or
+  observed root outputs). Parity scenarios cover dry-run equality and cache
+  hit/miss with output restore.
+
+### Fixed
+
+- **`systo init` package overrides keep the generic task definition.** A
+  `pkg#build` entry replaces `build` in Turborepo, so emitted overrides now
+  repeat `dependsOn` (and any other generic fields); previously they dropped
+  `^build`, letting a dependency change produce a wrong cache hit. `init`
+  verifies the generated config's dependencies against the no-override graph
+  and refuses to write it on mismatch.
+
+- **`systo init --snapshot` now sees gitignored build outputs** (`.next`,
+  `dist`, …), so `--observe` learns real `build` outputs instead of emitting
+  none. When a package with a build script has no observed outputs, framework
+  inference is used and a warning is printed; an unknown framework gets a loud
+  warning that cache hits will not restore files.
+
+### Added
+
 - **`systo init`** suggests a Turborepo-compatible `turbo.json` for pnpm, npm,
   yarn and bun workspaces that have no task runner yet (`--print`, `--out`,
   `--task`), with framework-inferred `build` outputs and package overrides.

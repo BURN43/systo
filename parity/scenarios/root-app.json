@@ -1,0 +1,14 @@
+{
+  "description": "workspace with the main app in the root package: //#build runs the root app, caches and restores build/",
+  "fixture": "root-app",
+  "steps": [
+    { "dry": ["build"] },
+    { "run": ["build"] },
+    { "dry": ["build"], "note": "second dry run hits //#build" },
+    { "run": ["build"], "note": "hit" },
+    { "delete": "build" },
+    { "run": ["build"], "note": "restores build/" },
+    { "read": "build/index.txt" },
+    { "run": ["lint", "typecheck"], "note": "//#lint and //#typecheck run" }
+  ]
+}

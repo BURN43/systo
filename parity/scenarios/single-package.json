@@ -1,0 +1,16 @@
+{
+  "description": "single-package workspace: task ids are bare task names, ^build is ignored, outputs cache and restore",
+  "fixture": "single",
+  "env": { "API_URL": "https://example.invalid/api" },
+  "steps": [
+    { "dry": ["build"] },
+    { "run": ["build"] },
+    { "dry": ["build"], "note": "second dry run is a hit" },
+    { "run": ["build"], "note": "second run is a hit" },
+    { "delete": "dist" },
+    { "run": ["build"], "note": "restores dist" },
+    { "read": "dist/index.txt" },
+    { "run": ["test"], "note": "test depends on build: hits" },
+    { "dry": ["build", "test"] }
+  ]
+}
