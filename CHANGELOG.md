@@ -21,8 +21,29 @@ pre-release.
   per run and reports failures cleanly.
 - **Blood tools in `docs/blood.md`:** one-command usage, caching, measurements and
   limits, linked from the README and docs index.
+- **Blood first-run help.** `systo init` in a Blood workspace exits 0 with a
+  short message listing the built-in tasks and how to override them in
+  `systo.toml`; `--print` prints the effective tasks. `systo --help` has a
+  compact Blood workspaces section. [docs/blood.md](docs/blood.md) covers
+  prerequisites, a 30-second quick start, a GitHub Actions cache example,
+  `.gitignore` (`.systo/`) and a cheat sheet.
 
 ### Fixed
+
+- **Unknown task errors.** Messages name the real config source (`turbo.json`,
+  `turbo.jsonc`, `systo.toml`, `workspace.blood` built-ins), list available
+  tasks and suggest the closest task within edit distance 2 (for example `tset`
+  → `test`).
+- **Missing `blood` preflight.** If a Blood task would run (cache miss) and
+  `blood` is not on `PATH`, systo fails with one clear line before
+  `blood pkg fetch`; cache hits still work without Blood.
+- **Blood `packageManager`.** `--dry=json` reports `"packageManager": "blood"`
+  for Blood-only workspaces instead of `"npm"`. The "not a git repository"
+  warning is printed once per run.
+- **Version and install docs.** Main builds report `0.1.0-beta.2`. Install docs
+  no longer say no release exists: `v0.1.0-beta.1` and `BURN43/homebrew-tap`
+  exist; npm is marked coming soon and its install commands are removed until
+  published.
 
 - **Blood cache inputs.** Root `workspace.blood`, `package.blood`, `package.lock`,
   `.blood-version` and `blood-lint.json` are hashed globally; member `package.lock`,
