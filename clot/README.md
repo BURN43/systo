@@ -6,15 +6,16 @@ folder; each has its tests next to it in `*_tests.blood`.
 | Namespace | Folder | What it does |
 |---|---|---|
 | `clot` | `main.blood`, `error.blood`, `version.blood` | entry point, `clot.Error` (user-facing message), version |
-| `clot.cli` | `cli/` | argument parsing: `run`, the `clot <task>` shorthand, flags; refuses unsupported Turborepo flags by name |
+| `clot.cli` | `cli/` | argument parsing: `run`, the `clot <task>` shorthand, flags (`--filter`/`-F` collected in order); refuses unsupported Turborepo flags by name |
 | `clot.run` | `run/` | one run end to end: find the root, load workspace and turbo.json, build the graph, execute or `--dry=json`, write the summary |
 | `clot.workspace` | `workspace/` | root discovery, package manager, workspace globs (`pnpm-workspace.yaml`, `workspaces`), manifests, internal dependencies (Turborepo's rules, npm ranges) |
 | `clot.jsonc` | `jsonc/` | JSONC to strict JSON with byte offsets kept, `line:column` for errors |
 | `clot.config` | `config/` | `turbo.json` types and parsing (rejects the 1.x `pipeline` key) |
-| `clot.graph` | `graph/` | task graph from `dependsOn` (`^task`, `task`, `pkg#task`), cycle detection, topological order |
+| `clot.graph` | `graph/` | task graph from `dependsOn` (`^task`, `task`, `pkg#task`), cycle detection, topological order; `build_scoped` starts unqualified tasks only in a filter's packages |
+| `clot.filter` | `filter/` | `--filter` as in Turborepo 2.11: names and `*` globs, `pkg...`, `...pkg`, `^`, `!`, directories (`./apps/*`, `{dir}`), several filters; `select` gives the run's package scope. Git ranges and `tag:` are refused as not supported yet |
 | `clot.exec` | `exec/` | the executor seam `exec.run(graph, options) -> Report`: bounded parallel scheduler (`--concurrency`, fail-fast, `--continue`, Ctrl-C/SIGTERM), process runner (own process group, stdin null, separate prefixed stdout/stderr, SIGTERM then SIGKILL); `stop-check.sh` checks real signals with `pgrep` |
 | `clot.summary` | `summary/` | run summary / dry-run JSON (`.clot/runs/<id>.json`) |
 
-Later work plugs in as new folders (hashing, cache, lockfile, env, filter)
+Later work plugs in as new folders (hashing, cache, lockfile, env)
 called from `clot.run`; the executor keeps the contract documented on
 `clot.exec.run_watched`; per-task environments go in `Options.env`.

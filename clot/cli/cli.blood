@@ -16,6 +16,8 @@ pub struct RunOptions {
     pub cache_dir: Option<str>,
     /// `--continue`: keep going after a failure
     pub continue_on_error: bool,
+    /// `--filter`/`-F` values in the order given (see `clot.filter`)
+    pub filters: Vec<str>,
     /// `--concurrency`: most tasks running at once
     pub concurrency: u64,
 }
@@ -40,6 +42,10 @@ Options:
   --summarize          write a JSON run summary to .clot/runs/
   --dry=json           print the tasks that would run as JSON; run nothing
   --continue           keep running after a task fails
+  -F, --filter=<sel>   run only in the selected packages: `web`, `lib-*`, `web...` (with its
+                       dependencies), `...lib` (with its dependents), `^` (without the
+                       package itself), `!docs` (exclude), `./apps/*` (by directory);
+                       repeatable. Git ranges like `[main...HEAD]` are not supported yet
   --concurrency=<n>    run at most n tasks at once (default 10)
   --cache-dir=<dir>    cache directory (accepted; there is no cache yet)
   -h, --help           show this help
@@ -48,7 +54,7 @@ Options:
 
 /// Turborepo flags clot knows but does not implement yet: refused by name, never ignored.
 priv fn not_yet(flag: str) -> bool {
-    let known: Vec<str> = ["--filter", "-F", "--force", "--parallel", "--output-logs", "--env-mode", "--cache", "--affected", "--graph", "--only", "--log-order", "--log-prefix", "--profile", "--remote-only", "--framework-inference", "--global-deps", "--single-package", "--ui", "--token", "--team", "--api", "--daemon", "--no-daemon", "--cwd", "--root-turbo-json", "--pkg-inference-root", "--anon-profile", "--summarize-format"]
+    let known: Vec<str> = ["--force", "--parallel", "--output-logs", "--env-mode", "--cache", "--affected", "--graph", "--only", "--log-order", "--log-prefix", "--profile", "--remote-only", "--framework-inference", "--global-deps", "--single-package", "--ui", "--token", "--team", "--api", "--daemon", "--no-daemon", "--cwd", "--root-turbo-json", "--pkg-inference-root", "--anon-profile", "--summarize-format"]
     known.contains(flag)
 }
 
@@ -64,7 +70,7 @@ pub fn parse(args: Vec<str>) -> Command fails { clot.Error } {
     } else {
         rest = args.clone()
     }
-    let o = RunOptions { tasks: [], summarize: false, dry: .Off, cache_dir: .None, continue_on_error: false, concurrency: clot.exec.DEFAULT_CONCURRENCY }
+    let o = RunOptions { tasks: [], summarize: false, dry: .Off, cache_dir: .None, continue_on_error: false, filters: [], concurrency: clot.exec.DEFAULT_CONCURRENCY }
     let i: u64 = 0
     while i < rest.len() {
         let a = rest[i].clone()
@@ -100,6 +106,15 @@ pub fn parse(args: Vec<str>) -> Command fails { clot.Error } {
                 i += 1
             } else {
                 fail clot.Error { message: "`--cache-dir` needs a directory" }
+            }
+        } else if flag == "--filter" || flag == "-F" {
+            if value is .Some(v) {
+                o.filters.push(v)
+            } else if i + 1 < rest.len() {
+                o.filters.push(rest[i + 1].clone())
+                i += 1
+            } else {
+                fail clot.Error { message: "`$flag` needs a filter, like `$flag=web`" }
             }
         } else if a.starts_with("-") {
             if not_yet(flag) {
