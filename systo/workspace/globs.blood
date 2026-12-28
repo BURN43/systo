@@ -61,10 +61,23 @@ priv fn skipped_dir(name: str) -> bool {
 
 /// Directories matching `glob`, segment by segment.
 priv fn expand(root: str, glob: str) -> Vec<str> needs { std.sys.Fs } fails { systo.Error } {
+    let segs: Vec<str> = []
+    for raw in glob.split("/") {
+        if raw == "" || raw == "." { continue }
+        segs.push(raw.clone())
+    }
     let current: Vec<str> = [""]
-    for seg in glob.split("/") {
-        if seg == "" || seg == "." { continue }
+    let i = 0u64
+    while i < segs.len() {
+        let seg = segs[i].clone()
         let next: Vec<str> = []
+        // `**/*` at the end is just every directory below: list the tree once, not twice.
+        if seg == "**" && i + 2u64 == segs.len() && segs[i + 1] == "*" {
+            for base in current { collect_deeper(root, base, mut next)? }
+            i += 2
+            current = next
+            continue
+        }
         for base in current {
             if seg == "**" {
                 collect_tree(root, base, mut next)?
@@ -81,8 +94,19 @@ priv fn expand(root: str, glob: str) -> Vec<str> needs { std.sys.Fs } fails { sy
             }
         }
         current = next
+        i += 1
     }
     current
+}
+
+/// Every directory below `base`, not `base` itself.
+priv fn collect_deeper(root: str, base: str, mut out: Vec<str>) needs { std.sys.Fs } fails { systo.Error } {
+    for name in subdirs(root, base)? {
+        if name.starts_with(".") { continue }
+        let child = join_rel(base, name)
+        out.push(child.clone())
+        collect_deeper(root, child, mut out)?
+    }
 }
 
 /// `base` and every directory below it.
