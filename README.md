@@ -161,6 +161,29 @@ in [parity/README.md](parity/README.md); the benchmark harness is in
 [bench/](bench/) ([results](bench/RESULTS.md)). See
 [docs/releasing.md](docs/releasing.md) for releasing.
 
+### Check UI (`ui/`)
+
+`ui/` is a small Blood TUI to run and watch the checks live. It is its own
+package (not a root workspace member), so normal test runs do not build it.
+
+```sh
+cd ui
+blood run              # or: blood build checkui.main -o out/ui && ./out/ui
+```
+
+- Up/Down or `j`/`k` select a step; Enter runs it; `a` runs all; `r` reruns the
+  last set; `f` edits the `blood test -k` filter (Enter runs it); `p` cycles the
+  parity scenario; `q` quits. The same actions are available as buttons.
+- Steps: blood check, blood test, blood test -k, blood lint, build clot, exec
+  stop-check/dev-check, parity harness tests, and one parity scenario (or all).
+  Commands run from the repo root under `nice -n 19`.
+- Each step shows pending/running/pass/fail, live elapsed time and its output
+  tail. A run writes `ui/reports/last-run.json` (structured) and
+  `ui/reports/last-run.html` (static report) for CI artifacts or Pages.
+- Headless for CI: `cd ui && blood run -- --headless [--all|--only id,id]
+  [--filter TEXT] [--scenario NAME] [--verbose]`.
+- Check the UI itself with `cd ui && blood check && blood test && blood lint`.
+
 ## License
 
 MIT

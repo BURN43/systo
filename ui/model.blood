@@ -1,0 +1,328 @@
+/// Pure check catalog, command builder, formatters and report encoders.
+/// Shared by the interactive TUI and the headless `--headless` mode.
+namespace checkui
+
+@derive(Copy, Eq)
+pub enum Status { Pending, Running, Pass, Fail }
+
+@derive(Copy, Eq)
+pub enum StepKind { BloodCheck, BloodTest, BloodTestK, BloodLint, BuildClot, ExecStop, ExecDev, ParityUnit, ParityScenario }
+
+pub struct StepSpec {
+    pub kind: StepKind
+    pub id: str
+    pub title: str
+}
+
+pub struct Ctx {
+    pub root: str
+    pub blood_bin: str
+    pub filter: str
+    pub scenario: str
+}
+
+pub struct ResultRow {
+    pub id: str
+    pub title: str
+    pub command: str
+    pub status: Status
+    pub exit_code: i64
+    pub elapsed_ms: u64
+    pub output: str
+}
+
+pub fn catalog() -> Vec<StepSpec> {
+    let v = Vec.new<StepSpec>()
+    v.push(StepSpec { kind: .BloodCheck, id: "blood-check", title: "blood check" })
+    v.push(StepSpec { kind: .BloodTest, id: "blood-test", title: "blood test" })
+    v.push(StepSpec { kind: .BloodTestK, id: "blood-test-k", title: "blood test -k" })
+    v.push(StepSpec { kind: .BloodLint, id: "blood-lint", title: "blood lint" })
+    v.push(StepSpec { kind: .BuildClot, id: "build-clot", title: "build clot (out/clot)" })
+    v.push(StepSpec { kind: .ExecStop, id: "exec-stop", title: "exec: stop-check.sh" })
+    v.push(StepSpec { kind: .ExecDev, id: "exec-dev", title: "exec: dev-check.sh" })
+    v.push(StepSpec { kind: .ParityUnit, id: "parity-unit", title: "parity: harness tests" })
+    v.push(StepSpec { kind: .ParityScenario, id: "parity-scenario", title: "parity: clot vs baselines" })
+    v
+}
+
+pub fn all_ids() -> Vec<u64> {
+    let v = Vec.new<u64>()
+    for i in 0..catalog().len() {
+        v.push(i)
+    }
+    v
+}
+
+/// Kind at a catalog index (clamped to the last entry on out-of-range input).
+pub fn kind_at(ix: u64) -> StepKind {
+    let c = catalog()
+    if ix < c.len() { c[ix].kind } else { .ParityScenario }
+}
+
+pub fn id_of(kind: StepKind) -> str {
+    match kind {
+        .BloodCheck => "blood-check"
+        .BloodTest => "blood-test"
+        .BloodTestK => "blood-test-k"
+        .BloodLint => "blood-lint"
+        .BuildClot => "build-clot"
+        .ExecStop => "exec-stop"
+        .ExecDev => "exec-dev"
+        .ParityUnit => "parity-unit"
+        .ParityScenario => "parity-scenario"
+    }
+}
+
+pub fn index_of(id: str) -> Option<u64> {
+    let c = catalog()
+    for i in 0..c.len() {
+        if c[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn step_title(kind: StepKind, filter: str, scenario: str) -> str {
+    match kind {
+        .BloodCheck => "blood check"
+        .BloodTest => "blood test"
+        .BloodTestK => {
+            if filter.is_empty() { "blood test -k (set with f)" } else { "blood test -k $filter" }
+        }
+        .BloodLint => "blood lint"
+        .BuildClot => "build clot (out/clot)"
+        .ExecStop => "exec: stop-check.sh"
+        .ExecDev => "exec: dev-check.sh"
+        .ParityUnit => "parity: harness tests"
+        .ParityScenario => {
+            if scenario.is_empty() { "parity: clot vs baselines (all)" } else { "parity: $scenario" }
+        }
+    }
+}
+
+pub fn status_label(s: Status) -> str {
+    match s {
+        .Pending => "pending"
+        .Running => "running"
+        .Pass => "pass"
+        .Fail => "fail"
+    }
+}
+
+pub fn status_mark(s: Status) -> str {
+    match s {
+        .Pending => "○"
+        .Running => "●"
+        .Pass => "✓"
+        .Fail => "✗"
+    }
+}
+
+pub fn duration_label(ms: u64) -> str {
+    if ms < 1000u64 { return "${ms}ms" }
+    if ms < 60_000u64 {
+        let tenths = ms / 100u64
+        let whole = tenths / 10u64
+        let frac = tenths % 10u64
+        return "${whole}.${frac}s"
+    }
+    let total_s = ms / 1000u64
+    let m = total_s / 60u64
+    let s = total_s % 60u64
+    if s < 10u64 { "${m}m0${s}s" } else { "${m}m${s}s" }
+}
+
+fn push_prefix(mut a: Vec<str>, blood_bin: str, program: str) {
+    a.push("nice")
+    a.push("-n")
+    a.push("19")
+    if program == "blood" { a.push(blood_bin.clone()) } else { a.push(program.clone()) }
+}
+
+pub fn command_for(kind: StepKind, blood_bin: str, filter: str, scenario: str) -> Vec<str> {
+    let a = Vec.new<str>()
+    match kind {
+        .BloodCheck => {
+            push_prefix(mut a, blood_bin, "blood")
+            a.push("check")
+        }
+        .BloodTest => {
+            push_prefix(mut a, blood_bin, "blood")
+            a.push("test")
+        }
+        .BloodTestK => {
+            push_prefix(mut a, blood_bin, "blood")
+            a.push("test")
+            if !filter.is_empty() {
+                a.push("-k")
+                a.push(filter.clone())
+            }
+        }
+        .BloodLint => {
+            push_prefix(mut a, blood_bin, "blood")
+            a.push("lint")
+        }
+        .BuildClot => {
+            push_prefix(mut a, blood_bin, "blood")
+            a.push("build")
+            a.push("clot.main")
+            a.push("-o")
+            a.push("out/clot")
+        }
+        .ExecStop => {
+            push_prefix(mut a, blood_bin, "sh")
+            a.push("clot/exec/stop-check.sh")
+            a.push("out/clot")
+        }
+        .ExecDev => {
+            push_prefix(mut a, blood_bin, "sh")
+            a.push("clot/exec/dev-check.sh")
+            a.push("out/clot")
+        }
+        .ParityUnit => {
+            push_prefix(mut a, blood_bin, "node")
+            a.push("--test")
+            a.push("parity/test/expectations.test.ts")
+        }
+        .ParityScenario => {
+            push_prefix(mut a, blood_bin, "node")
+            a.push("parity/run.ts")
+            a.push("--runner")
+            a.push("clot")
+            a.push("--clot-bin")
+            a.push("out/clot")
+            a.push("--baseline")
+            if scenario.is_empty() {
+                a.push("--expected-failures")
+                a.push("parity/expected-failures.json")
+            } else {
+                a.push(scenario.clone())
+            }
+        }
+    }
+    a
+}
+
+pub fn command_text(kind: StepKind, blood_bin: str, filter: str, scenario: str) -> str {
+    std.text.join(command_for(kind, blood_bin, filter, scenario), " ")
+}
+
+fn push_escaped(mut b: std.bytes.Bytes, s: str, json: bool) {
+    for c in s.chars() {
+        if c == 34u32 {
+            if json { b.push_str("\\\"") } else { b.push_str("\"") }
+        } else if c == 92u32 {
+            b.push_str("\\\\")
+        } else if c == 10u32 {
+            b.push_str("\\n")
+        } else if c == 13u32 {
+            b.push_str("\\r")
+        } else if c == 9u32 {
+            b.push_str("\\t")
+        } else if c < 32u32 {
+            b.push_str("?")
+        } else if !json && c == 38u32 {
+            b.push_str("&amp;")
+        } else if !json && c == 60u32 {
+            b.push_str("&lt;")
+        } else if !json && c == 62u32 {
+            b.push_str("&gt;")
+        } else {
+            let _ = b.push_scalar(c)
+        }
+    }
+}
+
+fn count_status(rows: Vec<ResultRow>, want: Status) -> u64 {
+    let n = 0u64
+    for r in rows {
+        if r.status == want { n += 1 }
+    }
+    n
+}
+
+/// Stable JSON report: the single structured source for the TUI, CI artifacts and HTML.
+pub fn report_json(root: str, started_ms: i64, elapsed_ms: u64, rows: Vec<ResultRow>) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("{\n")
+    b.push_str("  \"version\": 1,\n")
+    b.push_str("  \"root\": \"")
+    push_escaped(mut b, root, true)
+    b.push_str("\",\n")
+    b.push_str("  \"started_at_ms\": ")
+    b.push_i64(started_ms)
+    b.push_str(",\n")
+    b.push_str("  \"elapsed_ms\": ")
+    b.push_u64(elapsed_ms)
+    b.push_str(",\n")
+    b.push_str("  \"passed\": ")
+    b.push_u64(count_status(rows, .Pass))
+    b.push_str(",\n")
+    b.push_str("  \"failed\": ")
+    b.push_u64(count_status(rows, .Fail))
+    b.push_str(",\n")
+    b.push_str("  \"steps\": [\n")
+    for i in 0..rows.len() {
+        let r = rows[i]
+        b.push_str("    {\"id\": \"")
+        push_escaped(mut b, r.id, true)
+        b.push_str("\", \"title\": \"")
+        push_escaped(mut b, r.title, true)
+        b.push_str("\", \"command\": \"")
+        push_escaped(mut b, r.command, true)
+        b.push_str("\", \"status\": \"")
+        push_escaped(mut b, status_label(r.status), true)
+        b.push_str("\", \"exit_code\": ")
+        b.push_i64(r.exit_code)
+        b.push_str(", \"elapsed_ms\": ")
+        b.push_u64(r.elapsed_ms)
+        b.push_str(", \"output\": \"")
+        push_escaped(mut b, r.output, true)
+        b.push_str("\"}")
+        if i + 1 < rows.len() { b.push_str(",") }
+        b.push_str("\n")
+    }
+    b.push_str("  ]\n}\n")
+    b.to_str() ?? ""
+}
+
+/// Static single-file HTML report built from the same rows as the JSON.
+pub fn report_html(root: str, elapsed_ms: u64, rows: Vec<ResultRow>) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n")
+    b.push_str("<title>clot check report</title>\n")
+    b.push_str("<style>body{font:14px/1.45 system-ui,sans-serif;margin:24px;color:#1f2328}")
+    b.push_str("table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:6px 10px;text-align:left;vertical-align:top}")
+    b.push_str(".pass{color:#1a7f37;font-weight:600}.fail{color:#cf222e;font-weight:600}")
+    b.push_str("pre{margin:0;white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace;max-height:420px;overflow:auto}</style></head>\n<body>\n")
+    b.push_str("<h1>clot check report</h1>\n<p>")
+    b.push_str("<strong>")
+    b.push_u64(count_status(rows, .Pass))
+    b.push_str(" passed, ")
+    b.push_u64(count_status(rows, .Fail))
+    b.push_str(" failed</strong> in ")
+    push_escaped(mut b, duration_label(elapsed_ms), false)
+    b.push_str(" &middot; <code>")
+    push_escaped(mut b, root, false)
+    b.push_str("</code></p>\n<table>\n<tr><th>step</th><th>status</th><th>elapsed</th><th>exit</th><th>output</th></tr>\n")
+    for i in 0..rows.len() {
+        let r = rows[i]
+        let cls = if r.status == .Fail { "fail" } else { "pass" }
+        b.push_str("<tr><td><strong>")
+        push_escaped(mut b, r.title, false)
+        b.push_str("</strong><br><code>")
+        push_escaped(mut b, r.command, false)
+        b.push_str("</code></td><td class=\"")
+        b.push_str(cls)
+        b.push_str("\">")
+        push_escaped(mut b, status_label(r.status), false)
+        b.push_str("</td><td>")
+        push_escaped(mut b, duration_label(r.elapsed_ms), false)
+        b.push_str("</td><td>")
+        b.push_i64(r.exit_code)
+        b.push_str("</td><td><pre>")
+        push_escaped(mut b, r.output, false)
+        b.push_str("</pre></td></tr>\n")
+    }
+    b.push_str("</table>\n</body></html>\n")
+    b.to_str() ?? ""
+}
