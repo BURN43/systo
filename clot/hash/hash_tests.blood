@@ -146,3 +146,108 @@ test "field boundaries can't be shifted to collide" {
     let b = task(parts([FileHash { path: "a", hash: "bc" }], []))
     assert a != b
 }
+
+/// The global hash of the workspace at `root` with `globalDependencies` = `deps`.
+priv fn global_of(root: str, deps: Vec<str>) -> str needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    let ws = clot.workspace.load(root)?
+    let turbo = clot.config.TurboJson { global_dependencies: .Some(deps.clone()) }
+    global_part(ws, turbo, clot.lockfile.load(root, ws.package_manager)?)?
+}
+
+test "global hash: globalDependencies files, root engines, root dependencies and the lockfile" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("clot-global")?
+        let root = t.path()
+        let lock = "lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    devDependencies:
+      typescript:
+        specifier: ^5.0.0
+        version: 5.4.0
+
+  packages/a: {}
+
+  packages/b:
+    dependencies:
+      is-number:
+        specifier: ^7.0.0
+        version: 7.0.0
+
+packages:
+
+  typescript@5.4.0:
+    resolution: {integrity: sha512-ts}
+
+  is-number@7.0.0:
+    resolution: {integrity: sha512-isn}
+
+snapshots:
+
+  typescript@5.4.0: {}
+
+  is-number@7.0.0: {}
+"
+        let manifest = "{ \"name\": \"root\", \"packageManager\": \"pnpm@10.4.1\", \"devDependencies\": { \"a\": \"workspace:*\" } }"
+        let deps: Vec<str> = ["config/**", "!config/skip.json", "tsconfig.json", "assets", "missing.txt"]
+        let r = try {
+            write_file("$root/package.json", manifest)?
+            write_file("$root/pnpm-workspace.yaml", "packages:\n  - packages/*\n")?
+            write_file("$root/pnpm-lock.yaml", lock)?
+            write_file("$root/packages/a/package.json", "{ \"name\": \"a\" }")?
+            write_file("$root/packages/a/src/x.ts", "1")?
+            write_file("$root/packages/b/package.json", "{ \"name\": \"b\" }")?
+            write_file("$root/packages/b/src/x.ts", "1")?
+            write_file("$root/config/shared.json", "{}")?
+            write_file("$root/config/skip.json", "{}")?
+            write_file("$root/tsconfig.json", "{}")?
+            write_file("$root/assets/logo.svg", "<svg/>")?
+            write_file("$root/.gitignore", "assets/\n")?
+            write_file("$root/config/node_modules/x/a.json", "{}")?
+            write_file("$root/README.md", "hi")?
+            let base = global_of(root, deps)?
+            let same = global_of(root, deps)?
+            write_file("$root/README.md", "changed")?
+            write_file("$root/config/skip.json", "{ \"changed\": 1 }")?
+            write_file("$root/config/node_modules/x/a.json", "{ \"changed\": 1 }")?
+            write_file("$root/packages/b/src/x.ts", "2")?
+            write_file("$root/pnpm-lock.yaml", "$lock\n\n")?
+            write_file("$root/package.json", "{ \"name\": \"root\", \"description\": \"x\", \"packageManager\": \"pnpm@10.4.1\", \"devDependencies\": { \"a\": \"workspace:*\" } }")?
+            let unrelated = global_of(root, deps)?
+            write_file("$root/config/shared.json", "{ \"changed\": 1 }")?
+            let dep_file = global_of(root, deps)?
+            write_file("$root/config/shared.json", "{}")?
+            write_file("$root/assets/logo.svg", "<svg></svg>")?
+            let ignored_dir_file = global_of(root, deps)?
+            write_file("$root/assets/logo.svg", "<svg/>")?
+            write_file("$root/new.json", "{}")?
+            let new_pattern = global_of(root, ["config/**", "!config/skip.json", "tsconfig.json", "assets", "missing.txt", "*.json"])?
+            write_file("$root/package.json", "{ \"name\": \"root\", \"engines\": { \"node\": \">=18\" }, \"packageManager\": \"pnpm@10.4.1\", \"devDependencies\": { \"a\": \"workspace:*\" } }")?
+            let engines = global_of(root, deps)?
+            write_file("$root/package.json", manifest)?
+            let back = global_of(root, deps)?
+            write_file("$root/packages/a/src/x.ts", "2")?
+            let root_internal = global_of(root, deps)?
+            write_file("$root/pnpm-lock.yaml", lock.replace("sha512-ts", "sha512-ts2"))?
+            let root_external = global_of(root, deps)?
+            (base, same, unrelated, dep_file, ignored_dir_file, new_pattern, engines, back, root_internal, root_external)
+        }
+        t.close()?
+        let (base, same, unrelated, dep_file, ignored_dir_file, new_pattern, engines, back, root_internal, root_external) = r?
+        assert base == same
+        // other root files, excluded and node_modules files, packages the root doesn't use,
+        // lockfile whitespace and package.json fields besides engines and dependencies: no change
+        assert unrelated == base
+        assert dep_file != base
+        // a directory pattern covers its files, even git-ignored ones
+        assert ignored_dir_file != base
+        assert new_pattern != base
+        assert engines != base
+        assert back == base
+        // the root's workspace dependency `a` and its external dependency closure
+        assert root_internal != back
+        assert root_external != root_internal
+    }
+}
