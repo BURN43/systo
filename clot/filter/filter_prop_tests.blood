@@ -40,6 +40,8 @@ priv fn prop_gen_selector(mut t: std.Tape) -> Selector {
         exclude_self,
         name_pattern: name,
         parent_dir: dir,
+        match_dependencies: false,
+        git_range: .None,
     }
 }
 
@@ -144,6 +146,7 @@ priv fn prop_fixture() -> clot.workspace.Workspace {
 }
 
 test "filter.resolve: exclusions win and dependencies are included" {
+    provide { std.sys.MemFs } {
     verify.property(seed: 13u64, trials: 150u64) { mut t =>
         let names = ["//", "docs", "lib-core", "lib-ui", "web"]
         let pick = names[t.pick(5u64)]
@@ -168,5 +171,6 @@ test "filter.resolve: exclusions win and dependencies are included" {
         } else {
             got.contains(pick)
         }
+    }
     }
 }
