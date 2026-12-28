@@ -54,13 +54,13 @@ priv fn Gen.word(mut g: Gen) -> str {
 
 priv fn files(dir: str, entries: Vec<systo.inputs.Entry>) -> Vec<FileHash> needs { std.sys.Fs, std.tasks.Tasks } fails { systo.Error } {
     let cache: Map<str, str> = Map.new()
-    files_cached(dir, entries, mut cache)?
+    files_cached(dir, entries, mut cache, mut new_stat_cache(""))?
 }
 
 priv fn global_part(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, lock: systo.lockfile.Lockfile) -> str needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
     let cache: Map<str, str> = Map.new()
     let icache = systo.inputs.Cache.new()
-    global_part_cached(ws, turbo, lock, mut cache, mut icache)?
+    global_part_cached(ws, turbo, lock, mut cache, mut icache, mut new_stat_cache(""))?
 }
 
 priv fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.sys.Fs } fails { systo.Error } {
@@ -71,13 +71,13 @@ priv fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std
 priv fn package_files(ws: systo.workspace.Workspace, dir: str) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
     let cache: Map<str, str> = Map.new()
     let icache = systo.inputs.Cache.new()
-    package_files_cached(ws, dir, mut cache, mut icache)?
+    package_files_cached(ws, dir, mut cache, mut icache, mut new_stat_cache(""))?
 }
 
 priv fn task_files(ws: systo.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
     let cache: Map<str, str> = Map.new()
     let icache = systo.inputs.Cache.new()
-    task_files_cached(ws, dir, inputs, outputs, mut cache, mut icache)?
+    task_files_cached(ws, dir, inputs, outputs, mut cache, mut icache, mut new_stat_cache(""))?
 }
 
 test "a file is hashed by content, a symlink by its target" {
@@ -120,8 +120,8 @@ test "the run cache keeps a path hashed as a file and as a symlink apart" {
             write_file("$root/a.txt", "one\n")?
             io(try std.sys.Fs.symlink("a.txt", "$root/l"))?
             let cache: Map<str, str> = Map.new()
-            let as_file = files_cached(root, [systo.inputs.Entry { path: "l", kind: .File }], mut cache)?
-            let as_link = files_cached(root, [systo.inputs.Entry { path: "l", kind: .Symlink }], mut cache)?
+            let as_file = files_cached(root, [systo.inputs.Entry { path: "l", kind: .File }], mut cache, mut new_stat_cache(""))?
+            let as_link = files_cached(root, [systo.inputs.Entry { path: "l", kind: .Symlink }], mut cache, mut new_stat_cache(""))?
             let direct_file = file("$root/a.txt", .File)?
             let direct_link = file("$root/l", .Symlink)?
             (as_file, as_link, direct_file, direct_link)

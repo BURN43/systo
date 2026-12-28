@@ -127,6 +127,83 @@ priv struct HashJob {
     key: str,
     kind: std.sys.FileKind,
     at: u64,
+    /// stat tuple captured before hashing a regular file, recorded on success
+    record: bool = false,
+    size: u64 = 0,
+    mtime_ns: i64 = 0,
+    ctime_ns: i64 = 0,
+    inode: u64 = 0,
+    dev: u64 = 0,
+}
+
+/// A file hash remembered across runs with the stat tuple it was read under.
+priv struct StatEntry {
+    size: u64,
+    mtime_ns: i64,
+    ctime_ns: i64,
+    inode: u64,
+    dev: u64,
+    hash: str,
+}
+
+/// Run-wide stat-keyed hash cache, persisted in `.systo` so repeated runs skip unchanged
+/// files (git's racy-clean rule: timestamps must be strictly before the recording's second).
+priv struct StatCache {
+    map: Map<str, StatEntry>,
+    dirty: bool,
+    rec_sec: i64,
+    path: str,
+}
+
+priv fn new_stat_cache(path: str) -> StatCache {
+    StatCache { map: Map.new(), dirty: false, rec_sec: 0, path: path.clone() }
+}
+
+priv fn load_stat_cache(root: str) -> StatCache needs { std.sys.Fs } {
+    let path = std.path.join(root, ".systo/input-stat-cache")
+    let cache = new_stat_cache(path.clone())
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return cache,
+        std.Malformed { .. } => return cache,
+    }
+    let lines = text.lines()
+    if lines.len() == 0 { return cache }
+    let head = std.text.split(lines[0].clone(), "\t")
+    if head.len() != 2 || head[0] != "v1" { return cache }
+    let rec = std.num.parse_i64(head[1].clone()) ?? 0
+    if rec <= 0 { return cache }
+    cache.rec_sec = (rec / 1_000_000_000) * 1_000_000_000
+    for i in 1..lines.len() {
+        let parts = std.text.split(lines[i].clone(), "\t")
+        if parts.len() != 7 { continue }
+        let hash = parts[6].clone()
+        if hash == "" { continue }
+        cache.map.insert(parts[0].clone(), StatEntry {
+            size: std.num.parse_u64(parts[1].clone()) ?? 0,
+            mtime_ns: std.num.parse_i64(parts[2].clone()) ?? 0,
+            ctime_ns: std.num.parse_i64(parts[3].clone()) ?? 0,
+            inode: std.num.parse_u64(parts[4].clone()) ?? 0,
+            dev: std.num.parse_u64(parts[5].clone()) ?? 0,
+            hash,
+        })
+    }
+    cache
+}
+
+priv fn save_stat_cache(mut sc: StatCache) needs { std.sys.Fs, std.sys.Clock } {
+    if !sc.dirty { return }
+    let keys: Vec<str> = []
+    for k in sc.map.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    let lines: Vec<str> = ["v1\t${std.sys.Clock.wall().ns}"]
+    for k in keys {
+        let .Some(e) = sc.map.get_cloned(k.clone()) else { continue }
+        if k.contains("\t") || k.contains("\n") { continue }
+        lines.push("$k\t${e.size}\t${e.mtime_ns}\t${e.ctime_ns}\t${e.inode}\t${e.dev}\t${e.hash}")
+    }
+    let parent = std.path.parent(sc.path.clone()) ?? "/"
+    std.sys.Fs.make_dir_all(parent) ?? ()
+    std.sys.Fs.write_atomic(sc.path.clone(), std.bytes.of_str(std.text.join(lines, "\n"))) ?? ()
 }
 
 priv fn hash_job(job: HashJob) -> Result<str, str> needs { std.sys.Fs } {
@@ -136,9 +213,10 @@ priv fn hash_job(job: HashJob) -> Result<str, str> needs { std.sys.Fs } {
     .Err("cannot hash an input")
 }
 
-/// `files`, reusing hashes already read in this run (`cache`: normalised path -> hash) and reading
-/// the new files on all pool threads.
-priv fn files_cached(dir: str, entries: Vec<systo.inputs.Entry>, mut cache: Map<str, str>) -> Vec<FileHash> needs { std.sys.Fs, std.tasks.Tasks } fails { systo.Error } {
+/// `files`, reusing hashes already read in this run (`cache`: normalised path -> hash) and
+/// unchanged hashes remembered from earlier runs by stat tuple (`scache`), and reading the new
+/// files on all pool threads.
+priv fn files_cached(dir: str, entries: Vec<systo.inputs.Entry>, mut cache: Map<str, str>, mut scache: StatCache) -> Vec<FileHash> needs { std.sys.Fs, std.tasks.Tasks } fails { systo.Error } {
     let hashes: Vec<Option<str>> = []
     let jobs: Vec<HashJob> = []
     let at = 0u64
@@ -147,12 +225,26 @@ priv fn files_cached(dir: str, entries: Vec<systo.inputs.Entry>, mut cache: Map<
             hashes.push(.Some(index_hash(e.index)))
         } else {
             let full = if e.source != "" { e.source.clone() } else { std.path.join(dir, e.path) }
-            let key = file_cache_key(full, e.kind)
-            if cache.lookup(key) is .Some(hash) {
+            let key = file_cache_key(full.clone(), e.kind)
+            if cache.lookup(key.clone()) is .Some(hash) {
                 hashes.push(.Some(hash))
             } else {
-                hashes.push(.None)
-                jobs.push(HashJob { path: full, key, kind: e.kind, at })
+                let hit = stat_hash(scache, full.clone(), key.clone(), e.kind)?
+                if hit is .Some(hash) {
+                    hashes.push(.Some(hash.clone()))
+                    cache.insert(key, hash)
+                } else {
+                    let .Some((job, st)) = make_job(full, key, e.kind, at)? else {
+                        hashes.push(.None)
+                        continue
+                    }
+                    if st is .Some(entry) {
+                        jobs.push(HashJob { path: job.0, key: job.1, kind: job.2, at: job.3, record: true, size: entry.size, mtime_ns: entry.mtime_ns, ctime_ns: entry.ctime_ns, inode: entry.inode, dev: entry.dev })
+                    } else {
+                        jobs.push(HashJob { path: job.0, key: job.1, kind: job.2, at: job.3 })
+                    }
+                    hashes.push(.None)
+                }
             }
         }
         at += 1
@@ -164,16 +256,24 @@ priv fn files_cached(dir: str, entries: Vec<systo.inputs.Entry>, mut cache: Map<
             match r {
                 .Ok(hash) => {
                     hashes[jobs[j].at] = .Some(hash.clone())
-                    cache.insert(jobs[j].key.clone(), hash)
+                    cache.insert(jobs[j].key.clone(), hash.clone())
+                    if jobs[j].record {
+                        scache.map.insert(jobs[j].key.clone(), StatEntry { size: jobs[j].size, mtime_ns: jobs[j].mtime_ns, ctime_ns: jobs[j].ctime_ns, inode: jobs[j].inode, dev: jobs[j].dev, hash })
+                        scache.dirty = true
+                    }
                 },
                 .Err(message) => fail systo.Error { message },
             }
         }
     } else {
         for j in jobs {
-            let hash = file(j.path, j.kind)?
+            let hash = file(j.path.clone(), j.kind)?
             hashes[j.at] = .Some(hash.clone())
-            cache.insert(j.key.clone(), hash)
+            cache.insert(j.key.clone(), hash.clone())
+            if j.record {
+                scache.map.insert(j.key.clone(), StatEntry { size: j.size, mtime_ns: j.mtime_ns, ctime_ns: j.ctime_ns, inode: j.inode, dev: j.dev, hash })
+                scache.dirty = true
+            }
         }
     }
     let out: Vec<FileHash> = []
@@ -183,6 +283,36 @@ priv fn files_cached(dir: str, entries: Vec<systo.inputs.Entry>, mut cache: Map<
         out.push(FileHash { path: entries[i].path.clone(), hash: h })
     }
     out
+}
+
+/// The remembered hash when `full`'s stat tuple still matches and is older than the racy
+/// second; `.None` otherwise.
+priv fn stat_hash(scache: StatCache, full: str, key: str, kind: std.sys.FileKind) -> Option<str> needs { std.sys.Fs } fails { systo.Error } {
+    if kind != std.sys.FileKind.File || scache.rec_sec == 0 { return .None }
+    let st = std.sys.Fs.lstat(full) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $full: $kind" },
+    }
+    if st.kind != std.sys.FileKind.File { return .None }
+    if !(st.dev != 0 && st.inode != 0 && st.modified.ns != 0 && st.changed.ns != 0 && st.modified.ns < scache.rec_sec && st.changed.ns < scache.rec_sec) { return .None }
+    let .Some(r) = scache.map.lookup(key) else { return .None }
+    if r.size == st.len && r.mtime_ns == st.modified.ns && r.ctime_ns == st.changed.ns && r.inode == st.inode && r.dev == st.dev {
+        return .Some(r.hash.clone())
+    }
+    .None
+}
+
+/// The job for a new file plus the stat tuple to remember when it is a regular file.
+priv fn make_job(full: str, key: str, kind: std.sys.FileKind, at: u64) -> Option<((str, str, std.sys.FileKind, u64), Option<StatEntry>)> needs { std.sys.Fs } fails { systo.Error } {
+    if kind != std.sys.FileKind.File { return .Some(((full.clone(), key.clone(), kind, at), .None)) }
+    let st = std.sys.Fs.lstat(full.clone()) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .Some(((full.clone(), key.clone(), kind, at), .None)),
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $full: $kind" },
+    }
+    if st.kind == std.sys.FileKind.File && st.dev != 0 && st.inode != 0 && st.modified.ns != 0 && st.changed.ns != 0 {
+        return .Some(((full.clone(), key.clone(), kind, at), .Some(StatEntry { size: st.len, mtime_ns: st.modified.ns, ctime_ns: st.changed.ns, inode: st.inode, dev: st.dev, hash: "" })))
+    }
+    .Some(((full.clone(), key.clone(), kind, at), .None))
 }
 
 priv fn cached_file(mut cache: Map<str, str>, path: str, file_kind: std.sys.FileKind) -> str needs { std.sys.Fs } fails { systo.Error } {
@@ -213,12 +343,13 @@ pub struct TaskHash {
 /// environment (`systo.env.graph`), whose `hash_part` is hashed. Each package's files are listed
 /// and hashed once. No-op tasks (no script) are hashed too: their files feed their
 /// dependents' hashes, as in Turborepo.
-pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: systo.graph.TaskGraph, env: Vec<systo.env.TaskEnv>, config_file: Option<str> = .None) -> Vec<TaskHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
+pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: systo.graph.TaskGraph, env: Vec<systo.env.TaskEnv>, config_file: Option<str> = .None) -> Vec<TaskHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks, std.sys.Clock } fails { systo.Error } {
     let cfg: str = config_file ?? ""
     let lock = systo.lockfile.load(ws.root, ws.package_manager)?
     let cache: Map<str, str> = Map.new()
     let icache = systo.inputs.Cache.new()
-    let global = global_part_cached(ws, turbo, lock, mut cache, mut icache)?
+    let scache = load_stat_cache(ws.root)
+    let global = global_part_cached(ws, turbo, lock, mut cache, mut icache, mut scache)?
     let external: Map<str, str> = Map.new()
     let by_dir: Map<str, Vec<FileHash>> = Map.new()
     let out: Vec<TaskHash> = []
@@ -228,7 +359,7 @@ pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: sy
         let key = "${n.dir}\u{0}${std.text.join(n.definition.inputs ?? [], "\u{0}")}\u{0}${n.definition.inputs.is_some()}\u{0}${std.text.join(n.definition.outputs ?? [], "\u{0}")}"
         if !by_dir.contains(key) {
             let src: str = if n.dir == "" { cfg } else { "" }
-            by_dir.insert(key.clone(), task_files_cached(ws, n.dir, n.definition.inputs, n.definition.outputs, mut cache, mut icache, src)?)
+            by_dir.insert(key.clone(), task_files_cached(ws, n.dir, n.definition.inputs, n.definition.outputs, mut cache, mut icache, mut scache, src)?)
         }
         if !external.contains(n.dir) {
             let local_part = local_deps_part(ws.root, n.dir.clone())?
@@ -252,6 +383,7 @@ pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: sy
         })
         out.push(TaskHash { hash: h, files: fs })
     }
+    save_stat_cache(mut scache)
     out
 }
 
@@ -264,7 +396,7 @@ pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: sy
 /// - how the lockfile was read: a yarn or bun lockfile by the hash of its bytes (any change
 ///   misses every task); without a lockfile, the root `package.json` as a whole, like Turborepo.
 /// Editing the root `turbo.json` changes nothing here: task definitions are hashed per task.
-priv fn global_part_cached(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, lock: systo.lockfile.Lockfile, mut cache: Map<str, str>, mut icache: systo.inputs.Cache) -> str needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
+priv fn global_part_cached(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, lock: systo.lockfile.Lockfile, mut cache: Map<str, str>, mut icache: systo.inputs.Cache, mut scache: StatCache) -> str needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
     let h = std.hash.Blake3.new()
     put(mut h, "systo-global-v2")
     let fs = global_files_cached(ws.root, turbo.global_dependencies ?? [], mut cache)?
@@ -311,7 +443,7 @@ priv fn global_part_cached(ws: systo.workspace.Workspace, turbo: systo.config.Tu
     for name in internal {
         let .Some(p) = ws.package_view(name) else { continue }
         put(mut h, name)
-        let pf = package_files_cached(ws, p.dir, mut cache, mut icache)?
+        let pf = package_files_cached(ws, p.dir, mut cache, mut icache, mut scache)?
         put_count(mut h, pf.len())
         for f in pf {
             put(mut h, f.path)
@@ -637,16 +769,16 @@ priv fn external_deps_part(lock: systo.lockfile.Lockfile, dir: str) -> str {
     if lock.parsed { lock.closure_hash(dir) } else { "" }
 }
 
-priv fn package_files_cached(ws: systo.workspace.Workspace, dir: str, mut cache: Map<str, str>, mut icache: systo.inputs.Cache) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
-    task_files_cached(ws, dir, .None, .None, mut cache, mut icache)?
+priv fn package_files_cached(ws: systo.workspace.Workspace, dir: str, mut cache: Map<str, str>, mut icache: systo.inputs.Cache, mut scache: StatCache) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
+    task_files_cached(ws, dir, .None, .None, mut cache, mut icache, mut scache)?
 }
 
-priv fn task_files_cached(ws: systo.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, mut cache: Map<str, str>, mut icache: systo.inputs.Cache, config_file: str = "") -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
+priv fn task_files_cached(ws: systo.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, mut cache: Map<str, str>, mut icache: systo.inputs.Cache, mut scache: StatCache, config_file: str = "") -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
     let skip: Vec<str> = [".systo"]
     let abs = systo.workspace.join_rel(ws.root, dir)
     let mut_entries = systo.inputs.select_cached(ws.root, abs, inputs, skip, mut icache, config_file)?
     let entries = if inputs is .Some(_) {
         if outputs is .Some(outs) { systo.inputs.add_tracked_outputs_cached(ws.root, abs, outs, mut_entries, mut icache)? } else { mut_entries }
     } else { mut_entries }
-    files_cached(abs, entries, mut cache)?
+    files_cached(abs, entries, mut cache, mut scache)?
 }
