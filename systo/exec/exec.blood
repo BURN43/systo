@@ -263,6 +263,7 @@ priv fn run_one(node: systo.graph.TaskNode, opts: Options, env: Option<Vec<str>>
     let raw = "${node.package}:${node.task}: "
     let prefix = systo.summary.colored_prefix(raw, node.package, opts.color)
     let started = std.sys.Clock.now()
+    let started_wall = std.sys.Clock.wall().ns
     if opts.trace { trace(lock, node.id, "start") }
     let mode = systo.cache.LogMode.Full
     let header: Option<str> = .None
@@ -308,7 +309,7 @@ priv fn run_one(node: systo.graph.TaskNode, opts: Options, env: Option<Vec<str>>
         say_err(lock, "systo: ${node.id}: `${std.text.join(argv, " ")}` exited with $code")
     }
     if outcome == Outcome.Succeeded && write && plan is .Some(p) {
-        if inputs_changed(p) {
+        if inputs_changed(p, started_wall) {
             say_err(lock, "systo: ${node.id}: inputs changed while the task ran; not storing in the cache")
         } else if !p.outputs.is_empty() && count_outputs(p) == 0u64 {
             say_err(lock, "systo: ${node.id} declared outputs but produced none; not caching")
@@ -335,8 +336,8 @@ priv fn run_one(node: systo.graph.TaskNode, opts: Options, env: Option<Vec<str>>
 }
 
 /// Whether the task's inputs differ now from the files hashed before it ran.
-priv fn inputs_changed(p: systo.cache.Plan) -> bool needs { std.sys.Fs } {
-    let checked = try systo.hash.recheck_inputs(p.root, p.package_dir, p.inputs.clone(), p.output_spec.clone(), p.config_file.clone(), p.pre_files.clone())
+priv fn inputs_changed(p: systo.cache.Plan, started_wall: i64) -> bool needs { std.sys.Fs } {
+    let checked = try systo.hash.recheck_inputs(p.root, p.package_dir, p.inputs.clone(), p.output_spec.clone(), p.config_file.clone(), p.pre_files.clone(), started_wall)
     let now = match checked {
         .Ok(files) => files,
         .Err(_) => return true,

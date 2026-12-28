@@ -499,32 +499,56 @@ priv fn matches_any(globs: Vec<str>, rel: str) -> bool {
 }
 
 /// The inputs of a task as they are on disk right now, for checking after a task ran.
-pub fn recheck_inputs(root: str, abs_dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, config_file: str = "", pre: Vec<FileHash> = []) -> Vec<FileHash> needs { std.sys.Fs } fails { systo.Error } {
+/// `started_ns` (wall clock, 0 = unknown) lets a file whose stat is provably older than the
+/// task's start keep its hash from `pre` without reading it again.
+pub fn recheck_inputs(root: str, abs_dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, config_file: str = "", pre: Vec<FileHash> = [], started_ns: i64 = 0) -> Vec<FileHash> needs { std.sys.Fs } fails { systo.Error } {
+    let start_sec = if started_ns > 0 { (started_ns / 1_000_000_000) * 1_000_000_000 } else { 0 }
+    let pre_map: Map<str, str> = Map.new()
+    for f in pre { pre_map.insert(f.path.clone(), f.hash.clone()) }
+    let out: Vec<FileHash> = []
     if inputs is .Some(globs) && !globs.is_empty() {
         let entries = systo.inputs.recheck_select(root, abs_dir, globs, config_file)?
         if outputs is .Some(outs) {
             entries = systo.inputs.add_tracked_outputs_cached(root, abs_dir, outs, entries, mut systo.inputs.Cache.new())?
         }
-        let out: Vec<FileHash> = []
         for e in entries {
             let full = if e.source != "" { e.source.clone() } else { std.path.join(abs_dir, e.path) }
-            let .Some(kind) = kind_on_disk_hash(full.clone())? else {
-                fail systo.Error { message: "input vanished: $full" }
+            let st = std.sys.Fs.lstat(full.clone()) catch {
+                std.sys.IoError { kind: .NotFound, .. } => fail systo.Error { message: "input vanished: $full" },
+                std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $full: $kind" },
             }
-            let h = if e.index != "" { index_hash(e.index) } else { file(full, kind)? }
+            let keep = start_sec > 0 && e.index == "" && older_than_second(st, start_sec)
+            let h = if e.index != "" {
+                index_hash(e.index)
+            } else if keep && pre_map.lookup(e.path.clone()) is .Some(old) {
+                old
+            } else {
+                file(full, st.kind)?
+            }
+            if st.kind == std.sys.FileKind.Dir {
+                fail systo.Error { message: "cannot hash $full as an input: it is a directory" }
+            }
             out.push(FileHash { path: e.path.clone(), hash: h })
         }
         return out
     }
-    let out: Vec<FileHash> = []
     for f in pre {
         let full = std.path.normalize(std.path.join(abs_dir, f.path))
-        let .Some(kind) = kind_on_disk_hash(full.clone())? else {
-            fail systo.Error { message: "input vanished: $full" }
+        let st = std.sys.Fs.lstat(full.clone()) catch {
+            std.sys.IoError { kind: .NotFound, .. } => fail systo.Error { message: "input vanished: $full" },
+            std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $full: $kind" },
         }
-        out.push(FileHash { path: f.path.clone(), hash: file(full, kind)? })
+        let h = if start_sec > 0 && older_than_second(st, start_sec) { f.hash.clone() } else { file(full, st.kind)? }
+        out.push(FileHash { path: f.path.clone(), hash: h })
     }
     out
+}
+
+/// Whether the file's stat tuple proves it was not written after the task started: both
+/// timestamps are strictly before the start's whole second, so same-second changes fall back
+/// to hashing.
+priv fn older_than_second(st: std.sys.Stat, start_sec: i64) -> bool {
+    st.modified.ns < start_sec && st.changed.ns < start_sec
 }
 
 /// Upper bound for one local `file:`/`link:` dependency's hashed bytes.
