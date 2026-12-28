@@ -124,6 +124,12 @@ changing the task hash after every build. `init` also prints a note when the
 repo nests another task runner (package `wireit`, `nx.json`, `lerna.json`
 with `useNx`, `rush.json`, `.moon`); for wireit, set `WIREIT_CACHE=none` when
 running systo so wireit's own cache cannot skip work systo decided to run.
+When a root script is a filtered recursive run (for example
+`pnpm run --filter="./packages/**/*" build`), `init` prints a note with the
+equivalent `systo run build --filter=...`, and `systo init --print-scope`
+prints `{"tasks":{"<task>":{"filters":[...],"packages":N}}}` for the Compare
+app, which passes those filters to its systo runs so they build the same
+packages as today's build.
 
 When the main app lives in the workspace root (for example a Shopify app with
 root `build`/`lint`/`typecheck` and script-less `extensions/*`), every selected

@@ -12,24 +12,26 @@
 ## What the hero result shows, and how it was measured
 
 The result frame is `--demo measure-public`: a real build of **react-router**
-(commit `be57755bccfb`, 31 workspace packages, 30 build tasks). Measured
-2026-12-28 on an Apple M5, 16 GB RAM, macOS 27.0.1, in a `cp -cR` copy of the
-repo under the temp dir, all commands `nice -n 19`:
+(commit `be57755bccfb`, 31 workspace packages, 10 build tasks in the same scope
+as today's root script). Measured 2026-12-28 on an Apple M5, 16 GB RAM, macOS
+27.0.1, in a `cp -cR` copy of the repo under the temp dir, all commands
+`nice -n 19`:
 
 | step | result |
 |---|---|
-| today, `pnpm run build` (root script) | 7.52 s |
-| systo first run (`--config cfg.json`) | 7.68 s |
-| systo cached run (hyperfine `-N --warmup 1 --runs 5`) | 3.822 ± 0.057 s |
+| today, `pnpm run build` (root script, 10 of 31 projects) | 7.79 s |
+| systo first run (`--config cfg.json --filter='./packages/**/*'`) | 2.43 s |
+| systo cached run (hyperfine `-N --warmup 1 --runs 5`) | 22.3 ± 0.5 ms |
 
 The flow is the app's measure flow: snapshot before, run today's build,
-snapshot after, `systo init --print --before --after`, then `systo run build`
-cold and cached. 12 of 30 tasks hit the cache; 15 playground build tasks
-produce no `dist/**` (the learned output glob) and rerun each time. The demo
-uses the rounded numbers 7.5 s / 7.7 s / 3.8 s. Details and the restore check
-(351 files byte-identical) are in [bench/BIGREPOS.md](../../bench/BIGREPOS.md).
+snapshot after, `systo init --print --before --after`, `systo init --print-scope`
+to pick up the root script's filter, then `systo run build --filter=…` cold and
+cached. All 10 tasks hit the cache; deleting the 301 output files and rerunning
+restored them byte-identically. The demo uses 7 790 ms / 2 430 ms / 22 ms and
+shows "same packages as your build (10)". Details are in
+[bench/BIGREPOS.md](../../bench/BIGREPOS.md).
 
-Reproduce (same machine):
+Reproduce:
 
 ```sh
 cp -cR ~/Downloads/systo-testdata/big2/react-router "$TMPDIR/rr-copy"
@@ -38,9 +40,10 @@ nice -n 19 <systo> init --snapshot before.json
 nice -n 19 pnpm run build
 nice -n 19 <systo> init --snapshot after.json
 nice -n 19 <systo> init --print --before before.json --after after.json > cfg.json
-nice -n 19 <systo> run build --config cfg.json --cache-dir "$TMPDIR/rr-cache"
+nice -n 19 <systo> init --print-scope
+nice -n 19 <systo> run build --config cfg.json --cache-dir "$TMPDIR/rr-cache" --filter='./packages/**/*'
 nice -n 19 hyperfine -N --warmup 1 --runs 5 \
-  "<systo> run build --config cfg.json --cache-dir $TMPDIR/rr-cache"
+  "<systo> run build --config cfg.json --cache-dir $TMPDIR/rr-cache --filter='./packages/**/*'"
 ```
 
 The earlier dry-run demo state still exists: `--demo result-public` shows a

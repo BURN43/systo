@@ -85,6 +85,7 @@ Usage:
   systo <task>... [options]        (shorthand for `systo run`)
   systo init [--print] [--out FILE] [--task NAME]... [--observe FILE]
   systo init --snapshot FILE       record package fingerprints before/after a build
+  systo init --print-scope         JSON filters + package count of filtered root scripts
 
 Tasks are names from turbo.json (`build`) or one package's task (`web#build`).
 

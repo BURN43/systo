@@ -76,21 +76,31 @@ worker: `systo init --snapshot before.json` → `pnpm run build` →
 | step | result |
 |---|---|
 | `pnpm install --frozen-lockfile` | ok, 3.4 s (warm store) |
-| today, `pnpm run build` (root, builds 10 of 31 projects via wireit) | **7.52 s** |
-| `systo run build ...`, cold, 30 build tasks | **7.68 s** |
-| `systo run build ...`, cached, hyperfine `-N --warmup 1 --runs 5` | **3.822 ± 0.057 s** (min 3.757, max 3.897) |
-| cached run breakdown | 12 hits, 16 misses |
-| delete all 13 declared `dist/` dirs (351 files), run again | exit 0, **351 files, SHA-256 identical** (`24309e55…` before and after) |
-| edit `packages/react-router-architect/index.ts`, run, revert | `@react-router/architect#build` rebuilt (leaf, no dependents); the 15 uncached playground tasks also reran |
+| today, `pnpm run build` (root, builds 10 of 31 projects via wireit) | **7.79 s** |
+| `systo run build ... --filter='./packages/**/*'`, cold, 10 build tasks | **2.43 s** |
+| same command, cached, hyperfine `-N --warmup 1 --runs 5` | **22.3 ± 0.5 ms** (min 22.0, max 23.2) |
+| cached run breakdown | 10 hits, 0 misses |
+| delete all 10 declared `dist/` dirs (301 files), run again | exit 0, **301 files, SHA-256 identical** (`19192ab8…` before and after) |
+| edit `packages/react-router-architect/index.ts`, run, revert | only `@react-router/architect#build` missed/rebuilt (leaf, no dependents) |
 | `ui/out/ui --measure-probe <copy>` | `repo_ok=true`, `baseline_cmd=pnpm run build`, `baseline_ok=true`, `exit=0` |
 
-`init` skips the root `build`/`typecheck` scripts as recursive runners, notes
-`packages use wireit` (set `WIREIT_CACHE=none` for systo runs) and emits
-`build`/`test`/`lint`/`typecheck`/`dev`/`start` plus `//#test`/`//#lint`.
-15 playground/integration build tasks produce no `dist/**` (the learned output
-glob) and are therefore not cached — they rerun on every cached run (16
-misses, 12 hits of 30 tasks). That is why the cached run is 3.8 s and not
-near-instant; the restore check still passes byte-for-byte.
+Scope is identical to today's build: `init` extracts the root script's filter
+`./packages/**/*` (`pnpm run --filter="./packages/**/*" build`) and prints
+`your build runs only ./packages/**/*; use \`systo run build --filter=./packages/**/*\``;
+`systo init --print-scope` reports `{"tasks":{"build":{"filters":["./packages/**/*"],"packages":10}}}`.
+The selects were checked against `pnpm ls -r --filter="./packages/**/*" --depth -1 --json`,
+turbo 2.11.17 and systo: the same 10 packages. `init` also skips the root
+`build`/`typecheck` scripts as recursive runners, notes `packages use wireit`
+and emits `build`/`test`/`lint`/`typecheck`/`dev`/`start` plus `//#test`/`//#lint`.
+The app passes the same filter to both systo runs and shows "same packages as
+your build (10)".
+
+Turbo parity for build-created files: on a fixture where `a#build` writes
+`x.tsbuildinfo` (not gitignored) and `dist/out.txt`, `systo init` emits
+`"outputs": ["dist/**", "x.tsbuildinfo"], "inputs": ["$TURBO_DEFAULT$", "!x.tsbuildinfo"]`.
+Pinned turbo 2.11.17 (`systo/parity/node_modules/.bin/turbo run build --dry=json`)
+exits 0 with 2 inputs, neither `x.tsbuildinfo` nor `dist/out.txt`; systo's dry
+run selects the same 2 inputs.
 
 ## Minimal repros
 

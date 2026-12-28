@@ -14,7 +14,7 @@ without a task runner, and measures on your own repo whether it pays off.
 
 </div>
 
-![systo Compare measuring react-router: today's build 7.5 s, systo first run 7.6 s, cached 3.8 s](docs/images/systo-hero.gif)
+![systo Compare measuring react-router: today's build 7.7 s, systo first run 2.4 s, cached 22 ms](docs/images/systo-hero.gif)
 
 ```sh
 brew tap BURN43/tap && brew install systo
@@ -48,9 +48,9 @@ No task runner yet? `npx systo init` suggests a `turbo.json`.
    Repos without a task runner get `systo init` or the Compare app; `systo.toml`
    runs Go, Rust, Python and mixed repos, and `workspace.blood` needs no config.
    On big repos, `systo init` found tasks in react-router (31), hoppscotch (14)
-   and supabase (30). On react-router's real build (30 build tasks), today's
-   build took 7.5 s, systo's first run 7.7 s, and a cached run 3.8 s (12 of 30
-   tasks cached; the rest had no learned outputs).
+   and supabase (30). On react-router's real build (same 10 packages as its
+   `pnpm run build`), today's build took 7.8 s, systo's first run 2.4 s, and a
+   cached run 22 ms (10 of 10 tasks cached; outputs restored byte-identically).
    [bench/BIGREPOS.md](bench/BIGREPOS.md) ·
    [docs/configuration.md](docs/configuration.md).
 4. **Built for coding agents.** Agents build and test constantly; cached

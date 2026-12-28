@@ -1332,8 +1332,8 @@ test "measure-public demo shows react-router with the real measured numbers" {
     match c.measure_result {
         .Some(m) => {
             assert m.ok
-            assert m.baseline.ms == 7520u64 && m.cold.ms == 7680u64 && m.warm.ms == 3820u64
-            assert m.tasks == 30u64 && m.cache_hits == 12u64 && m.cache_total == 30u64
+            assert m.baseline.ms == 7790u64 && m.cold.ms == 2430u64 && m.warm.ms == 22u64
+            assert m.tasks == 10u64 && m.cache_hits == 10u64 && m.cache_total == 10u64
             assert m.scope_packages == 10u64
         },
         .None => assert false,

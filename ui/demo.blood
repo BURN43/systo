@@ -385,25 +385,25 @@ pub fn demo_compare(name: str) -> CompareState {
             let c = demo_public_no_runner()
             c.busy = "measure"
             c.measure_steps = 4u8
-            c.measure_base_ms = 7520u64
+            c.measure_base_ms = 7790u64
             c
         },
         "measure-public" => {
-            // Real react-router build measurement (2026-12-28, Apple M5): baseline pnpm run build
-            // 7.52 s, systo cold 7.68 s, systo cached 3.82 s (mean of 5, hyperfine); 30 build tasks,
-            // 12 cache hits (15 playground tasks produced no dist outputs and rerun).
+            // Real react-router build measurement (2026-12-28, Apple M5), same scope as today's
+            // root build (10 packages): pnpm run build 7.79 s, systo cold 2.43 s, systo cached
+            // 0.0223 s (hyperfine mean of 5); 10 build tasks, 10 cache hits.
             let c = demo_public_no_runner()
             c.measure_steps = 6u8
-            c.measure_base_ms = 7520u64
-            c.measure_cold_ms = 7680u64
-            c.measure_warm_ms = 3820u64
+            c.measure_base_ms = 7790u64
+            c.measure_cold_ms = 2430u64
+            c.measure_warm_ms = 22u64
             let view = demo_measure_view(true, "")
-            view.baseline = ToolRun { ok: true, exit_code: 0, ms: 7520u64, out: "pnpm run build\nScope: 10 of 31 workspace projects\nDone in 7.5s\n", err: "" }
-            view.cold = ToolRun { ok: true, exit_code: 0, ms: 7680u64, out: "28 tasks built\nTime: 7.7s\n", err: "" }
-            view.warm = ToolRun { ok: true, exit_code: 0, ms: 3820u64, out: "Cached: 12 of 30 tasks\nTime: 3.8s\n", err: "" }
-            view.tasks = 30u64
-            view.cache_hits = 12u64
-            view.cache_total = 30u64
+            view.baseline = ToolRun { ok: true, exit_code: 0, ms: 7790u64, out: "pnpm run build\nScope: 10 of 31 workspace projects\nDone in 7.8s\n", err: "" }
+            view.cold = ToolRun { ok: true, exit_code: 0, ms: 2430u64, out: "10 tasks built\nTime: 2.4s\n", err: "" }
+            view.warm = ToolRun { ok: true, exit_code: 0, ms: 22u64, out: "Cached: 10 of 10 tasks\nTime: 22 ms\n", err: "" }
+            view.tasks = 10u64
+            view.cache_hits = 10u64
+            view.cache_total = 10u64
             view.scope_packages = 10u64
             c.measure_result = .Some(view)
             c

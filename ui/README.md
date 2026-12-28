@@ -84,7 +84,10 @@ consent panel listing the three runs (today’s build, systo first run, systo ca
 run) with build outputs written in the repo like any normal build and config/cache
 in a temp folder. After consent the worker runs: snapshot before → today’s build →
 snapshot after → `systo init --print --before --after` → temp config →
-`systo run <task> --config <temp> --cache-dir <temp>` cold and then warm. A failed
+`systo run <task> --config <temp> --cache-dir <temp>` cold and then warm. If the
+root script is a filtered recursive run, `systo init --print-scope` supplies its
+filters, both systo runs use them, and the result says "same packages as your
+build (N)". A failed
 baseline stops the sequence and shows the error plus Details. Stop aborts the
 process group. The result shows today/systo/cached times, three bars, an honest
 verdict and **Save config** (writes `turbo.json` only after a confirm sheet, never
