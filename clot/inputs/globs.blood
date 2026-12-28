@@ -11,10 +11,16 @@ namespace clot.inputs
 /// Globs are relative to `dir`; `$TURBO_ROOT$/` stands for the repository root, `../` leaves the
 /// package. A glob naming a directory takes everything below it. Paths outside `dir` are answered
 /// with `../`. `skip` are directories relative to `dir` the default listing leaves out.
-pub fn select(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+priv fn select(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    let cache = Cache.new()
+    select_cached(root, dir, inputs, skip, mut cache)?
+}
+
+/// `select`, sharing the repository walk and git index reads with the other packages of one run.
+pub fn select_cached(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let globs = inputs ?? []
     if globs.is_empty() {
-        return with_config_files(dir, list(root, dir, skip)?)?
+        return with_config_files(dir, list_cached(root, dir, skip, mut cache)?)?
     }
     let includes: Vec<str> = []
     let excludes: Vec<str> = []
@@ -31,14 +37,14 @@ pub fn select(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>) -> 
     let never = std.path.join(root, ".clot")
     if !with_default {
         let out = walk_globs(dir, includes, excludes, never, true)?
-        for e in sparse_matches(root, dir, includes, excludes)? { out.push(e.clone()) }
+        for e in sparse_matches_cached(root, dir, includes, excludes, mut cache)? { out.push(e.clone()) }
         return with_config_files(dir, out)?
     }
-    let found = with_config_files(dir, list(root, dir, skip)?)?
+    let found = with_config_files(dir, list_cached(root, dir, skip, mut cache)?)?
     for e in walk_globs(dir, includes, [], never, true)? {
         found.push(e.clone())
     }
-    for e in sparse_matches(root, dir, includes, [])? { found.push(e.clone()) }
+    for e in sparse_matches_cached(root, dir, includes, [], mut cache)? { found.push(e.clone()) }
     let out: Vec<Entry> = []
     let seen: Set<str> = Set.new()
     for e in found {
@@ -52,9 +58,14 @@ pub fn select(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>) -> 
 /// What `walk_globs` can't see: the sparse-checkout files of the repository that `includes`
 /// match and `excludes` don't, relative to `dir`.
 priv fn sparse_matches(root: str, dir: str, includes: Vec<str>, excludes: Vec<str>) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
+    let cache = Cache.new()
+    sparse_matches_cached(root, dir, includes, excludes, mut cache)?
+}
+
+priv fn sparse_matches_cached(root: str, dir: str, includes: Vec<str>, excludes: Vec<str>, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
     let out: Vec<Entry> = []
     if includes.is_empty() { return out }
-    for e in sparse(root)? {
+    for e in sparse_cached(root, mut cache)? {
         let rel = std.path.relative(dir, std.path.join(root, e.path))
         if matching(includes, rel, false, true) && !matches_any(excludes, rel, true) {
             out.push(Entry { path: rel, kind: e.kind, index: e.index.clone() })
@@ -204,7 +215,13 @@ priv fn resolved(path: str) -> Option<(str, std.sys.FileKind)> needs { std.sys.F
 
 /// Adds git-tracked files of the package in `dir` (absolute) matched by `outputs`, as
 /// Turborepo does for tasks with explicit `inputs`. `root` is the repository root.
-pub fn add_tracked_outputs(root: str, dir: str, outputs: Vec<str>, entries: Vec<Entry>) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
+priv fn add_tracked_outputs(root: str, dir: str, outputs: Vec<str>, entries: Vec<Entry>) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
+    let cache = Cache.new()
+    add_tracked_outputs_cached(root, dir, outputs, entries, mut cache)?
+}
+
+/// `add_tracked_outputs`, reusing the git index read of this run.
+pub fn add_tracked_outputs_cached(root: str, dir: str, outputs: Vec<str>, entries: Vec<Entry>, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
     let includes: Vec<str> = []
     let excludes: Vec<str> = []
     for g in outputs {
@@ -218,7 +235,7 @@ pub fn add_tracked_outputs(root: str, dir: str, outputs: Vec<str>, entries: Vec<
     let out = entries.clone()
     let seen: Set<str> = Set.new()
     for e in out { seen.insert(e.path.clone()) }
-    for t in index(dir)? ?? [] {
+    for t in index_cached(mut cache, dir)? ?? [] {
         let p = t.path.clone()
         if seen.contains(p) { continue }
         if !matching(includes, p, false, true) || matches_any(excludes, p, true) { continue }
