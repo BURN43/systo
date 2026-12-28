@@ -8,6 +8,7 @@ pub struct BloodPkg {
     pub entry: Option<str>,
     pub deps: Vec<str> = [],
     pub test_files: Vec<str> = [],
+    pub buildable: bool = false,
 }
 
 @derive(std.Show)
@@ -82,8 +83,60 @@ pub fn blood_packages(root: str) -> Vec<BloodPkg> needs { std.sys.Fs } fails { s
     for i in 0..out.len() {
         let files = member_test_files(root, out[i].dir.clone(), all_dirs.clone())?
         out[i].test_files = files
+        out[i].buildable = entry_buildable(root, out[i].dir.clone(), all_dirs.clone(), out[i].entry.clone())?
     }
     out
+}
+
+priv fn entry_is_native_main(root: str, own_dir: str, rel: str, dirs: Vec<str>, leaf: str) -> Option<bool> needs { std.sys.Fs } fails { systo.Error } {
+    let dir_rel = systo.workspace.join_rel(own_dir.clone(), rel.clone())
+    let abs = systo.workspace.join_rel(root, dir_rel)
+    let entries = std.sys.Fs.list(abs.clone()) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot list $abs: $kind" },
+    }
+    for e in entries {
+        let child_rel = if rel == "" { e.name.clone() } else { "$rel/${e.name}" }
+        let child_root = systo.workspace.join_rel(own_dir.clone(), child_rel.clone())
+        if e.kind == std.sys.FileKind.Dir {
+            if skipped_dir(e.name.clone()) || e.name == ".blood" { continue }
+            if is_nested_member(child_root, own_dir.clone(), dirs.clone()) { continue }
+            if entry_is_native_main(root, own_dir.clone(), child_rel, dirs.clone(), leaf.clone())? is .Some(v) {
+                return .Some(v)
+            }
+        } else if e.kind == std.sys.FileKind.File && e.name.ends_with(".blood") && !is_test_file_name(e.name.clone()) {
+            let child_abs = std.path.join(abs.clone(), e.name.clone())
+            let src = std.sys.Fs.read_text(child_abs.clone()) catch {
+                std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $child_abs: $kind" },
+                std.Malformed { .. } => "",
+            }
+            let needle = "fn $leaf("
+            let b: [u8] = src
+            let found = src.find(needle.clone()) ?? std.u64.MAX
+            if found != std.u64.MAX {
+                let at = found + needle.len()
+                let j: u64 = at
+                while j < b.len() && (b[j] == ' ' || b[j] == '\t' || b[j] == '\n' || b[j] == '\r') { j += 1 }
+                if j < b.len() && b[j] == ')' { return .Some(false) }
+                return .Some(true)
+            }
+        }
+    }
+    .None
+}
+
+priv fn entry_buildable(root: str, dir: str, dirs: Vec<str>, entry: Option<str>) -> bool needs { std.sys.Fs } fails { systo.Error } {
+    let .Some(e) = entry else { return false }
+    let leaf = if e.contains(".") {
+        let .Ok(kv) = try std.text.rsplit_once(e.clone(), ".") else { return false }
+        kv.after.clone()
+    } else {
+        e.clone()
+    }
+    if leaf != "main" { return false }
+    match entry_is_native_main(root, dir, "", dirs, leaf)? {
+        .Some(takes_params) => !takes_params,
+        .None => true,
+    }
 }
 
 priv fn is_test_file_name(name: str) -> bool {
@@ -249,12 +302,15 @@ pub fn to_turbo(cfg: Config, ws: systo.workspace.Workspace, blood: Vec<BloodPkg>
         let global_build = tasks.lookup("build")
         let build_defined = tasks.contains("$name#build") || (global_build is .Some(d) && d.command is .Some(_))
         if !build_defined {
-            if b.entry is .Some(entry) {
+            if b.entry is .Some(entry) && b.buildable {
                 tasks.insert("$name#build", systo.config.TaskDef {
                     depends_on: .Some(["^build"]),
-                    command: .Some("blood build $entry -o out/$name"),
+                    command: .Some("blood build $entry -o out/$name --slot systo-$name-build"),
                     outputs: .Some(["out/$name"]),
                 })
+            } else {
+                // Keep the task excluded so `^build` of a dependent stays a no-op instead of failing.
+                tasks.insert("$name#build", systo.config.TaskDef { extends: .Some(false) })
             }
         }
         let global_test = tasks.lookup("test")
@@ -265,7 +321,7 @@ pub fn to_turbo(cfg: Config, ws: systo.workspace.Workspace, blood: Vec<BloodPkg>
             } else {
                 let parts: Vec<str> = []
                 for f in b.test_files { parts.push(f.clone()) }
-                "blood test ${std.text.join(parts, " ")}"
+                "blood test ${std.text.join(parts, " ")} --slot systo-$name-test"
             }
             tasks.insert("$name#test", systo.config.TaskDef {
                 depends_on: .Some(["^test"]),
@@ -289,6 +345,23 @@ pub fn to_turbo(cfg: Config, ws: systo.workspace.Workspace, blood: Vec<BloodPkg>
         env_mode: cfg.env_mode.clone(),
         concurrency: cfg.concurrency.clone(),
     }
+}
+
+/// One-line notes for Blood packages whose default `build` was omitted because the entry is not
+/// a native `main()` program (for example wasm/cdylib `.root` entries).
+pub fn blood_build_hints(root: str, turbo: systo.config.TurboJson) -> Vec<str> needs { std.sys.Fs } fails { systo.Error } {
+    let out: Vec<str> = []
+    let global_build = turbo.tasks.lookup("build")
+    let global_has = global_build is .Some(d) && d.command is .Some(_)
+    let pkgs = blood_packages(root)?
+    for b in pkgs {
+        let .Some(entry) = b.entry else { continue }
+        if b.buildable || global_has { continue }
+        let explicit = turbo.tasks.lookup("${b.name}#build")
+        if explicit is .Some(d) && !d.is_excluded() { continue }
+        out.push("skipping default build for ${b.name}: entry `$entry` is not a native main(); set [packages.\"${b.name}\".tasks.build] in systo.toml (for a wasm cdylib: blood build $entry -o out/${b.name} --emit cdylib --target wasm32-unknown-unknown --opt z)")
+    }
+    out
 }
 
 /// Loads `systo.toml` when present and answers the workspace and resolved config.

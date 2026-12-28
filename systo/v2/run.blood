@@ -42,6 +42,9 @@ pub fn detect(start: str) -> Loader needs { std.sys.Fs } fails { systo.Error } {
 /// as v1, and command tasks run through `sh -c` in the package directory.
 pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { systo.Error } {
     let (ws, turbo) = load(root)?
+    for hint in blood_build_hints(root, turbo.clone())? {
+        std.sys.Stdio.eprintln("systo: note: $hint")
+    }
     if !systo.inputs.in_git_repo(root)? {
         std.sys.Stdio.eprintln("systo: warning: not a git repository: inputs are the files on disk not matched by .gitignore")
     }

@@ -433,9 +433,9 @@ test "Blood workspace: default test task runs only the member's own tests" {
         let r10 = try {
             let (ws, turbo) = load(root)?
             let _ = ws
-            assert (turbo.tasks.lookup("root#test") ?? systo.config.TaskDef {}).command == .Some("blood test root_tests.blood")
-            assert (turbo.tasks.lookup("sub#test") ?? systo.config.TaskDef {}).command == .Some("blood test sub_tests.blood")
-            assert (turbo.tasks.lookup("lib#test") ?? systo.config.TaskDef {}).command == .Some("blood test inline.blood")
+            assert (turbo.tasks.lookup("root#test") ?? systo.config.TaskDef {}).command == .Some("blood test root_tests.blood --slot systo-root-test")
+            assert (turbo.tasks.lookup("sub#test") ?? systo.config.TaskDef {}).command == .Some("blood test sub_tests.blood --slot systo-sub-test")
+            assert (turbo.tasks.lookup("lib#test") ?? systo.config.TaskDef {}).command == .Some("blood test inline.blood --slot systo-lib-test")
             assert (turbo.tasks.lookup("none#test") ?? systo.config.TaskDef {}).command == .Some("true")
             true
         }
@@ -449,5 +449,44 @@ test "Blood workspace: default test task runs only the member's own tests" {
         r7?
         r8?
         assert r9? && r10?
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood workspace: Blood tasks use distinct slots and non-native entries get no failing build" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-slots")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"native\", \"wasm\"] }\n")
+        let r2 = try t_put("$root/native/package.blood", "Package {\n    name: \"native\"\n    entry: \"native.main\"\n    deps: [Dep { name: \"wasm\" }]\n}\n")
+        let r3 = try t_put("$root/native/main.blood", "pub fn main() -> u8 { 0 }\n")
+        let r4 = try t_put("$root/native/native_tests.blood", "test \"native ok\" { assert true }\n")
+        let r5 = try t_put("$root/wasm/package.blood", "Package {\n    name: \"wasm\"\n    entry: \"wasm.root\"\n}\n")
+        let r6 = try t_put("$root/wasm/main.blood", "pub fn root(flag: u32) -> u32 { flag }\n")
+        let r7 = try t_put("$root/wasm/wasm_tests.blood", "test \"wasm ok\" { assert true }\n")
+        let r8 = try {
+            let (ws, turbo) = load(root)?
+            let g = systo.graph.build(ws, turbo.clone(), ["build"])?
+            let ids: Vec<str> = []
+            for n in g.nodes { ids.push(n.id.clone()) }
+            assert ids.contains("native#build") && ids.contains("wasm#build")
+            assert (turbo.tasks.lookup("native#build") ?? systo.config.TaskDef {}).command == .Some("blood build native.main -o out/native --slot systo-native-build")
+            assert (turbo.tasks.lookup("native#test") ?? systo.config.TaskDef {}).command == .Some("blood test native_tests.blood --slot systo-native-test")
+            assert turbo.tasks.lookup("wasm#build") is .Some(systo.config.TaskDef { extends: .Some(false) })
+            assert (turbo.tasks.lookup("wasm#test") ?? systo.config.TaskDef {}).command == .Some("blood test wasm_tests.blood --slot systo-wasm-test")
+            let hints = blood_build_hints(root, turbo.clone())?
+            assert hints.len() == 1
+            assert hints[0].contains("skipping default build for wasm") && hints[0].contains("wasm.root")
+            true
+        }
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        r6?
+        r7?
+        assert r8?
     }
 }
