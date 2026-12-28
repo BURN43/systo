@@ -1,231 +1,17 @@
-/// clot check desktop UI: run one check or all, watch status/elapsed/output, write JSON + HTML reports.
+/// clot public app: one screen that answers "How fast would clot be on my repo?".
+/// Internal checks live in scripts/check-local.sh; the app only compares dry-run plans
+/// and asks explicitly before running repository scripts.
 namespace checkui
 
-struct Step {
-    kind: StepKind
-    id: str
-    status: Status
-    elapsed_ms: u64
-    exit_code: i64
-    output: str
-}
-
 struct AppState {
-    root: str
-    blood_bin: str
-    steps: Vec<Step>
-    selected: u64
-    running: bool
-    filter: str
-    scenarios: Vec<str>
-    scenario_ix: u64
-    scenario: str
-    last_ids: Vec<u64>
-    status_note: str
-    started_ms: i64
-    elapsed_ms: u64
-    inbox_box: u64
-    jobs_box: u64
-    tick: u64
-    screen: Screen
     compare: CompareState
+    inbox_box: u64
     cjobs_box: u64
     cstop_box: u64
 }
 
-fn initial_state(ctx: Context, scenarios: Vec<str>, inbox_box: u64, jobs_box: u64) -> AppState {
-    let steps = Vec.new<Step>()
-    let c = catalog()
-    for i in 0..c.len() {
-        steps.push(Step { kind: c[i].kind, id: c[i].id.clone(), status: .Pending, elapsed_ms: 0, exit_code: 0, output: "" })
-    }
-    AppState {
-        root: ctx.root.clone(),
-        blood_bin: ctx.blood_bin.clone(),
-        steps,
-        selected: 0,
-        running: false,
-        filter: ctx.filter.clone(),
-        scenarios: scenarios.clone(),
-        scenario_ix: 0,
-        scenario: ctx.scenario.clone(),
-        last_ids: Vec.new<u64>(),
-        status_note: "ready",
-        started_ms: 0,
-        elapsed_ms: 0,
-        inbox_box: inbox_box,
-        jobs_box: jobs_box,
-        tick: 0,
-        screen: .Checks,
-        compare: initial_compare(),
-        cjobs_box: 0,
-        cstop_box: 0,
-    }
-}
-
-fn ctx_of(s: AppState) -> Context {
-    Context { root: s.root.clone(), blood_bin: s.blood_bin.clone(), filter: s.filter.clone(), scenario: s.scenario.clone() }
-}
-
-fn selected_ids(s: AppState) -> Vec<u64> {
-    let ids = Vec.new<u64>()
-    ids.push(s.selected)
-    ids
-}
-
-fn rerun_ids(s: AppState) -> Vec<u64> {
-    let ids = Vec.new<u64>()
-    if s.last_ids.is_empty() {
-        ids.push(s.selected)
-    } else {
-        for i in 0..s.last_ids.len() { ids.push(s.last_ids[i]) }
-    }
-    ids
-}
-
-fn test_k_ids() -> Vec<u64> {
-    let ids = Vec.new<u64>()
-    ids.push(index_of("blood-test-k") ?? 2u64)
-    ids
-}
-
-fn start_run(mut s: AppState, ids: Vec<u64>) needs { std.sys.Clock } {
-    if s.running {
-        s.status_note = "A run is already in progress."
-        return
-    }
-    if ids.is_empty() { return }
-    let n = ids.len()
-    s.last_ids.clear()
-    for k in 0..n {
-        let ix = ids[k]
-        if ix < s.steps.len() {
-            s.last_ids.push(ix)
-            s.steps[ix].status = .Pending
-            s.steps[ix].elapsed_ms = 0
-            s.steps[ix].exit_code = 0
-            s.steps[ix].output.clear()
-        }
-    }
-    s.running = true
-    s.started_ms = std.time.wall_ns() / 1_000_000i64
-    s.elapsed_ms = 0
-    s.status_note = "running: $n step(s)"
-    let job = RunJob {
-        indices: ids.clone(),
-        ctx: ctx_of(s),
-        started_ms: s.started_ms,
-    }
-    let sent = std.hot.with_box_mut<std.sync.Sink<RunJob>, bool>(s.jobs_box, |mut sink| sink.send(job).is_ok())
-    if !sent {
-        s.running = false
-        s.status_note = "Background worker is not available."
-    }
-}
-
-fn cycle_scenario(mut s: AppState) {
-    if s.scenarios.is_empty() {
-        s.status_note = "No comparison scenarios found."
-        return
-    }
-    s.scenario_ix = (s.scenario_ix + 1u64) % s.scenarios.len()
-    s.scenario = s.scenarios[s.scenario_ix].clone()
-    s.status_note = "Comparison scenario: ${s.scenario}"
-}
-
-fn report_dir(root: str) -> str {
-    std.path.join(std.path.join(root, "ui"), "reports")
-}
-
-/// Writes `ui/reports/last-run.json` and `last-run.html`; returns an error text on failure.
-fn write_report_files(root: str, started_ms: i64, elapsed_ms: u64, rows: Vec<ResultRow>) -> Option<str> needs { std.sys.Fs } {
-    let dir = report_dir(root)
-    let made: Option<bool> = try {
-        std.sys.Fs.make_dir_all(dir)?
-        .Some(true)
-    } catch {
-        std.sys.IoError { .. } => .None
-    }
-    if made is .None { return .Some("could not create ui/reports") }
-    let json_path = std.path.join(dir, "last-run.json")
-    let html_path = std.path.join(dir, "last-run.html")
-    let html: Option<str> = try {
-        .Some(report_html(root, elapsed_ms, rows)?)
-    } catch {
-        std.Malformed { .. } => .None
-    }
-    let .Some(html_text) = html else { return .Some("report is not valid UTF-8") }
-    let w1: Option<bool> = try {
-        std.sys.write_text(json_path, report_json(root, started_ms, elapsed_ms, rows))?
-        .Some(true)
-    } catch {
-        std.sys.IoError { .. } => .None
-    }
-    if w1 is .None { return .Some("could not write last-run.json") }
-    let w2: Option<bool> = try {
-        std.sys.write_text(html_path, html_text)?
-        .Some(true)
-    } catch {
-        std.sys.IoError { .. } => .None
-    }
-    if w2 is .None { return .Some("could not write last-run.html") }
-    .None
-}
-
-fn apply_msg(mut s: AppState, move msg: Msg) needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
-    if apply_compare(mut s, move msg.clone()) { return }
-    match move msg {
-        .RunSelected => { start_run(mut s, selected_ids(s)) }
-        .RunAll => { start_run(mut s, all_ids()) }
-        .Rerun => { start_run(mut s, rerun_ids(s)) }
-        .RunTestK => { start_run(mut s, test_k_ids()) }
-        .CycleScenario => { cycle_scenario(mut s) }
-        .SelectStep { ix } => {
-            if ix < s.steps.len() { s.selected = ix }
-        }
-        .SetFilter { text } => { s.filter = text }
-        .Poll => { s.tick += 1u64 }
-        .StepStart { ix } => {
-            if ix < s.steps.len() {
-                s.steps[ix].status = .Running
-                s.steps[ix].elapsed_ms = 0
-                s.steps[ix].output.clear()
-            }
-        }
-        .StepOutput { ix, text } => {
-            if ix < s.steps.len() { s.steps[ix].output.push(text) }
-        }
-        .StepTick { ix, elapsed_ms } => {
-            if ix < s.steps.len() { s.steps[ix].elapsed_ms = elapsed_ms }
-        }
-        .StepDone { ix, ok, exit_code, elapsed_ms } => {
-            if ix < s.steps.len() {
-                s.steps[ix].status = if ok { .Pass } else { .Fail }
-                s.steps[ix].exit_code = exit_code
-                s.steps[ix].elapsed_ms = elapsed_ms
-            }
-        }
-        .RunDone { started_ms, elapsed_ms, report_error } => {
-            let _ = started_ms
-            s.running = false
-            s.elapsed_ms = elapsed_ms
-            let passed = 0u64
-            let failed = 0u64
-            for k in 0..s.last_ids.len() {
-                let st = s.steps[s.last_ids[k]]
-                if st.status == .Pass { passed += 1 }
-                if st.status == .Fail { failed += 1 }
-            }
-            if report_error is .Some(err) {
-                s.status_note = "$passed passed, $failed failed · $err"
-            } else if failed > 0 {
-                s.status_note = "$passed passed, $failed failed · wrote ui/reports/last-run.json + .html"
-            } else {
-                s.status_note = "all $passed passed in ${duration_label(elapsed_ms)} · wrote ui/reports/last-run.json + .html"
-            }
-        }
-        _ => {}
-    }
+fn initial_state() -> AppState {
+    AppState { compare: initial_compare(), inbox_box: 0u64, cjobs_box: 0u64, cstop_box: 0u64 }
 }
 
 fn drain_inbox(mut s: AppState) needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
@@ -240,7 +26,7 @@ fn drain_inbox(mut s: AppState) needs { std.sys.Clock, std.sys.Fs, std.sys.Env }
         out
     })
     for m in msgs {
-        apply_msg(mut s, move m.clone())
+        let _ = apply_compare(mut s, move m.clone())
     }
 }
 
@@ -262,66 +48,6 @@ fn accent_deep() -> ui.Color { ui.Color.from_rgb(0x80031fu32, 1.0) }
 /// pass = off-white, fail = brand red, running = lighter red.
 fn status_styles(t: ui.Theme) -> (ui.Color, ui.Color, ui.Color) {
     (t.text, t.accent, accent_soft())
-}
-
-/// A little overshoot for status markers settling on pass/fail.
-fn pop_token() -> motion.Token {
-    motion.Token {
-        enter: motion.Spring { duration: 0.32, bounce: 0.45 },
-        exit: motion.Spring { duration: 0.2, bounce: 0.0 },
-    }
-}
-
-/// Plain-English step names shown in the native UI; reports and headless keep the technical titles.
-fn step_plain(kind: StepKind) -> str {
-    match kind {
-        .BloodCheck => "Type check"
-        .BloodTest => "Run tests"
-        .BloodTestK => "Filtered tests"
-        .BloodLint => "Lint"
-        .BuildClot => "Build binary"
-        .ExecStop => "Signal/process test"
-        .ExecDev => "Dev server test"
-        .ParityUnit => "Harness self-test"
-        .ParityScenario => "Compare with Turborepo"
-    }
-}
-
-/// One-line explanation of what a step does and why.
-fn step_help(kind: StepKind) -> str {
-    match kind {
-        .BloodCheck => "Type check: verifies all Blood files for type and structure errors."
-        .BloodTest => "Run tests: executes the project's unit test suite."
-        .BloodTestK => "Filtered tests: runs only unit tests whose name contains the filter text."
-        .BloodLint => "Lint: checks the code for style and quality rule violations."
-        .BuildClot => "Build binary: compiles the executable out/clot."
-        .ExecStop => "Signal/process test: checks that running processes are stopped cleanly on exit."
-        .ExecDev => "Dev server test: checks that dev mode starts and exits cleanly."
-        .ParityUnit => "Harness self-test: validates the comparison harness against its expectations."
-        .ParityScenario => "Compare with Turborepo: compares clot with recorded Turborepo results."
-    }
-}
-
-fn step_detail(kind: StepKind, filter: str, scenario: str) -> str {
-    match kind {
-        .BloodTestK => if filter.is_empty() { step_help(kind) } else { "${step_help(kind)} Filter: ${filter}" },
-        .ParityScenario => if scenario.is_empty() { step_help(kind) } else { "${step_help(kind)} Scenario: ${scenario}" },
-        _ => step_help(kind)
-    }
-}
-
-fn status_text(s: Status) -> str {
-    match s {
-        .Pending => "pending"
-        .Running => "running"
-        .Pass => "passed"
-        .Fail => "failed"
-    }
-}
-
-fn roll(x: f32) -> u64 {
-    let v = if x < 0.0 { 0.0 } else { x }
-    (v + 0.5).to_u64()
 }
 
 priv fn blood_button(mut v: ui.View<Msg>, key: str, label: str, primary: bool, disabled: bool, msg: Msg) {
@@ -352,184 +78,20 @@ priv fn blood_button(mut v: ui.View<Msg>, key: str, label: str, primary: bool, d
     }
 }
 
-fn stat_block(mut v: ui.View<Msg>, key: str, label: str, value: str, num_st: ui.StyleId, label_st: ui.StyleId) {
-    v.col(key, ui.Box { gap: 2.0 }, |mut v| {
-        v.text("num", value, num_st)
-        v.text("label", label, label_st)
-    })
-}
-
-/// Shared top bar: brand, current screen and the Checks/Compare switch.
-fn draw_top_bar(mut v: ui.View<Msg>, current: Screen) {
-    let t = blood_theme()
-    let brand_st = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD), color: .Some(t.accent) })
-    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(t.muted) })
-    v.row("topbar", ui.Box { align: .Center, gap: 10.0 }, |mut v| {
-        v.text("brand", "clot", brand_st)
-        v.text("title", if current == .Compare { "/ Compare" } else { "/ Checks" }, muted_st)
-        v.space()
-        blood_button(mut v, "nav-checks", "Checks", current == .Checks, false, Msg.SetScreen { which: .Checks })
-        blood_button(mut v, "nav-compare", "Compare", current == .Compare, false, Msg.SetScreen { which: .Compare })
-    })
-}
-
 fn draw(s: AppState, mut v: ui.View<Msg>) {
-    if s.screen == .Compare {
-        draw_compare(s.compare, mut v)
-    } else {
-        draw_checks(s, mut v)
-    }
-}
-
-fn draw_checks(s: AppState, mut v: ui.View<Msg>) {
-    let t = blood_theme()
-    let (ok_c, fail_c, run_c) = status_styles(t)
-    let spring_soft = motion.Spring { duration: 0.36, bounce: 0.0 }
-    let mono = ui.FACE_MONO
-    let root_st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
-    let brand_st = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD), color: .Some(t.accent) })
-    let title_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, mono), color: .Some(t.muted) })
-    let faint_st = v.style(ui.Style { font: ui.Font.sized(11.5, mono), color: .Some(t.subtle) })
-    let micro_st = v.style(ui.Style { font: ui.Font.sized(10.5, mono), color: .Some(t.subtle) })
-    let rule_st = v.style(ui.Style { bg: .Some(t.border) })
-    let panel_st = v.style(ui.Style {
-        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 6.0,
-        pad: ui.Insets.all(14.0), clip_children: true,
-        fade_enter: true, transition: .Curve(spring_soft),
-    })
-    let out_st = v.style(ui.Style { font: ui.Font.sized(12.0, mono), color: .Some(t.text) })
-    let num_pass = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_TABULAR_MONO), color: .Some(t.text) })
-    let num_fail = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_TABULAR_MONO), color: .Some(fail_c) })
-    let num_total = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_TABULAR_MONO), color: .Some(t.muted) })
-
-    let passed = 0u64
-    let failed = 0u64
-    for i in 0..s.steps.len() {
-        if s.steps[i].status == .Pass { passed += 1 }
-        if s.steps[i].status == .Fail { failed += 1 }
-    }
-    let total = s.steps.len()
-
-    v.col("root", ui.Box { h: .Fill, gap: 14.0, style: root_st }, |mut v| {
-        let passed_roll = v.spring("count-pass", passed.to_f32(), motion.SETTLE)
-        let failed_roll = v.spring("count-fail", failed.to_f32(), motion.SETTLE)
-        let total_roll = v.spring("count-total", total.to_f32(), motion.SETTLE)
-        let _ = brand_st
-        draw_top_bar(mut v, .Checks)
-        v.row("root-line", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
-            v.text("root-label", "Repository", faint_st)
-            v.text("root", s.root, faint_st)
-        })
-        v.rect("head-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
-        v.row("stats", ui.Box { align: .End, gap: 34.0 }, |mut v| {
-            stat_block(mut v, "stat-pass", "passed", "${roll(passed_roll)}", num_pass, micro_st)
-            stat_block(mut v, "stat-fail", "failed", "${roll(failed_roll)}", num_fail, micro_st)
-            stat_block(mut v, "stat-total", "total", "${roll(total_roll)}", num_total, micro_st)
-            v.space()
-            v.col("info", ui.Box { gap: 3.0 }, |mut v| {
-                v.text("filters", "Filter · ${if s.filter.is_empty() { "(none)" } else { s.filter }}   Scenario · ${if s.scenario.is_empty() { "(all)" } else { s.scenario }}", faint_st)
-                v.text("note", s.status_note, muted_st)
-            })
-        })
-        v.row("controls", ui.Box { gap: 8.0, align: .Center }, |mut v| {
-            blood_button(mut v, "run-sel", "Run selected", true, s.running, Msg.RunSelected)
-            blood_button(mut v, "run-all", "Run all", false, s.running, Msg.RunAll)
-            blood_button(mut v, "rerun", "Rerun", false, s.running, Msg.Rerun)
-            blood_button(mut v, "run-test-k", "Run test -k", false, s.running, Msg.RunTestK)
-            blood_button(mut v, "scenario", "Next scenario", false, s.running, Msg.CycleScenario)
-        })
-        v.text("controls-help", "Run selected runs only the step highlighted on the left · Run all runs all nine steps one after another · Rerun repeats the last selection.", faint_st)
-        v.row("filter-row", ui.Box { gap: 10.0, align: .Center }, |mut v| {
-            v.text("filter-label", "Test filter (-k)", muted_st)
-            v.field("filter", "Text for blood test -k", s.filter, ui.FieldSpec { w: .Fill, h: .Fixed(32.0) }, |move text| Msg.SetFilter { text: move text })
-        })
-        v.row("body", ui.Box { h: .Fill, gap: 14.0, align: .Start }, |mut v| {
-            v.col("steps", ui.Box { w: .Fixed(430.0), h: .Fill, gap: 2.0, style: panel_st }, |mut v| {
-                for i in 0..s.steps.len() {
-                    let st = s.steps[i]
-                    let selected = i == s.selected
-                    let sel = v.spring("sel-$i", if selected { 1.0 } else { 0.0 }, motion.SETTLE)
-                    let running = st.status == .Running
-                    let pulse_high = running && ((s.tick / 3u64) % 2u64 == 0u64)
-                    let pulse = v.spring("pulse-$i", if !running { 1.0 } else if pulse_high { 1.0 } else { 0.55 }, pop_token())
-                    let mark_color = match st.status {
-                        .Pass => ok_c,
-                        .Fail => fail_c,
-                        .Running => run_c,
-                        .Pending => t.subtle,
-                    }
-                    let mark_st = v.style(ui.Style { color: .Some(mark_color), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), scale: pulse })
-                    let row_style = v.style(ui.Style {
-                        bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.11 * sel)),
-                        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06)),
-                        radius: 4.0,
-                        pad: ui.Insets.xy(10.0, 7.0),
-                        scale: 1.0 + 0.012 * sel,
-                        anchor_x: 0.0,
-                        fade_enter: true,
-                        transition: .Curve(spring_soft),
-                    })
-                    let row_title_st = v.style(ui.Style {
-                        font: ui.Font.sized(12.5, if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }),
-                        color: .Some(if selected { t.text } else { t.muted }),
-                    })
-                    let meta_st = v.style(ui.Style { font: ui.Font.sized(11.0, mono), color: .Some(if running { run_c } else { t.subtle }) })
-                    let title = step_plain(st.kind)
-                    let meta = if st.status == .Pending {
-                        status_text(st.status)
-                    } else {
-                        "${status_text(st.status)} · ${duration_label(st.elapsed_ms)}"
-                    }
-                    v.row_ix(i, ui.Box { style: row_style, align: .Center, gap: 10.0 }, |mut v| {
-                        v.on_click(Msg.SelectStep { ix: i })
-                        v.text("mark", status_mark(st.status), mark_st)
-                        v.text("title", title, row_title_st)
-                        v.space()
-                        v.text("meta", meta, meta_st)
-                    })
-                }
-            })
-            v.col("output-panel", ui.Box { h: .Fill, gap: 8.0, style: panel_st }, |mut v| {
-                let st = s.steps[s.selected]
-                let out_title = step_plain(st.kind)
-                v.row("out-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
-                    v.text("out-title", out_title, title_st)
-                    v.space()
-                    v.text("out-meta", "${status_text(st.status)} · ${duration_label(st.elapsed_ms)} · exit code ${st.exit_code}", muted_st)
-                })
-                v.text("out-help", step_detail(st.kind, s.filter, s.scenario), muted_st)
-                v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule_st })
-                let lines = st.output.lines()
-                let total_lines = lines.len()
-                let start = if total_lines > 400u64 { total_lines - 400u64 } else { 0u64 }
-                v.scroll("output", ui.Box { h: .Fill, gap: 2.0 }, |mut v| {
-                    if total_lines == 0u64 {
-                        v.text("empty", "No output yet.", faint_st)
-                        v.text("empty-help", "Pick a step on the left and start it with “Run selected” — its output will appear here.", muted_st)
-                    }
-                    for k in start..total_lines {
-                        let line = lines[k]
-                        v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| {
-                            v.text("line", line, out_st)
-                        })
-                    }
-                })
-            })
-        })
-    })
+    draw_compare(s.compare, mut v)
 }
 
 fn on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
     match move msg {
         .Poll => {
             drain_inbox(mut s)
-            if s.running || !s.compare.busy.is_empty() { cmds.after(std.time.millis(50), Msg.Poll) }
+            if !s.compare.busy.is_empty() { cmds.after(std.time.millis(50), Msg.Poll) }
         }
         other => {
-            let was_busy = s.running || !s.compare.busy.is_empty()
-            apply_msg(mut s, move other)
-            let now_busy = s.running || !s.compare.busy.is_empty()
+            let was_busy = !s.compare.busy.is_empty()
+            let _ = apply_compare(mut s, move other)
+            let now_busy = !s.compare.busy.is_empty()
             if !was_busy && now_busy { cmds.after(std.time.millis(50), Msg.Poll) }
         }
     }
@@ -550,144 +112,12 @@ fn find_root() -> str needs { std.sys.Fs, std.sys.FsSys } {
     cwd
 }
 
-fn find_blood() -> str needs { std.sys.Env, std.sys.Fs } {
-    let home = std.sys.Env.var("HOME") ?? ""
-    if !home.is_empty() {
-        let candidate = std.path.join(std.path.join(std.path.join(home, ".blood"), "bin"), "blood")
-        if path_exists(candidate) { return candidate }
-    }
-    "blood"
-}
-
-fn list_scenarios(root: str) -> Vec<str> needs { std.sys.Fs } {
-    let out = Vec.new<str>()
-    let dir = std.path.join(std.path.join(root, "parity"), "scenarios")
-    let listed: Option<Vec<std.sys.DirEntry>> = try {
-        .Some(std.sys.Fs.list(dir)?)
-    } catch {
-        std.sys.IoError { .. } => .None
-    }
-    if listed is .Some(entries) {
-        for e in entries {
-            if e.name.ends_with(".json") && e.name.len() > 5u64 {
-                out.push(e.name[0..e.name.len() - 5u64].clone())
-            }
-        }
-        out.sort()
-    }
-    out
-}
-
-fn arg_value(args: Vec<str>, flag: str) -> Option<str> {
-    for i in 0..args.len() {
-        if args[i] == flag && i + 1u64 < args.len() { return .Some(args[i + 1u64].clone()) }
-    }
-    .None
-}
-
-fn has_flag(args: Vec<str>, flag: str) -> bool {
-    for i in 0..args.len() {
-        if args[i] == flag { return true }
-    }
-    false
-}
-
-fn out_line(text: str) needs { std.sys.Stdio } {
-    try {
-        std.sys.Stdio.write_out(text)?
-    } catch {
-        std.sys.IoError { .. } => std.sys.Stdio.eprintln("clot check ui: output write failed")
-    }
-}
-
-fn err_line(text: str) needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln(text)
-}
-
-fn run_headless(root: str, blood_bin: str, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    let filter = arg_value(args, "--filter") ?? ""
-    let scenario = arg_value(args, "--scenario") ?? ""
-    let ctx = Context { root: root.clone(), blood_bin: blood_bin.clone(), filter: filter.clone(), scenario: scenario.clone() }
-    let ids = Vec.new<u64>()
-    let only = arg_value(args, "--only")
-    if only is .Some(spec) {
-        for part in spec.split(",") {
-            let name = part.trim()
-            if name.is_empty() { continue }
-            let found = index_of(name)
-            if found is .Some(ix) {
-                ids.push(ix)
-            } else {
-                err_line("unknown step '$name' (try --help)")
-                return 2u8
-            }
-        }
-    } else if has_flag(args, "--all") || (filter.is_empty() && scenario.is_empty()) {
-        for i in 0..catalog().len() { ids.push(i) }
-    } else if !filter.is_empty() {
-        ids.push(index_of("blood-test-k") ?? 2u64)
-    } else if !scenario.is_empty() {
-        ids.push(index_of("parity-scenario") ?? 8u64)
-    }
-    run_headless_ids(ctx, ids, args)
-}
-
-fn run_headless_ids(ctx: Context, ids: Vec<u64>, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    let rows = Vec.new<ResultRow>()
-    let started_ms = std.time.wall_ns() / 1_000_000i64
-    let t0 = std.perf.now_ns()
-    for k in 0..ids.len() {
-        let ix = ids[k]
-        let kind = kind_at(ix)
-        let title = step_title(kind, ctx.filter, ctx.scenario)
-        let cmd = command_text(kind, ctx.blood_bin, ctx.filter, ctx.scenario)
-        let cap = run_capture(kind, ctx)
-        let mark = if cap.ok { "✓" } else { "✗" }
-        let status = if cap.ok { Status.Pass } else { Status.Fail }
-        out_line("${mark} ${title}  ${duration_label(cap.elapsed_ms)}  exit ${cap.exit_code}\n")
-        if !cap.output.is_empty() && (!cap.ok || has_flag(args, "--verbose")) {
-            out_line(cap.output)
-            if !cap.output.ends_with("\n") { out_line("\n") }
-        }
-        rows.push(ResultRow { id: id_of(kind), title, command: cmd, status, exit_code: cap.exit_code, elapsed_ms: cap.elapsed_ms, output: cap.output })
-    }
-    let elapsed_ms = (std.perf.now_ns() - t0) / 1_000_000u64
-    let failed = 0u64
-    let passed = 0u64
-    for r in rows {
-        if r.status == .Pass { passed += 1 } else { failed += 1 }
-    }
-    let report_err = write_report_files(ctx.root, started_ms, elapsed_ms, rows)
-    out_line("$passed passed, $failed failed in ${duration_label(elapsed_ms)}\n")
-    if report_err is .Some(err) {
-        err_line("report: $err")
-    } else {
-        let base = report_dir(ctx.root)
-        out_line("report: ${std.path.join(base, "last-run.json")} + last-run.html\n")
-    }
-    if failed > 0u64 { 1u8 } else { 0u8 }
-}
-
 pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.FsSys, std.os.Libc, std.os.ExitCleanup, ui.WindowHost, std.tasks.PoolTasks } {
-        let args = std.os.args()
-        if has_flag(args, "--help") || has_flag(args, "-h") {
-            out_line("usage: blood run -- [--headless [--all|--only id,id] [--filter TEXT] [--scenario NAME] [--verbose]]\n")
-            return 0u8
-        }
         let root = find_root()
-        let blood_bin = find_blood()
-        if has_flag(args, "--headless") {
-            return run_headless(root, blood_bin, args)
-        }
-        let filter = arg_value(args, "--filter") ?? ""
-        let scenario = arg_value(args, "--scenario") ?? ""
-        let scenarios = list_scenarios(root)
         let inbox = std.sync.Channel.new<Msg>(1024u64)
         let inbox_sink = inbox.sink()
         let inbox_sink2 = inbox.sink()
-        let jobs = std.sync.Channel.new<RunJob>(8u64)
-        let jobs_sink = jobs.sink()
         let cjobs = std.sync.Channel.new<CompareJob>(4u64)
         let cjobs_sink = cjobs.sink()
         let inbox_box = match std.hot.try_box_new<std.sync.Channel<Msg>>(inbox) {
@@ -696,20 +126,6 @@ pub fn main() -> u8 {
                 std.sync.Channel.release(move ch)
                 std.sync.Sink.release(move inbox_sink)
                 std.sync.Sink.release(move inbox_sink2)
-                std.sync.Channel.release(move jobs)
-                std.sync.Sink.release(move jobs_sink)
-                std.sync.Channel.release(move cjobs)
-                std.sync.Sink.release(move cjobs_sink)
-                return 2u8
-            }
-        }
-        let jobs_box = match std.hot.try_box_new<std.sync.Sink<RunJob>>(jobs_sink) {
-            .Ok(ptr) => ptr,
-            .Err(sink) => {
-                std.sync.Sink.release(move sink)
-                std.sync.Sink.release(move inbox_sink)
-                std.sync.Sink.release(move inbox_sink2)
-                std.sync.Channel.release(move jobs)
                 std.sync.Channel.release(move cjobs)
                 std.sync.Sink.release(move cjobs_sink)
                 return 2u8
@@ -721,23 +137,27 @@ pub fn main() -> u8 {
                 std.sync.Sink.release(move sink)
                 std.sync.Sink.release(move inbox_sink)
                 std.sync.Sink.release(move inbox_sink2)
-                std.sync.Channel.release(move jobs)
                 std.sync.Channel.release(move cjobs)
+                let ch = std.hot.box_into_inner<std.sync.Channel<Msg>>(inbox_box)
+                std.sync.Channel.close(ch)
+                std.sync.Channel.release(move ch)
                 return 2u8
             }
         }
-        let stop_box = std.hot.box_new_shared<std.sync.Atomic<u32>>(std.sync.Atomic.new(0u32))
         let cstop_box = std.hot.box_new_shared<std.sync.Atomic<u32>>(std.sync.Atomic.new(0u32))
-        let ctx = Context { root: root.clone(), blood_bin: blood_bin.clone(), filter: filter.clone(), scenario: scenario.clone() }
-        let state = initial_state(ctx, scenarios, inbox_box, jobs_box)
+        let state = initial_state()
+        state.inbox_box = inbox_box
         state.cjobs_box = cjobs_box
         state.cstop_box = cstop_box
-        let turbo_pick = find_turbo(root)
-        let clot_pick = find_clot(root)
-        state.compare.turbo_bin = turbo_pick.path
-        state.compare.turbo_hint = turbo_pick.hint
+        let app_dir = exe_dir()
+        let clot_pick = find_clot(app_dir, root)
         state.compare.clot_bin = clot_pick.path
         state.compare.clot_hint = clot_pick.hint
+        let turbo_pick = find_turbo(root)
+        state.compare.turbo_sys_bin = turbo_pick.path
+        state.compare.turbo_sys_hint = turbo_pick.hint
+        refresh_turbo(mut state.compare)
+        std.sys.Stdio.eprintln("clot-compare: exe-dir=${app_dir} clot=${if state.compare.clot_bin.is_empty() { "(not found)" } else { state.compare.clot_bin }} turbo=${if state.compare.turbo_bin.is_empty() { "(not found)" } else { state.compare.turbo_bin }}")
         if read_opt_text(last_path_file()) is .Some(prev) {
             if !prev.is_empty() {
                 state.compare.path = prev.clone()
@@ -745,19 +165,13 @@ pub fn main() -> u8 {
             }
         }
         let rc = scope {
-            let worker = fork { worker_run(jobs, inbox_sink, stop_box) }
-            let cworker = fork { compare_worker_run(cjobs, inbox_sink2, cstop_box) }
+            let cworker = fork { compare_worker_run(cjobs, inbox_sink, cstop_box) }
             let status = ui.run("clot", 1120.0, 760.0, move state,
                 |s, mut v| draw(s, mut v),
                 |mut s, move msg, move cmds| on(mut s, move msg, move cmds))
-            std.hot.with_box_mut<std.sync.Atomic<u32>, ()>(stop_box, |mut a| a.store(1u32, .Release))
             std.hot.with_box_mut<std.sync.Atomic<u32>, ()>(cstop_box, |mut a| a.store(1u32, .Release))
-            let _ = std.tasks.Task.join(move worker)
             let _ = std.tasks.Task.join(move cworker)
             status
-        }
-        if std.hot.try_box_into_inner<std.sync.Sink<RunJob>>(jobs_box) is .Some(sink) {
-            std.sync.Sink.release(move sink)
         }
         if std.hot.try_box_into_inner<std.sync.Sink<CompareJob>>(cjobs_box) is .Some(sink) {
             std.sync.Sink.release(move sink)
@@ -767,10 +181,8 @@ pub fn main() -> u8 {
         std.sync.Channel.release(move inbox_ch)
         std.sync.Sink.release(move inbox_sink)
         std.sync.Sink.release(move inbox_sink2)
-        std.sync.Channel.release(move jobs)
         std.sync.Channel.close(cjobs)
         std.sync.Channel.release(move cjobs)
-        std.hot.box_drop<std.sync.Atomic<u32>>(stop_box)
         std.hot.box_drop<std.sync.Atomic<u32>>(cstop_box)
         rc
     }

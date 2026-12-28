@@ -2,9 +2,6 @@
 /// No process or filesystem access here so the browser (`ui.web`) can reuse it later.
 namespace checkui
 
-@derive(Copy, Eq)
-pub enum Screen { Checks, Compare }
-
 pub struct DryTask {
     pub id: str
     pub inputs: Vec<str>
@@ -229,6 +226,63 @@ pub fn diff_dry(t: DrySummary, c: DrySummary) -> DryDiff {
         dep_diffs,
         input_diffs,
     }
+}
+
+/// "800ms", "2.1s", "1m05s" — the one duration format used across the UI.
+pub fn duration_label(ms: u64) -> str {
+    if ms < 1000u64 { return "${ms}ms" }
+    if ms < 60_000u64 {
+        let tenths = ms / 100u64
+        let whole = tenths / 10u64
+        let frac = tenths % 10u64
+        return "${whole}.${frac}s"
+    }
+    let total_s = ms / 1000u64
+    let m = total_s / 60u64
+    let s = total_s % 60u64
+    if s < 10u64 { "${m}m0${s}s" } else { "${m}m${s}s" }
+}
+
+fn ratio_tenths(slow_ms: u64, fast_ms: u64) -> str {
+    let tenths = (slow_ms * 10u64 + fast_ms / 2u64) / fast_ms
+    "${tenths / 10u64}.${tenths % 10u64}"
+}
+
+/// "2.6× faster" when clot finished sooner, "1.3× slower" when later; "" without timings.
+pub fn speed_label(clot_ms: u64, turbo_ms: u64) -> str {
+    if clot_ms == 0u64 || turbo_ms == 0u64 { return "" }
+    if clot_ms <= turbo_ms { "${ratio_tenths(turbo_ms, clot_ms)}× faster" }
+    else { "${ratio_tenths(clot_ms, turbo_ms)}× slower" }
+}
+
+/// The calm headline: "clot 800ms · Turborepo 2.1s · 2.6× faster".
+pub fn speed_headline(clot_ms: u64, turbo_ms: u64) -> str {
+    let out = "clot ${duration_label(clot_ms)} · Turborepo ${duration_label(turbo_ms)}"
+    let speed = speed_label(clot_ms, turbo_ms)
+    if !speed.is_empty() { out.push(" · ${speed}") }
+    out
+}
+
+/// The one-line plan check: "Same 13 tasks ✓ · dependencies ✓ · inputs ✓", or what differs.
+pub fn checks_line(d: DryDiff) -> str {
+    if !d.valid { return "Comparison not available ✗" }
+    let out = ""
+    if d.tasks_equal && d.turbo_tasks == d.clot_tasks {
+        out.push("Same ${d.turbo_tasks} tasks ✓")
+    } else {
+        out.push("Tasks differ ✗ (Turborepo ${d.turbo_tasks}, clot ${d.clot_tasks})")
+    }
+    if d.deps_equal {
+        out.push(" · dependencies ✓")
+    } else {
+        out.push(" · dependencies ✗ (${d.dep_diffs.len()} differ)")
+    }
+    if d.inputs_equal {
+        out.push(" · inputs ✓")
+    } else {
+        out.push(" · inputs ✗ (${d.input_diffs.len()} differ)")
+    }
+    out
 }
 
 fn join_first(ids: Vec<str>) -> str {

@@ -27,6 +27,8 @@ Prebuilt binaries are published on the
 [GitHub Releases page](https://github.com/BURN43/clot/releases) together with
 `SHA256SUMS`.
 
+Windows: experimental — not covered by CI parity runs; please report issues.
+
 **npm** (the npm name `clot` is taken, so the package is `clot-run`; the command
 is still `clot`):
 
@@ -54,7 +56,13 @@ curl -fsSL https://raw.githubusercontent.com/BURN43/clot/main/install.sh | sh
 [release page](https://github.com/BURN43/clot/releases), verify with
 `shasum -a 256 -c --ignore-missing SHA256SUMS`, drag **clot Compare** to
 Applications, and on first open right-click → **Open** (ad-hoc signed, not
-notarized). It compares clot with Turborepo on a monorepo.
+notarized). It compares clot with Turborepo on a monorepo: paste a local
+folder path or git URL (cloned shallowly), press **Compare**, and it runs
+`turbo --dry=json` and `clot --dry=json` only — no repository script is
+executed. The result is a short summary such as `clot 800ms · Turborepo 2.1s · 2.6×
+faster`; differing ids, raw output and **Run for real** live under
+**Details**, and a real run asks for explicit confirmation for that repo and
+task.
 
 See [docs/installing.md](docs/installing.md) for options, manual installs and
 platform details.
@@ -162,6 +170,10 @@ Bug reports, Turborepo compatibility gaps, and pull requests are welcome. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for building and testing, and
 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community expectations. Agents
 should start with [AGENTS.md](AGENTS.md).
+
+Compare app source lives in `ui/` (its own Blood package, not a root workspace
+member): `cd ui && blood check && blood test --all-reaching && blood lint`.
+See [ui/README.md](ui/README.md) for lookup order, process audit and tests.
 
 Releasing is documented in [docs/releasing.md](docs/releasing.md). All docs
 are indexed in [docs/README.md](docs/README.md).

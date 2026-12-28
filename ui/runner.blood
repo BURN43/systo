@@ -1,35 +1,18 @@
-/// Process launching and message plumbing shared by the native UI worker, headless mode and tests.
+/// UI messages and process-status helpers shared by the app, the compare worker and tests.
 namespace checkui
 
-pub struct RunJob {
-    pub indices: Vec<u64>
-    pub ctx: Context
-    pub started_ms: i64
-}
-
-/// UI messages: button clicks, key actions and progress from the worker task.
+/// UI messages: input changes, button clicks and progress from the compare worker.
 pub enum Msg {
-    RunSelected
-    RunAll
-    Rerun
-    RunTestK
-    CycleScenario
-    SelectStep { ix: u64 }
-    SetFilter { text: str }
     Poll
-    StepStart { ix: u64 }
-    StepOutput { ix: u64, text: str }
-    StepTick { ix: u64, elapsed_ms: u64 }
-    StepDone { ix: u64, ok: bool, exit_code: i64, elapsed_ms: u64 }
-    RunDone { started_ms: i64, elapsed_ms: u64, report_error: Option<str> }
-    SetScreen { which: Screen }
     RepoPath { text: str }
     TaskText { text: str }
-    PickTask { text: str }
+    CompareGo
     OpenRepo
-    CloneRepo
-    CompareDry
     CompareReal
+    ConfirmReal
+    CancelReal
+    ToggleDetails
+    UseRepoTurbo
     StopCompare
     CloneOutput { text: str }
     CloneDone { ok: bool, exit_code: i64, ms: u64, output: str, stopped: bool }
@@ -49,169 +32,17 @@ pub struct ToolRun {
     pub err: str
 }
 
-pub struct Capture {
-    pub ok: bool
-    pub exit_code: i64
-    pub elapsed_ms: u64
-    pub output: str
-}
-
 pub fn exit_code(status: std.sys.Exit) -> i64 {
     match status {
-        .Code { code } => code.to_i64()
-        .Signal { number } => 128i64 + number.to_i64()
+        .Code { code } => code.to_i64(),
+        .Signal { number } => 128i64 + number.to_i64(),
         .Unknown => -1
     }
 }
 
 pub fn is_success(status: std.sys.Exit) -> bool {
     match status {
-        .Code { code } => code == 0u8
-        _ => false
+        .Code { code } => code == 0u8,
+        _ => false,
     }
-}
-
-fn spawn_step(kind: StepKind, ctx: Context) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
-    let argv = command_for(kind, ctx.blood_bin, ctx.filter, ctx.scenario)
-    let cmd = std.sys.argv_command(argv)
-    std.sys.in_dir(mut cmd, ctx.root)
-    std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
-}
-
-fn notify(sink: std.sync.Sink<Msg>, move msg: Msg) {
-    let _ = sink.send(move msg)
-}
-
-/// Runs one step with a pipe and reports output/tick/done messages for live display.
-pub fn run_step_streaming(
-    ix: u64,
-    kind: StepKind,
-    ctx: Context,
-    sink: std.sync.Sink<Msg>,
-) -> Capture needs { std.sys.Process } {
-    notify(sink, Msg.StepStart { ix })
-    let t0 = std.perf.now_ns()
-    let child_opt: Option<std.sys.IoChild> = try {
-        .Some(spawn_step(kind, ctx)?)
-    } catch {
-        std.sys.IoError { .. } => .None
-    }
-    let .Some(child) = child_opt else {
-        let msg = "could not start command\n"
-        notify(sink, Msg.StepOutput { ix, text: "could not start command\n" })
-        notify(sink, Msg.StepDone { ix, ok: false, exit_code: -1, elapsed_ms: 0 })
-        return Capture { ok: false, exit_code: -1, elapsed_ms: 0, output: msg }
-    }
-    let buf = std.bytes.Bytes.new()
-    let text = ""
-    loop {
-        buf.clear()
-        let polled: Option<u64> = try {
-            .Some(child.read_stdout_within(mut buf, 150_000_000)?)
-        } catch {
-            std.sys.IoError { .. } => .None
-        }
-        if polled is .Some(n) {
-            if n == 0u64 { break }
-            let chunk = std.text.from_utf8_lossy(buf.view_of())
-            text.push(chunk)
-            notify(sink, Msg.StepOutput { ix, text: chunk })
-        } else {
-            let exited: Option<std.sys.Exit> = try {
-                child.try_wait()?
-            } catch {
-                std.sys.IoError { .. } => .None
-            }
-            if exited is .Some(_) { break }
-        }
-        let now = std.perf.now_ns()
-        notify(sink, Msg.StepTick { ix, elapsed_ms: (now - t0) / 1_000_000u64 })
-    }
-    let closed: Option<std.sys.Output> = try {
-        .Some(child.close()?)
-    } catch {
-        std.sys.IoError { .. } => .None
-    }
-    let elapsed = (std.perf.now_ns() - t0) / 1_000_000u64
-    if closed is .Some(out) {
-        if !out.stderr.is_empty() {
-            text.push(out.stderr)
-            notify(sink, Msg.StepOutput { ix, text: out.stderr.clone() })
-        }
-        notify(sink, Msg.StepDone { ix, ok: is_success(out.status), exit_code: exit_code(out.status), elapsed_ms: elapsed })
-        Capture { ok: is_success(out.status), exit_code: exit_code(out.status), elapsed_ms: elapsed, output: text }
-    } else {
-        notify(sink, Msg.StepDone { ix, ok: false, exit_code: -1, elapsed_ms: elapsed })
-        Capture { ok: false, exit_code: -1, elapsed_ms: elapsed, output: text }
-    }
-}
-
-/// Background worker: runs queued jobs until the stop flag is set or the job channel closes.
-pub fn worker_run(jobs: std.sync.Channel<RunJob>, out_sink: std.sync.Sink<Msg>, stop_box: u64) needs { std.sys.Process, std.sys.Fs } {
-    loop {
-        let stopped = std.hot.with_box<std.sync.Atomic<u32>, bool>(stop_box, |a| a.load(.Acquire) != 0u32)
-        if stopped { break }
-        let job_opt: Option<RunJob> = match jobs.recv_timeout(50_000_000u64) {
-            .Ok(job) => .Some(job.clone()),
-            .Err(.Timeout) => .None,
-            .Err(.Closed) => break,
-        }
-        let .Some(job) = job_opt else { continue }
-        let t0 = std.perf.now_ns()
-        let rows = Vec.new<ResultRow>()
-        for k in 0..job.indices.len() {
-            let ix = job.indices[k]
-            let kind = kind_at(ix)
-            let cap = run_step_streaming(ix, kind, job.ctx, out_sink)
-            rows.push(ResultRow {
-                id: id_of(kind).clone(),
-                title: step_title(kind, job.ctx.filter, job.ctx.scenario),
-                command: command_text(kind, job.ctx.blood_bin, job.ctx.filter, job.ctx.scenario),
-                status: if cap.ok { .Pass } else { .Fail },
-                exit_code: cap.exit_code,
-                elapsed_ms: cap.elapsed_ms,
-                output: cap.output,
-            })
-        }
-        let elapsed = (std.perf.now_ns() - t0) / 1_000_000u64
-        let report_error = write_report_files(job.ctx.root, job.started_ms, elapsed, rows)
-        notify(out_sink, Msg.RunDone { started_ms: job.started_ms, elapsed_ms: elapsed, report_error: report_error })
-    }
-}
-
-/// Blocking variant for `--headless`: captures all output and returns structured result.
-pub fn run_capture(kind: StepKind, ctx: Context) -> Capture needs { std.sys.Process } {
-    let t0 = std.perf.now_ns()
-    let child_opt: Option<std.sys.IoChild> = try {
-        .Some(spawn_step(kind, ctx)?)
-    } catch {
-        std.sys.IoError { .. } => .None
-    }
-    let .Some(child) = child_opt else {
-        return Capture { ok: false, exit_code: -1, elapsed_ms: 0, output: "could not start command\n" }
-    }
-    let b = std.bytes.Bytes.new()
-    let buf = std.bytes.Bytes.new()
-    loop {
-        buf.clear()
-        let polled: Option<u64> = try {
-            .Some(child.read_stdout_some(mut buf)?)
-        } catch {
-            std.sys.IoError { .. } => .None
-        }
-        let .Some(n) = polled else { break }
-        if n == 0u64 { break }
-        b.push_bytes(buf.view_of())
-    }
-    let closed: Option<std.sys.Output> = try {
-        .Some(child.close()?)
-    } catch {
-        std.sys.IoError { .. } => .None
-    }
-    let elapsed = (std.perf.now_ns() - t0) / 1_000_000u64
-    if closed is .Some(out) {
-        if !out.stderr.is_empty() { b.push_str(out.stderr) }
-        return Capture { ok: is_success(out.status), exit_code: exit_code(out.status), elapsed_ms: elapsed, output: b.to_str() ?? "" }
-    }
-    Capture { ok: false, exit_code: -1, elapsed_ms: elapsed, output: b.to_str() ?? "" }
 }
