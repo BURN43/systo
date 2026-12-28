@@ -157,6 +157,16 @@ fn demo_measure_view(ok: bool, move stage: str) -> MeasureView {
     }
 }
 
+
+fn demo_many_scripts() -> Vec<str> {
+    ["build", "dev", "dev:api", "dev:admin", "dev:portal", "dev:web", "dev:worker", "dev:stripe",
+     "lint", "typecheck", "struktur", "format", "format:check", "db:generate", "db:migrate:dev",
+     "db:migrate:deploy", "db:migrate:deploy:local", "db:studio", "db:seed", "db:seed:website",
+     "db:verify-audit", "infra:up", "infra:down", "infra:logs", "infra:reset", "env:init",
+     "clean", "lint:fix", "test", "test:watch", "test:changed", "test:branch", "theme",
+     "theme:migrate", "theme:sync", "check-types", "e2e", "build:storybook", "release", "docs"]
+}
+
 /// Builds the seeded state for a `--demo` name; unknown names fall back to empty.
 pub fn demo_compare(name: str) -> CompareState {
     match name {
@@ -199,6 +209,13 @@ pub fn demo_compare(name: str) -> CompareState {
         },
         "error" => demo_error(),
         "no-runner" => demo_no_runner(),
+        "no-runner-many-scripts" => {
+            let c = demo_no_runner()
+            c.tasks = demo_many_scripts()
+            c.task = "build"
+            c.baseline_cmd = "pnpm run build"
+            c
+        },
         "no-deps" => {
             let c = demo_no_runner()
             c.has_node_modules = false
@@ -266,6 +283,11 @@ pub fn demo_extra(name: str) -> Option<CompareState> {
     if name == "result-details" {
         let c = demo_compare("result-faster")
         c.details_open = true
+        return .Some(c)
+    }
+    if name == "no-runner-more" {
+        let c = demo_compare("no-runner-many-scripts")
+        c.more_tasks_open = true
         return .Some(c)
     }
     if name == "consent" {

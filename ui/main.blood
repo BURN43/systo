@@ -137,6 +137,11 @@ fn on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> n
             let ok = !text.is_empty() && copy_text(text)
             return copy_feedback(mut s, ok, "depinstall", move cmds)
         },
+        .CopyPmInstall => {
+            let text = s.compare.pm_install_cmd.clone()
+            let ok = !text.is_empty() && copy_text(text)
+            return copy_feedback(mut s, ok, "pminstall", move cmds)
+        },
         .CopyConfig => {
             let text = match s.compare.measure_result {
                 .Some(m) => m.config_json.clone(),
@@ -195,6 +200,19 @@ fn find_root() -> str needs { std.sys.Fs, std.sys.FsSys } {
 
 pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.FsSys, std.os.Libc, std.os.ExitCleanup, ui.WindowHost, ui.desktop.Host.Live, std.tasks.PoolTasks } {
+        let probe_args = std.os.args()
+        // Headless launch probe: prints the resolved PATH and whether pnpm/npm resolve on it.
+        if arg_value(probe_args, "--probe-path") is .Some(_dir) {
+            let home = std.sys.Env.var("HOME") ?? ""
+            let cur = std.sys.Env.var("PATH") ?? ""
+            let fallback = fallback_path(home.clone(), cur)
+            let shell_path = resolve_login_shell_path(std.sys.Env.var("SHELL") ?? "")
+            let merged = merge_with_shell(shell_path, fallback)
+            let out = "PATH=${merged}\npnpm=${binary_on_path("pnpm", merged.clone())}\nnpm=${binary_on_path("npm", merged)}\n"
+            let bytes = std.bytes.of_str(out)
+            let _ = try { std.sys.Stdio.write_out(bytes.view_of())? } catch { std.sys.IoError { .. } => return 1u8 }
+            return 0u8
+        }
         let root = find_root()
         let inbox = std.sync.Channel.new<Msg>(1024u64)
         let inbox_sink = inbox.sink()
@@ -226,6 +244,7 @@ pub fn main() -> u8 {
             }
         }
         let cstop_box = std.hot.box_new_shared<std.sync.Atomic<u32>>(std.sync.Atomic.new(0u32))
+        let path_jobs = std.sync.Channel.new<PathJob>(1u64)
         let state = initial_state()
         state.inbox_box = inbox_box
         state.cjobs_box = cjobs_box
@@ -249,22 +268,32 @@ pub fn main() -> u8 {
             state.compare.reduce_motion = detect_reduce_motion()
             state.compare.home = std.sys.Env.var("HOME") ?? ""
             if state.compare.home.is_empty() { state.compare.home = std.sys.Env.var("USERPROFILE") ?? "" }
+            // Immediate fallback PATH (current + common dirs), then resolve the login shell
+            // PATH in a background thread; never block the UI on shell rc files.
+            let cur_path = std.sys.Env.var("PATH") ?? ""
+            let fallback = fallback_path(state.compare.home.clone(), cur_path)
+            state.compare.child_env = env_with_path(fallback.clone())
+            write_opt(path_cache_file(), fallback.clone())
+            let path_sink = path_jobs.sink()
+            let _ = path_sink.send(PathJob { shell_env: std.sys.Env.var("SHELL") ?? "", fallback: fallback.clone(), path_file: path_cache_file() })
+            std.sync.Sink.release(move path_sink)
             let systo_pick = find_systo(app_dir, root)
             state.compare.systo_bin = systo_pick.path
             state.compare.systo_hint = systo_pick.hint
-            let turbo_pick = find_turbo(root)
+            let turbo_pick = find_turbo(root, state.compare.child_env.clone())
             state.compare.turbo_sys_bin = turbo_pick.path
             state.compare.turbo_sys_hint = turbo_pick.hint
             refresh_turbo(mut state.compare)
             if !state.compare.turbo_bin.is_empty() {
-                state.compare.turbo_version = turbo_version_of(state.compare.turbo_sys_bin.clone())
+                state.compare.turbo_version = turbo_version_of(state.compare.turbo_sys_bin.clone(), state.compare.child_env.clone())
             }
             restore_last_path(mut state)
         }
 
         let rc = scope {
             let cworker = fork { compare_worker_run(cjobs, inbox_sink, cstop_box) }
-            let sh = ui.Window.open(880.0, 620.0, APP_NAME, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+            let ptask = fork { path_resolve_worker(path_jobs) }
+            let sh = ui.Window.open(880.0, 620.0, APP_NAME, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { min_w_pt: 760.0, min_h_pt: 560.0 })
             let status = if !sh.is_open() {
                 2u8
             } else {
@@ -278,6 +307,7 @@ pub fn main() -> u8 {
             }
             std.hot.with_box_mut<std.sync.Atomic<u32>, ()>(cstop_box, |mut a| a.store(1u32, .Release))
             let _ = std.tasks.Task.join(move cworker)
+            let _ = std.tasks.Task.join(move ptask)
             status
         }
         if std.hot.try_box_into_inner<std.sync.Sink<CompareJob>>(cjobs_box) is .Some(sink) {
@@ -290,6 +320,8 @@ pub fn main() -> u8 {
         std.sync.Sink.release(move inbox_sink2)
         std.sync.Channel.close(cjobs)
         std.sync.Channel.release(move cjobs)
+        std.sync.Channel.close(path_jobs)
+        std.sync.Channel.release(move path_jobs)
         std.hot.box_drop<std.sync.Atomic<u32>>(cstop_box)
         rc
     }

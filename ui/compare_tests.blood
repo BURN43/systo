@@ -309,7 +309,7 @@ test "lookup order for turbo is TURBO_BIN, PATH, then the parity dev path" {
 
 test "find_turbo returns a pick without trapping when TURBO_BIN is unset" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
-        let pick = find_turbo("/nonexistent-repo-root")
+        let pick = find_turbo("/nonexistent-repo-root", Vec.new<str>())
         // A turbo on PATH or the parity path may exist on this machine; an empty pick means none.
         assert pick.path.is_empty() || !pick.path.is_empty()
         let empty = turbo_candidates("", "/repo")
@@ -1107,7 +1107,7 @@ test "closing during a dry run aborts the sleeping child group and joins within 
         let inbox = std.sync.Channel.new<Msg>(32u64)
         let sink = inbox.sink()
         let stop = std.hot.box_new_shared<std.sync.Atomic<u32>>(std.sync.Atomic.new(0u32))
-        let job = CompareJob { kind: .Dry { repo: dir.clone(), task: "build", turbo_bin: script.clone(), systo_bin: script.clone(), t_cache: dir.clone(), c_cache: dir.clone() } }
+        let job = CompareJob { env: Vec.new<str>(), kind: .Dry { repo: dir.clone(), task: "build", turbo_bin: script.clone(), systo_bin: script.clone(), t_cache: dir.clone(), c_cache: dir.clone() } }
         let t0 = std.perf.now_ns()
         scope {
             let w = fork { compare_worker_run(jobs, sink, stop) }
@@ -1302,7 +1302,7 @@ test "fake systo CLI drives the measure job end to end without touching repo con
         let inbox = std.sync.Channel.new<Msg>(64u64)
         let sink = inbox.sink()
         let stop = std.hot.box_new_shared<std.sync.Atomic<u32>>(std.sync.Atomic.new(0u32))
-        let job = CompareJob { kind: .Measure { repo: repo.clone(), task: "build", baseline_program: baseline.clone(), baseline_args: Vec.new<str>(), systo_bin: systo.clone(), work_dir: work.clone() } }
+        let job = CompareJob { env: Vec.new<str>(), kind: .Measure { repo: repo.clone(), task: "build", baseline_program: baseline.clone(), baseline_args: Vec.new<str>(), systo_bin: systo.clone(), work_dir: work.clone() } }
         let got = false
         let want_cfg = std.path.join(work.clone(), "turbo.json")
         let runs_path = std.path.join(work.clone(), "cache/runs.log")
@@ -1365,7 +1365,7 @@ test "stop during measuring aborts the sleeping build and joins within a second"
         let inbox = std.sync.Channel.new<Msg>(32u64)
         let sink = inbox.sink()
         let stop = std.hot.box_new_shared<std.sync.Atomic<u32>>(std.sync.Atomic.new(0u32))
-        let job = CompareJob { kind: .Measure { repo: repo.clone(), task: "build", baseline_program: build.clone(), baseline_args: Vec.new<str>(), systo_bin: systo.clone(), work_dir: work.clone() } }
+        let job = CompareJob { env: Vec.new<str>(), kind: .Measure { repo: repo.clone(), task: "build", baseline_program: build.clone(), baseline_args: Vec.new<str>(), systo_bin: systo.clone(), work_dir: work.clone() } }
         let _ = jsink.send(job.clone())
         let t0 = std.perf.now_ns()
         scope {
@@ -1391,4 +1391,112 @@ test "stop during measuring aborts the sleeping build and joins within a second"
         std.hot.box_drop<std.sync.Atomic<u32>>(stop)
         t.close()?
     }
+}
+
+test "PATH parsing ignores noisy rc output and merge dedups entries" {
+    let noisy = "Welcome to zsh\nLast login: Mon Dec 28\n__SYSTO_PATH__/opt/homebrew/bin:/usr/local/bin:/opt/homebrew/bin__END__\nmore noise\n"
+    assert parse_shell_path(noisy) == "/opt/homebrew/bin:/usr/local/bin:/opt/homebrew/bin"
+    assert parse_shell_path("no markers here") == ""
+    assert parse_shell_path("__SYSTO_PATH__/a__END__") == "/a"
+    assert merge_paths(["/a:/b", "/b:/c/", " : /d :/a"]) == "/a:/b:/c:/d"
+    assert merge_with_shell("", "/a:/b") == "/a:/b"
+    assert merge_with_shell("/s:/a", "/a:/b") == "/s:/a:/b"
+}
+
+test "missing package manager blocks measuring with a clear notice" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let state = initial_state()
+        state.compare = demo_compare("no-runner")
+        state.compare.pm_found = false
+        state.compare.package_manager = "pnpm"
+        state.compare.pm_install_cmd = "npm i -g pnpm"
+        let _ = apply_compare(mut state, .MeasureStart)
+        assert !state.compare.measure_consent_open
+        assert state.compare.note == "pnpm wasn't found. Install it or open systo Compare from a terminal."
+        assert pm_missing_notice("pnpm").contains("terminal")
+        let root = ui.key("root")
+        let shell = ui.FakeShell {}
+        let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+        let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+        let notice = root.child("center").child("column").child("body").child("stage-norunner").child("norunner").child("pm-missing-notice")
+        assert scene.rect_of(notice) is .Some(_)
+        assert scene.rect_of(notice.child("pm-line").child("copy-pm-install")) is .Some(_)
+        assert scene.rect_of(root.child("center").child("column").child("body").child("stage-norunner").child("norunner").child("norunner-actions").child("measure-start")) is .Some(_)
+    }
+}
+
+test "failure reason takes the last meaningful stderr lines, falling back to stdout" {
+    let r = ToolRun { ok: false, exit_code: 1, ms: 10u64, out: "out line", err: "\n  line one\nline two\n\nline three\nline four\n" }
+    let lines = failure_reason_lines(r)
+    assert lines.len() == 3u64
+    assert lines[0] == "line two" && lines[1] == "line three" && lines[2] == "line four"
+    let o = ToolRun { ok: false, exit_code: 1, ms: 10u64, out: "alpha\n\nbeta\n", err: "   " }
+    let ol = failure_reason_lines(o)
+    assert ol.len() == 2u64 && ol[0] == "alpha" && ol[1] == "beta"
+    assert failure_reason_lines(ToolRun { ok: true, exit_code: 0, ms: 1u64, out: "", err: "" }).is_empty()
+    let state = initial_state()
+    state.compare = demo_compare("measure-failed")
+    let root = ui.key("root")
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let reason = root.child("center").child("column").child("body").child("stage-measure-failed").child("measure-failed").child("measure-failed-reason")
+    assert scene.rect_of(reason) is .Some(_)
+    assert scene.rect_of(reason.child("reason-line-0")) is .Some(_)
+}
+
+test "no-runner tabs curate common tasks in order and turbo tabs cap at six with MORE" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+    let scripts = demo_many_scripts()
+    let vis = visible_no_runner_tasks(scripts)
+    assert vis.len() == 5u64
+    assert vis[0] == "build" && vis[1] == "test" && vis[2] == "lint" && vis[3] == "typecheck" && vis[4] == "check-types"
+    assert task_skipped("dev:api") && task_skipped("db:seed") && task_skipped("format:check") && task_skipped("infra") && task_skipped("clean") && task_skipped("watch")
+    assert !task_skipped("build") && !task_skipped("check-types")
+    assert default_no_runner_task(scripts) == "build"
+    let fewer: Vec<str> = ["lint", "build", "deploy"]
+    let vis2 = visible_no_runner_tasks(fewer)
+    assert vis2.len() == 2u64 && vis2[0] == "build" && vis2[1] == "lint"
+    let many_turbo: Vec<str> = ["build", "lint", "test", "typecheck", "dev", "docs", "format", "clean"]
+    let capped = visible_turbo_tasks(many_turbo, "clean", 6u64)
+    assert capped.len() == 6u64 && capped[5] == "clean" && capped[0] == "build"
+    let state = initial_state()
+    state.compare = demo_compare("no-runner-many-scripts")
+    let root = ui.key("root")
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let picker = root.child("center").child("column").child("body").child("stage-norunner").child("task-picker")
+    assert scene.rect_of(picker.child("task-row-0").child("task-chip-0")) is .Some(_)
+    assert scene.rect_of(picker.child("task-more-row").child("task-more")) is .Some(_)
+    assert scene.rect_of(picker.child("task-row-1")) is .None
+    assert scene.rect_of(root.child("center").child("column").child("body").child("stage-norunner").child("norunner").child("norunner-actions").child("measure-start")) is .Some(_)
+    let state2 = initial_state()
+    state2.compare = demo_compare("no-runner-many-scripts")
+    let _ = apply_compare(mut state2, .ToggleMoreTasks)
+    assert state2.compare.more_tasks_open
+    let scene2 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene2.step_with(state2, mut shell, ui.OutlineText {}, draw)
+    assert scene2.rect_of(picker.child("task-more-scroll")) is .Some(_)
+    assert scene2.rect_of(picker.child("task-more-scroll").child("task-more-item-2")) is .Some(_)
+    // Selecting from MORE closes the list.
+    let _ = apply_compare(mut state2, .TaskPick { task: "dev:api" })
+    assert !state2.compare.more_tasks_open && state2.compare.task == "dev:api"
+
+    }
+}
+
+test "no-runner wording is positive and the many-scripts fixture fits the 880x620 window" {
+    assert NO_RUNNER_LABEL == "READY TO MEASURE"
+    assert NO_RUNNER_NOTICE == "systo will set up this repo’s task graph."
+    assert NO_RUNNER_SUB.contains("Measures today’s build")
+    let state = initial_state()
+    state.compare = demo_compare("no-runner-many-scripts")
+    assert state.compare.tasks.len() == 40u64
+    let root = ui.key("root")
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(root.child("center").child("column").child("body").child("stage-norunner").child("norunner").child("norunner-actions").child("measure-start")) is .Some(_)
+    assert scene.rect_of(root.child("center").child("column").child("footer").child("versions")) is .Some(_)
 }
