@@ -256,6 +256,67 @@ test "Blood workspace: package.blood path and workspace deps feed the graph" {
 }
 
 @timeout(ms: 120000)
+test "Blood package.blood fields come from Package only, skipping comments, strings and Dep blocks" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-parse")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", """
+/// Workspace { members: ["bogus"] }
+Workspace {
+    // }
+    members: [
+        // "bogus"
+        "a",
+        "b"
+    ]
+}
+""")
+        let r2 = try t_put("$root/a/package.blood", "Package { name: \"a\" }\n")
+        // bench/BLOOD.md repro: a Dep in a comment before Package names another member.
+        let r3 = try t_put("$root/b/package.blood", "/// uses Dep { name: \"a\" }\nPackage { name: \"b\" }\n")
+        let r4 = try {
+            let ps = blood_packages(root)?
+            assert ps.len() == 2
+            assert ps[0].name == "a" && ps[1].name == "b"
+            true
+        }
+        // A top-level Dep before Package, comments with braces and strings with braces.
+        let r5 = try t_put("$root/b/package.blood", """
+Dep { name: "wrong" }
+/* Package { name: "wrong2" } */
+/// Package { name: "wrong3" } }
+Package {
+    name: "b" // } comment with a brace
+    version: "}}"
+    entry: "b.main"
+    deps: [
+        // Dep { name: "wrong4" }
+        Dep { name: "a" }
+        Dep { name: "ext", source: .Blood }
+    ]
+}
+""")
+        let r6 = try t_put("$root/b/entry.blood", "pub fn main() -> u8 { 0 }\n")
+        let r7 = try {
+            let ps = blood_packages(root)?
+            assert ps.len() == 2
+            assert ps[0].name == "a"
+            assert ps[1].name == "b"
+            assert ps[1].entry == .Some("b.main")
+            assert ps[1].deps == ["a"]
+            true
+        }
+        t.close()?
+        r?
+        r2?
+        r3?
+        r5?
+        r6?
+        assert r4? && r7?
+    }
+}
+
+@timeout(ms: 120000)
 test "Blood workspace: build orders package.blood deps and a dependency change misses dependents" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("systo-v2-blood-order")?

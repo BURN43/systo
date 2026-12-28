@@ -47,11 +47,14 @@ pub fn blood_packages(root: str) -> Vec<BloodPkg> needs { std.sys.Fs } fails { s
     for dir in sorted {
         let path = systo.workspace.join_rel(root, systo.workspace.join_rel(dir, "package.blood"))
         let src = read_text(path)?
-        let .Some(name) = string_field(src, "name") else {
+        let .Some((pkg, _)) = find_block_body(src, "Package") else {
+            fail systo.Error { message: "$path: no `Package` block" }
+        }
+        let .Some(name) = string_field(pkg, "name") else {
             fail systo.Error { message: "$path: no `name`" }
         }
-        out.push(BloodPkg { name, dir: dir.clone(), entry: string_field(src, "entry") })
-        specs.push(dep_specs(src))
+        out.push(BloodPkg { name, dir: dir.clone(), entry: string_field(pkg, "entry") })
+        specs.push(dep_specs(pkg))
     }
     let by_dir: Map<str, str> = Map.new()
     let by_name: Map<str, str> = Map.new()
@@ -441,25 +444,46 @@ priv fn trim_dir(d: str) -> str {
     s
 }
 
-/// First quoted string after `key:` in a Blood manifest.
-priv fn string_field(text: str, key: str) -> Option<str> {
-    let needle = "$key:"
-    let start = text.find(needle) ?? return .None
-    let after = text[start + needle.len()..text.len()].clone()
-    let q1 = after.find("\"") ?? return .None
-    let rest = after[q1 + 1..after.len()].clone()
-    let q2 = rest.find("\"") ?? return .None
-    .Some(rest[0..q2].clone())
-}
-
-priv fn is_ident_byte(c: u8) -> bool {
-    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
-}
-
-/// Index just after the `:` of the top-level field `key` of `Package { ... }`, skipping comments
-/// and strings.
-priv fn field_value_start(text: str, key: str) -> Option<u64> {
+/// Parses the quoted string after `colon`, skipping whitespace and comments.
+priv fn string_after_colon(text: str, colon: u64) -> Option<str> {
     let b: [u8] = text
+    let n = b.len()
+    let i: u64 = colon
+    while i < n {
+        let c = b[i]
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            i += 1
+            continue
+        }
+        if c == '/' && i + 1 < n && b[i + 1] == '/' {
+            i += 2
+            while i < n && b[i] != '\n' { i += 1 }
+            continue
+        }
+        if c == '/' && i + 1 < n && b[i + 1] == '*' {
+            i += 2
+            while i + 1 < n && !(b[i] == '*' && b[i + 1] == '/') { i += 1 }
+            i += 2
+            continue
+        }
+        break
+    }
+    if i >= n || b[i] != '"' { return .None }
+    i += 1
+    let start = i
+    while i < n {
+        let d = b[i]
+        if d == '\\' { i += 2; continue }
+        if d == '"' { return .Some(text[start..i].clone()) }
+        i += 1
+    }
+    .None
+}
+
+/// Index just after the `:` of the top-level field `key` of a block body, skipping comments,
+/// strings and nested blocks.
+priv fn field_colon(body: str, key: str) -> Option<u64> {
+    let b: [u8] = body
     let n = b.len()
     let kb: [u8] = key
     let klen = kb.len()
@@ -498,9 +522,9 @@ priv fn field_value_start(text: str, key: str) -> Option<u64> {
             i += 1
             continue
         }
-        if depth == 1 && klen > 0 && c == kb[0] && i + klen <= n {
+        if depth == 0 && klen > 0 && c == kb[0] && i + klen <= n {
             let before_ok = i == 0 || !(is_ident_byte(b[i - 1]) || b[i - 1] == '.')
-            if before_ok && text[i..i + klen].clone() == key {
+            if before_ok && body[i..i + klen].clone() == key {
                 let after = i + klen
                 let after_ok = after >= n || !is_ident_byte(b[after])
                 if after_ok {
@@ -513,6 +537,66 @@ priv fn field_value_start(text: str, key: str) -> Option<u64> {
         i += 1
     }
     .None
+}
+
+/// First top-level quoted string field `key` of a block body (for `Package`, `Dep`, ...).
+priv fn string_field(body: str, key: str) -> Option<str> {
+    if field_colon(body, key) is .Some(at) {
+        return string_after_colon(body, at)
+    }
+    .None
+}
+
+/// The body and closing brace index of the first top-level `Ident { ... }` block in `text`,
+/// skipping comments and strings.
+priv fn find_block_body(text: str, ident: str) -> Option<(str, u64)> {
+    let b: [u8] = text
+    let n = b.len()
+    let ib: [u8] = ident
+    let ilen = ib.len()
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        if c == '/' && i + 1 < n && b[i + 1] == '/' {
+            i += 2
+            while i < n && b[i] != '\n' { i += 1 }
+            continue
+        }
+        if c == '/' && i + 1 < n && b[i + 1] == '*' {
+            i += 2
+            while i + 1 < n && !(b[i] == '*' && b[i + 1] == '/') { i += 1 }
+            i += 2
+            continue
+        }
+        if c == '"' {
+            i += 1
+            while i < n {
+                let d = b[i]
+                if d == '\\' { i += 2; continue }
+                i += 1
+                if d == '"' { break }
+            }
+            continue
+        }
+        if ilen > 0 && c == ib[0] && i + ilen <= n {
+            let before_ok = i == 0 || !is_ident_byte(b[i - 1])
+            if before_ok && text[i..i + ilen].clone() == ident {
+                let after = i + ilen
+                let after_ok = after >= n || !is_ident_byte(b[after])
+                if after_ok {
+                    let j: u64 = after
+                    while j < n && (b[j] == ' ' || b[j] == '\t' || b[j] == '\n' || b[j] == '\r') { j += 1 }
+                    if j < n && b[j] == '{' { return brace_body(text, j) }
+                }
+            }
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn is_ident_byte(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
 }
 
 /// The text between `[` and its matching `]`, skipping strings and comments.
@@ -603,6 +687,48 @@ priv fn brace_body(text: str, open_at: u64) -> Option<(str, u64)> {
     .None
 }
 
+/// The source variant in a `Dep` block: `"workspace"` when absent, else `"path"`, `"blood"`,
+/// `"git"` or `"other"`.
+priv fn dep_source(block: str) -> str {
+    let .Some(at) = field_colon(block, "source") else { return "workspace" }
+    let b: [u8] = block
+    let n = b.len()
+    let i: u64 = at
+    while i < n {
+        let c = b[i]
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            i += 1
+            continue
+        }
+        if c == '/' && i + 1 < n && b[i + 1] == '/' {
+            i += 2
+            while i < n && b[i] != '\n' { i += 1 }
+            continue
+        }
+        if c == '/' && i + 1 < n && b[i + 1] == '*' {
+            i += 2
+            while i + 1 < n && !(b[i] == '*' && b[i + 1] == '/') { i += 1 }
+            i += 2
+            continue
+        }
+        break
+    }
+    if i >= n || b[i] != '.' { return "other" }
+    i += 1
+    let start = i
+    while i < n && is_ident_byte(b[i]) { i += 1 }
+    let v = block[start..i].clone()
+    if v == "Path" {
+        "path"
+    } else if v == "Blood" {
+        "blood"
+    } else if v == "Git" {
+        "git"
+    } else {
+        "other"
+    }
+}
+
 /// All `Dep { ... }` entries inside a deps array body.
 priv fn deps_in(body: str) -> Vec<BloodDep> {
     let out: Vec<BloodDep> = []
@@ -641,11 +767,12 @@ priv fn deps_in(body: str) -> Vec<BloodDep> {
                 if j < n && b[j] == '{' {
                     if brace_body(body, j) is .Some((block, close)) {
                         if string_field(block, "name") is .Some(name) {
-                            if block.contains(".Path") {
+                            let source = dep_source(block)
+                            if source == "path" {
                                 if string_field(block, "path") is .Some(path) {
                                     out.push(BloodDep { name, path: .Some(path) })
                                 }
-                            } else if !block.contains(".Blood") && !block.contains(".Git") {
+                            } else if source == "workspace" {
                                 out.push(BloodDep { name, path: .None })
                             }
                         }
@@ -660,11 +787,11 @@ priv fn deps_in(body: str) -> Vec<BloodDep> {
     out
 }
 
-priv fn dep_specs(text: str) -> Vec<BloodDep> {
+priv fn dep_specs(pkg: str) -> Vec<BloodDep> {
     let out: Vec<BloodDep> = []
     for key in ["deps", "test_deps"] {
-        if field_value_start(text, key.clone()) is .Some(at) {
-            if array_body(text, at) is .Some(body) {
+        if field_colon(pkg, key.clone()) is .Some(at) {
+            if array_body(pkg, at) is .Some(body) {
                 for d in deps_in(body) { out.push(d.clone()) }
             }
         }
@@ -672,25 +799,54 @@ priv fn dep_specs(text: str) -> Vec<BloodDep> {
     out
 }
 
-/// All quoted strings inside the `members = [ ... ]` list of `workspace.blood`.
-priv fn members_of(text: str) -> Option<Vec<str>> {
-    let start = text.find("members") ?? return .None
-    let after = text[start..text.len()].clone()
-    let b1 = after.find("[") ?? return .None
-    let rest = after[b1 + 1..after.len()].clone()
-    let b2 = rest.find("]") ?? return .None
-    let body = rest[0..b2].clone()
+/// All quoted strings in `body`, skipping comments.
+priv fn quoted_strings(body: str) -> Vec<str> {
     let out: Vec<str> = []
+    let b: [u8] = body
+    let n = b.len()
     let i: u64 = 0
-    while i < body.len() {
-        let c = body[i..body.len()].clone()
-        let q1 = c.find("\"") ?? break
-        let after_q1 = c[q1 + 1..c.len()].clone()
-        let q2 = after_q1.find("\"") ?? break
-        out.push(after_q1[0..q2].clone())
-        i += q1 + 1 + q2 + 1
+    while i < n {
+        let c = b[i]
+        if c == '/' && i + 1 < n && b[i + 1] == '/' {
+            i += 2
+            while i < n && b[i] != '\n' { i += 1 }
+            continue
+        }
+        if c == '/' && i + 1 < n && b[i + 1] == '*' {
+            i += 2
+            while i + 1 < n && !(b[i] == '*' && b[i + 1] == '/') { i += 1 }
+            i += 2
+            continue
+        }
+        if c == '"' {
+            i += 1
+            let start = i
+            let closed = false
+            while i < n {
+                let d = b[i]
+                if d == '\\' { i += 2; continue }
+                if d == '"' {
+                    out.push(body[start..i].clone())
+                    closed = true
+                    i += 1
+                    break
+                }
+                i += 1
+            }
+            if !closed { break }
+            continue
+        }
+        i += 1
     }
-    .Some(out)
+    out
+}
+
+/// All member directories in the `Workspace { members: [ ... ] }` block of `workspace.blood`.
+priv fn members_of(text: str) -> Option<Vec<str>> {
+    let .Some((ws, _)) = find_block_body(text, "Workspace") else { return .None }
+    let .Some(at) = field_colon(ws, "members") else { return .None }
+    let .Some(body) = array_body(ws, at) else { return .None }
+    .Some(quoted_strings(body))
 }
 
 priv fn trim_glob(g: str) -> str {
