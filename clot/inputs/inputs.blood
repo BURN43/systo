@@ -41,9 +41,11 @@ priv fn list(root: str, dir: str, skip: Vec<str>) -> Vec<Entry> needs { std.sys.
 pub fn list_cached(root: str, dir: str, skip: Vec<str>, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let out: Vec<Entry> = []
     let seen: Set<str> = Set.new()
-    let indexed = index_cached(mut cache, dir)?
+    let has_index = ensure_index(mut cache, dir)?
+    ensure_walk(mut cache, root)?
     let below = if dir == root { "" } else { "${std.path.relative(root, dir)}/" }
-    let walked = root_walk(mut cache, root)?
+    let wkey = std.path.normalize(root)
+    let .Some(walked) = cache.walks.get_view(wkey) else { fail clot.Error { message: "missing walk for $root" } }
     let lo = 0u64
     if below.len() > 0 {
         // the walk is sorted: entries below `below` are one contiguous range
@@ -63,19 +65,23 @@ pub fn list_cached(root: str, dir: str, skip: Vec<str>, mut cache: Cache) -> Vec
             out.push(Entry { path: rel.clone(), kind: e.kind })
         }
     }
-    for t in indexed ?? [] {
-        if seen.contains(t.path) || skipped(t.path, skip) { continue }
-        match kind_on_disk(std.path.join(dir, t.path))? {
-            .Some(kind) => {
-                // a tracked file replaced by a directory is deleted; the walk lists what is in it
-                if kind == std.sys.FileKind.Dir { continue }
-                seen.insert(t.path.clone())
-                out.push(Entry { path: t.path.clone(), kind })
-            },
-            .None => if t.sparse {
-                seen.insert(t.path.clone())
-                out.push(sparse_entry(t))
-            },
+    if has_index {
+        let ikey = std.path.normalize(dir)
+        let .Some(indexed) = cache.indexes.get_view(ikey) else { fail clot.Error { message: "missing index for $dir" } }
+        for t in indexed {
+            if seen.contains(t.path) || skipped(t.path, skip) { continue }
+            match kind_on_disk(std.path.join(dir, t.path))? {
+                .Some(kind) => {
+                    // a tracked file replaced by a directory is deleted; the walk lists what is in it
+                    if kind == std.sys.FileKind.Dir { continue }
+                    seen.insert(t.path.clone())
+                    out.push(Entry { path: t.path.clone(), kind })
+                },
+                .None => if t.sparse {
+                    seen.insert(t.path.clone())
+                    out.push(sparse_entry(t))
+                },
+            }
         }
     }
     // Turborepo also hashes the files below a symlinked directory (git lists only the link)
@@ -109,8 +115,11 @@ pub fn sparse_cached(dir: str, mut cache: Cache) -> Vec<Entry> needs { std.sys.F
     let key = std.path.normalize(dir)
     if cache.sparse_cache.lookup(key) is .Some(entries) { return entries.clone() }
     let out: Vec<Entry> = []
-    for t in index_cached(mut cache, dir)? ?? [] {
-        if t.sparse && kind_on_disk(std.path.join(dir, t.path))?.is_none() { out.push(sparse_entry(t)) }
+    if ensure_index(mut cache, dir)? {
+        let .Some(indexed) = cache.indexes.get_view(key) else { fail clot.Error { message: "missing index for $dir" } }
+        for t in indexed {
+            if t.sparse && kind_on_disk(std.path.join(dir, t.path))?.is_none() { out.push(sparse_entry(t)) }
+        }
     }
     cache.sparse_cache.insert(key, out.clone())
     out
@@ -119,7 +128,7 @@ pub fn sparse_cached(dir: str, mut cache: Cache) -> Vec<Entry> needs { std.sys.F
 /// Whether `dir` lies in a git repository.
 pub fn in_git_repo(dir: str) -> bool needs { std.sys.Fs } fails { clot.Error } {
     let cache = Cache.new()
-    index_cached(mut cache, dir)?.is_some()
+    ensure_index(mut cache, dir)?
 }
 
 /// One path of the git index, relative to the directory asked about.
@@ -139,21 +148,22 @@ priv struct Walked {
 /// Run-wide memo of the repository walk and parsed git indexes: a dry run lists many packages of
 /// the same repository, which would otherwise walk and parse the index once per package.
 pub struct Cache {
-    indexes: Map<str, Option<Vec<Tracked>>>,
+    indexes: Map<str, Vec<Tracked>>,
+    no_repo: Set<str>,
     repo_indexes: Map<str, Vec<Tracked>>,
     sparse_cache: Map<str, Vec<Entry>>,
     walks: Map<str, Vec<Walked>>,
 }
 
 pub fn Cache.new() -> Cache {
-    Cache { indexes: Map.new(), repo_indexes: Map.new(), sparse_cache: Map.new(), walks: Map.new() }
+    Cache { indexes: Map.new(), no_repo: Set.new(), repo_indexes: Map.new(), sparse_cache: Map.new(), walks: Map.new() }
 }
 
-/// The root walk of the repository, shared by every package listing in the run.
-priv fn root_walk(mut cache: Cache, root: str) -> Vec<Walked> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+/// The root walk of the repository, filled once per run and shared by every package listing.
+priv fn ensure_walk(mut cache: Cache, root: str) needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let key = std.path.normalize(root)
-    if cache.walks.lookup(key) is .Some(entries) { return entries.clone() }
-    let in_git = index_cached(mut cache, root)?.is_some()
+    if cache.walks.lookup(key) is .Some(_) { return }
+    let in_git = ensure_index(mut cache, root)?
     let opts = walk.Options.new([root.clone()])
     opts.hidden = true
     // git does not read .ignore/.rgignore
@@ -175,8 +185,7 @@ priv fn root_walk(mut cache: Cache, root: str) -> Vec<Walked> needs { std.sys.Fs
     if !errors.is_empty() {
         fail clot.Error { message: "cannot list the files in $root: ${errors[0]}" }
     }
-    cache.walks.insert(key, out.clone())
-    out
+    cache.walks.insert(key, out)
 }
 
 priv fn sparse_entry(t: Tracked) -> Entry {
@@ -224,16 +233,40 @@ priv fn skipped(rel: str, skip: Vec<str>) -> bool {
     false
 }
 
-/// The index entries under `dir`, those of checked-out submodules included; `.None` outside a
-/// git repository.
-priv fn index_cached(mut cache: Cache, dir: str) -> Option<Vec<Tracked>> needs { std.sys.Fs } fails { clot.Error } {
+/// The index entries under `dir` sorted, from `all` filtered by `prefix`.
+priv fn index_under(all: [Tracked], prefix: str) -> Vec<Tracked> {
+    let out: Vec<Tracked> = []
+    let lo = 0u64
+    let hi = all.len()
+    if prefix.len() > 0 {
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if all[mid].path.cmp(prefix) is .Less { lo = mid + 1 } else { hi = mid }
+        }
+    }
+    let i = lo
+    while i < all.len() {
+        let t = all[i]
+        if prefix.len() > 0 && !t.path.starts_with(prefix) { break }
+        i += 1
+        let path = if prefix.len() == 0 { t.path.clone() } else { t.path[prefix.len()..t.path.len()].clone() }
+        out.push(Tracked { path, mode: t.mode, oid: t.oid.clone(), sparse: t.sparse })
+    }
+    out
+}
+
+/// Fills the cached index entries under `dir`, those of checked-out submodules included;
+/// answers whether `dir` lies in a git repository.
+priv fn ensure_index(mut cache: Cache, dir: str) -> bool needs { std.sys.Fs } fails { clot.Error } {
     let key = std.path.normalize(dir)
-    if cache.indexes.lookup(key) is .Some(entries) { return entries.clone() }
+    if cache.indexes.lookup(key) is .Some(_) { return true }
+    if cache.no_repo.contains(key) { return false }
     let options = git.index.Options.all_with_oids()
     let repo = git.index.resolve(dir) catch {
         std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read the git index for $dir: $path: $kind" },
         e => if e == git.index.Error.NotARepo {
-            return .None
+            cache.no_repo.insert(key)
+            return false
         } else {
             fail clot.Error { message: "cannot read the git index for $dir: $e" }
         },
@@ -267,26 +300,12 @@ priv fn index_cached(mut cache: Cache, dir: str) -> Option<Vec<Tracked>> needs {
             all.push(Tracked { path: path.clone(), mode: l.mode(), oid, sparse })
         }
         all.sort_by { a, b => a.path.cmp(b.path) }
-        cache.repo_indexes.insert(repo.git_dir.clone(), all.clone())
+        cache.repo_indexes.insert(repo.git_dir.clone(), all)
     }
-    let all = cache.repo_indexes.get(repo.git_dir) ?? []
-    let prefix = repo.prefix.clone()
-    let out: Vec<Tracked> = []
-    let lo = 0u64
-    let hi = all.len()
-    if prefix.len() > 0 {
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2
-            if all[mid].path.cmp(prefix) is .Less { lo = mid + 1 } else { hi = mid }
-        }
-    }
-    let i = lo
-    while i < all.len() {
-        let t = all[i]
-        if prefix.len() > 0 && !t.path.starts_with(prefix) { break }
-        i += 1
-        let path = if prefix.len() == 0 { t.path.clone() } else { t.path[prefix.len()..t.path.len()].clone() }
-        out.push(Tracked { path, mode: t.mode, oid: t.oid.clone(), sparse: t.sparse })
+    let out = if cache.repo_indexes.get_view(repo.git_dir) is .Some(all) {
+        index_under(all.view_of(), repo.prefix)
+    } else {
+        []
     }
     let submodules: Vec<str> = []
     for t in out {
@@ -296,12 +315,26 @@ priv fn index_cached(mut cache: Cache, dir: str) -> Option<Vec<Tracked>> needs {
         let full = std.path.join(dir, s)
         // not initialised: an empty directory, nothing a task could read
         if kind_on_disk(std.path.join(full, ".git"))?.is_none() { continue }
-        for t in index_cached(mut cache, full)? ?? [] {
-            out.push(Tracked { path: "$s/${t.path}", mode: t.mode, oid: t.oid.clone(), sparse: t.sparse })
+        if ensure_index(mut cache, full)? {
+            let fkey = std.path.normalize(full)
+            if cache.indexes.get_view(fkey) is .Some(sub) {
+                for t in sub {
+                    out.push(Tracked { path: "$s/${t.path}", mode: t.mode, oid: t.oid.clone(), sparse: t.sparse })
+                }
+            }
         }
     }
-    cache.indexes.insert(key, .Some(out.clone()))
-    .Some(out)
+    cache.indexes.insert(key, out)
+    true
+}
+
+/// The index entries under `dir`, those of checked-out submodules included; `.None` outside a
+/// git repository.
+priv fn index_cached(mut cache: Cache, dir: str) -> Option<Vec<Tracked>> needs { std.sys.Fs } fails { clot.Error } {
+    if !ensure_index(mut cache, dir)? { return .None }
+    let key = std.path.normalize(dir)
+    let .Some(entries) = cache.indexes.get_view(key) else { return .None }
+    .Some(entries.to_owned())
 }
 
 /// What `path` is, without following a symlink; `.None` when it doesn't exist.

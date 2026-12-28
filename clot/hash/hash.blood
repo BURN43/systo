@@ -42,12 +42,24 @@ pub fn task(p: TaskParts) -> str {
     put(mut h, p.global)
     put(mut h, p.env)
     put(mut h, p.external_deps)
-    let fs = p.files.clone()
-    fs.sort_by { a, b => a.path.cmp(b.path) }
-    put_count(mut h, fs.len())
-    for f in fs {
-        put(mut h, f.path)
-        put(mut h, f.hash)
+    let sorted = true
+    for i in 1..p.files.len() {
+        if p.files[i - 1].path.cmp(p.files[i].path) is .Greater { sorted = false }
+    }
+    if sorted {
+        put_count(mut h, p.files.len())
+        for f in p.files {
+            put(mut h, f.path)
+            put(mut h, f.hash)
+        }
+    } else {
+        let fs = p.files.clone()
+        fs.sort_by { a, b => a.path.cmp(b.path) }
+        put_count(mut h, fs.len())
+        for f in fs {
+            put(mut h, f.path)
+            put(mut h, f.hash)
+        }
     }
     let ds = p.deps.clone()
     ds.sort_by { a, b => a.0.cmp(b.0) }
@@ -80,11 +92,12 @@ pub fn file(path: str, file_kind: std.sys.FileKind) -> str needs { std.sys.Fs } 
     let h = std.hash.Blake3.new()
     match file_kind {
         .File => {
-            let data = std.sys.Fs.read(path) catch {
+            let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path)) catch {
                 std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read input $path: $kind" },
             }
             h.update([0x66])
-            h.update(data)
+            h.update(map.view_of())
+            let _ = map.close() ?? ()
         },
         .Symlink => {
             let target = std.sys.Fs.read_link(path) catch {
@@ -224,7 +237,7 @@ pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot
         if !external.contains(n.dir) {
             external.insert(n.dir.clone(), external_deps_part(lock, n.dir))
         }
-        let fs = by_dir.get(key) ?? []
+        let fs: Vec<FileHash> = if by_dir.get_view(key) is .Some(v) { v.to_owned() } else { [] }
         let deps: Vec<(str, str)> = []
         for d in n.deps {
             // `g` is in topological order: dependencies are hashed already
