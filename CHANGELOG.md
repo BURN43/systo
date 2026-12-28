@@ -12,8 +12,10 @@ pre-release.
 - **Cached runs skip restoring outputs that already match.** On a cache hit,
   output files whose size, mode and BLAKE3 content equal the cached manifest
   are left untouched; only missing, different or mode-changed files are
-  written. Entries
-  stored before per-file hashes existed fall back to a full restore.
+  written. A per-task stat state file (`<hash>.stat`) lets a hit skip hashing
+  files whose size, timestamps, inode, device and mode did not change (with a
+  git-style racy-timestamp check). Entries stored before per-file hashes
+  existed fall back to a full restore.
 
 ### Added
 

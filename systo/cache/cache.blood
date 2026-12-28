@@ -76,6 +76,27 @@ priv struct Manifest {
     entries: Vec<Item>,
 }
 
+/// One output file as it was on disk when the state was recorded (its stat tuple).
+@derive(std.Json, std.Show)
+priv struct StatItem {
+    path: str,
+    size: u64,
+    mtime_ns: i64,
+    ctime_ns: i64,
+    inode: u64,
+    dev: u64,
+    mode: u64,
+}
+
+/// `<hash>.stat` next to the entry: lets a hit skip hashing files whose stat tuple did not
+/// change since it was recorded. `recorded_ns` is used for the racy check.
+@derive(std.Json, std.Show)
+priv struct StatFile {
+    version: u64,
+    recorded_ns: i64,
+    files: Vec<StatItem>,
+}
+
 /// Whether the cache has a complete entry for the plan's hash.
 pub fn has(p: Plan) -> bool needs { std.sys.Fs } {
     std.sys.Fs.exists(std.path.join(entry_dir(p), MANIFEST)) ?? false
@@ -86,7 +107,14 @@ pub fn has(p: Plan) -> bool needs { std.sys.Fs } {
 /// `.None` when there is no complete entry. Whatever is in the way of an output (a file, a
 /// symlink, a directory of the other kind) is replaced; other files are left alone, as in
 /// Turborepo. A damaged entry fails: the caller runs the task instead.
-pub fn restore(p: Plan) -> Option<Vec<u8>> needs { std.sys.Fs } fails { systo.Error } {
+pub fn restore(p: Plan) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Clock } fails { systo.Error } {
+    let unused = std.sync.Atomic.new(0u64)
+    restore_traced(p, unused)?
+}
+
+/// Like `restore`; `hashes.fetch_add` is called once for every output file content hash read
+/// (exposed so tests can tell the stat fast path from the hashing path).
+pub fn restore_traced(p: Plan, hashes: std.sync.Atomic<u64>) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Clock } fails { systo.Error } {
     let e = entry_dir(p)
     let mpath = std.path.join(e, MANIFEST)
     let text = std.sys.Fs.read_text(mpath) catch {
@@ -104,6 +132,10 @@ pub fn restore(p: Plan) -> Option<Vec<u8>> needs { std.sys.Fs } fails { systo.Er
     let log = std.sys.Fs.read(std.path.join(e, LOG)) catch {
         std.sys.IoError { kind, path } => fail systo.Error { message: "cannot read $path: $kind" },
     }
+    let sf = read_state(p)
+    let recorded: Map<str, StatItem> = Map.new()
+    for f in sf.files { recorded.insert(f.path.clone(), f.clone()) }
+    let rec_sec = (sf.recorded_ns / 1_000_000_000) * 1_000_000_000
     for i in 0..m.entries.len() {
         let it = m.entries[i].clone()
         let to = std.path.normalize(std.path.join(p.package_dir, it.path))
@@ -120,8 +152,25 @@ pub fn restore(p: Plan) -> Option<Vec<u8>> needs { std.sys.Fs } fails { systo.Er
         if it.kind == "file" && it.hash != "" {
             if kind_of(to)? == .Some(std.sys.FileKind.File) {
                 let st = try std.sys.Fs.lstat(to)
-                if st is .Ok(s) && s.len == it.size && (s.mode.to_u64() & 0o7777) == (it.mode & 0o7777) && (systo.hash.file(to, .File) ?? "") == it.hash {
-                    continue
+                if st is .Ok(s) {
+                    let perm = s.mode.to_u64() & 0o7777
+                    let same = s.len == it.size && perm == (it.mode & 0o7777)
+                    if same {
+                        // git-style fast path: an unchanged stat tuple means unchanged bytes,
+                        // unless the timestamps are in the same second the state was recorded
+                        let fast = match recorded.lookup(it.path.clone()) {
+                            .Some(r) => r.size == s.len && (r.mode & 0o7777) == perm
+                                && r.mtime_ns == s.modified.ns && r.ctime_ns == s.changed.ns
+                                && r.inode == s.inode && r.dev == s.dev
+                                && r.dev != 0 && r.inode != 0 && r.mtime_ns != 0 && r.ctime_ns != 0
+                                && sf.recorded_ns != 0 && sf.version == 1
+                                && r.mtime_ns < rec_sec && r.ctime_ns < rec_sec,
+                            .None => false,
+                        }
+                        if fast { continue }
+                        hashes.fetch_add(1u64, std.sync.Ordering.Relaxed)
+                        if (systo.hash.file(to, .File) ?? "") == it.hash { continue }
+                    }
                 }
             }
         }
@@ -143,7 +192,49 @@ pub fn restore(p: Plan) -> Option<Vec<u8>> needs { std.sys.Fs } fails { systo.Er
     }
     // rewrite the manifest atomically to mark the entry recently used for cache pruning
     std.sys.Fs.write_atomic(mpath, std.bytes.of_str(text)) ?? ()
+    write_state(p, m.entries)
     .Some(log)
+}
+
+priv fn state_path(p: Plan) -> str {
+    std.path.join(p.dir, "${p.hash}.stat")
+}
+
+priv fn read_state(p: Plan) -> StatFile needs { std.sys.Fs } {
+    let empty = StatFile { version: 1, recorded_ns: 0, files: [] }
+    let raw = std.sys.Fs.read_text(state_path(p)) catch {
+        std.sys.IoError { .. } => return empty,
+        std.Malformed { .. } => return empty,
+    }
+    let decoded = try std.json.decode<StatFile>(raw)
+    match decoded {
+        .Ok(sf) => if sf.version == 1 { sf } else { empty },
+        .Err(_) => empty,
+    }
+}
+
+/// Records the stat tuple of every archived output file that is currently on disk.
+priv fn write_state(p: Plan, items: Vec<Item>) needs { std.sys.Fs, std.sys.Clock } {
+    let files: Vec<StatItem> = []
+    for it in items {
+        if it.kind != "file" { continue }
+        let to = std.path.normalize(std.path.join(p.package_dir, it.path))
+        let st = std.sys.Fs.lstat(to) catch {
+            std.sys.IoError { .. } => continue,
+        }
+        if st.kind != std.sys.FileKind.File { continue }
+        files.push(StatItem {
+            path: it.path.clone(),
+            size: st.len,
+            mtime_ns: st.modified.ns,
+            ctime_ns: st.changed.ns,
+            inode: st.inode,
+            dev: st.dev,
+            mode: st.mode.to_u64(),
+        })
+    }
+    let sf = StatFile { version: 1, recorded_ns: std.sys.Clock.wall().ns, files }
+    std.sys.Fs.write_atomic(state_path(p), std.bytes.of_str(std.json.encode(sf))) ?? ()
 }
 
 /// Restores one zstd-compressed file and its permission bits.
@@ -176,16 +267,20 @@ pub fn store(p: Plan, log: Vec<u8>) needs { std.sys.Fs, std.sys.Clock } fails { 
     io(try std.sys.Fs.make_dir_all(p.dir))?
     let tmp = fresh_dir(p.dir, ".tmp-${p.hash}")?
     let r = try fill(tmp, p, entries, log)
-    if r is .Err(e) {
-        discard(tmp)
-        fail e
+    let items = match r {
+        .Ok(items) => items,
+        .Err(e) => {
+            discard(tmp)
+            fail systo.Error { message: e.message.clone() }
+        },
     }
     publish(p, tmp)?
+    write_state(p, items)
     if p.max_bytes is .Some(limit) { let _ = prune(p.dir, limit) }
 }
 
 /// Copies the outputs and writes the log, then the manifest.
-priv fn fill(tmp: str, p: Plan, entries: Vec<systo.inputs.Entry>, log: Vec<u8>) needs { std.sys.Fs } fails { systo.Error } {
+priv fn fill(tmp: str, p: Plan, entries: Vec<systo.inputs.Entry>, log: Vec<u8>) -> Vec<Item> needs { std.sys.Fs } fails { systo.Error } {
     let files = std.path.join(tmp, FILES)
     io(try std.sys.Fs.create_dir(files))?
     let items: Vec<Item> = []
@@ -222,8 +317,9 @@ priv fn fill(tmp: str, p: Plan, entries: Vec<systo.inputs.Entry>, log: Vec<u8>) 
     }
     io(try std.sys.Fs.write(std.path.join(tmp, LOG), log))?
     let version = if p.compress { FORMAT_ZSTD } else { FORMAT_PLAIN }
-    let m = Manifest { version, entries: items }
+    let m = Manifest { version, entries: items.clone() }
     io(try std.sys.Fs.write(std.path.join(tmp, MANIFEST), std.bytes.of_str(std.json.encode(m))))?
+    items
 }
 
 /// Moves the finished entry `tmp` to its place.
