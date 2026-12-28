@@ -113,7 +113,7 @@ test "a second store keeps the first entry, --force replaces it, and no temporar
             assert std.text.from_utf8_lossy(replaced) == "third\n"
             let names: Vec<str> = []
             for e in std.sys.Fs.list("$root/cache") ?? [] { names.push(e.name.clone()) }
-            assert names == ["h2"]
+            assert names == ["h2", "h2.stat"]
         }
         t.close()?
         r?
@@ -324,6 +324,77 @@ test "hit still restores a symlink output" {
             assert restore(p)? is .Some(_)
             assert kind("$root/pkg/dist/link.txt") == .Some(std.sys.FileKind.Symlink)
             assert (std.sys.Fs.read_link("$root/pkg/dist/link.txt") ?? "") == "real.txt"
+        }
+        t.close()?
+        r?
+    }
+}
+
+test "hit takes the stat fast path without hashing once the state is trusted" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-cache")?
+        let root = t.path()
+        let r = try {
+            put("$root/pkg/dist/a.txt", "alpha\n")?
+            put("$root/pkg/dist/b.txt", "beta\n")?
+            let p = plan(root, "fast1", ["dist/**"])
+            store(p, log_of(""))?
+            let st = stat_of("$root/pkg/dist/a.txt")?
+            let sp = "$root/cache/fast1.stat"
+            let sf = std.json.decode<StatFile>(text(sp)?) catch {
+                _ => fail systo.Error { message: "bad state file" },
+            }
+            // a recorded time two seconds after the files makes the state trusted
+            let aged = StatFile { version: sf.version, recorded_ns: st.changed.ns + 2_000_000_000, files: sf.files.clone() }
+            put(sp, std.json.encode(aged))?
+            let h = std.sync.Atomic.new(0u64)
+            assert restore_traced(p, h)? is .Some(_)
+            assert h.load(std.sync.Ordering.Relaxed) == 0
+            assert text("$root/pkg/dist/a.txt")? == "alpha\n"
+        }
+        t.close()?
+        r?
+    }
+}
+
+test "hit hashes a file whose mtime is in the same second as the recorded state" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-cache")?
+        let root = t.path()
+        let r = try {
+            put("$root/pkg/dist/a.txt", "alpha\n")?
+            let p = plan(root, "racy1", ["dist/**"])
+            store(p, log_of(""))?
+            let st = stat_of("$root/pkg/dist/a.txt")?
+            let sp = "$root/cache/racy1.stat"
+            let raw = text(sp)?
+            let sf = std.json.decode<StatFile>(raw) catch {
+                _ => fail systo.Error { message: "bad state file" },
+            }
+            // pretend the state was recorded in the very nanosecond the file was last changed
+            let forged = StatFile { version: sf.version, recorded_ns: st.modified.ns, files: sf.files.clone() }
+            put(sp, std.json.encode(forged))?
+            let h = std.sync.Atomic.new(0u64)
+            assert restore_traced(p, h)? is .Some(_)
+            assert h.load(std.sync.Ordering.Relaxed) > 0
+        }
+        t.close()?
+        r?
+    }
+}
+
+test "hit hashes when its state file is missing" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-cache")?
+        let root = t.path()
+        let r = try {
+            put("$root/pkg/dist/a.txt", "alpha\n")?
+            let p = plan(root, "miss1", ["dist/**"])
+            store(p, log_of(""))?
+            io(try std.sys.Fs.remove("$root/cache/miss1.stat"))?
+            let h = std.sync.Atomic.new(0u64)
+            assert restore_traced(p, h)? is .Some(_)
+            assert h.load(std.sync.Ordering.Relaxed) > 0
         }
         t.close()?
         r?

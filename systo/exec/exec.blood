@@ -358,7 +358,7 @@ priv fn sched_trace(lock: std.sync.Mutex<u8>, id: str, msg: str) needs { std.sys
 
 /// Restores `node` from the cache: answers true when it did (the hit line and the replay are
 /// written as `p.logs` asks). A damaged entry is reported and answered false: the task runs.
-priv fn from_cache(node: systo.graph.TaskNode, p: systo.cache.Plan, prefix: str, lock: std.sync.Mutex<u8>) -> bool needs { std.sys.Stdio, std.sys.Fs } {
+priv fn from_cache(node: systo.graph.TaskNode, p: systo.cache.Plan, prefix: str, lock: std.sync.Mutex<u8>) -> bool needs { std.sys.Stdio, std.sys.Fs, std.sys.Clock } {
     let r = try systo.cache.restore(p)
     match r {
         .Ok(.Some(log)) => {
