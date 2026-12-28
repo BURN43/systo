@@ -12,7 +12,7 @@ function opt(name, fallback) {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : fallback;
 }
-const DATA = opt("--data", path.join(os.homedir(), "Downloads", "clot-testdata"));
+const DATA = opt("--data", path.join(os.homedir(), "Downloads", "hemo-testdata"));
 const RUNS = Number(opt("--runs", "5"));
 const COLD_RUNS = Number(opt("--cold-runs", "3"));
 const REPOS = ["create-t3-turbo", "langfuse", "documenso", "ui", "monorepo-benchmarks", "next.js", "turborepo"];

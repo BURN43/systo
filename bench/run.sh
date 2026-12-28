@@ -4,7 +4,7 @@
 #   sh bench/run.sh
 #
 # Reads public monorepos from a local data directory (default
-# ~/Downloads/clot-testdata, override with HEMO_BENCH_DATA), copies each into bench/.work, and never modifies the
+# ~/Downloads/hemo-testdata, override with HEMO_BENCH_DATA), copies each into bench/.work, and never modifies the
 # originals. Every build and timed run is under `nice -n 19`, one at a time.
 # Needs: blood (version in .blood-version), node, pnpm, hyperfine.
 set -eu
@@ -12,7 +12,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.blood/bin:$PATH"
 
-DATA="${HEMO_BENCH_DATA:-$HOME/Downloads/clot-testdata}"
+DATA="${HEMO_BENCH_DATA:-$HOME/Downloads/hemo-testdata}"
 RUNS="${HEMO_BENCH_RUNS:-5}"
 COLD_RUNS="${HEMO_BENCH_COLD_RUNS:-3}"
 
