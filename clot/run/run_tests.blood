@@ -35,7 +35,7 @@ priv fn stderr_text() -> str needs { std.sys.Stdio.CaptureControl } {
 }
 
 test "clot build runs lib before ui before app with prefixed output" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo built lib")
@@ -54,7 +54,7 @@ test "clot build runs lib before ui before app with prefixed output" {
 }
 
 test "a failing script exits non-zero and its dependents don't run" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib breaks; exit 7")
@@ -71,7 +71,7 @@ test "a failing script exits non-zero and its dependents don't run" {
 }
 
 test "a dependency cycle is reported with its path" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
@@ -88,7 +88,7 @@ test "a dependency cycle is reported with its path" {
 }
 
 test "a Turborepo 1.x turbo.json is refused with a migrate hint" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
@@ -104,7 +104,7 @@ test "a Turborepo 1.x turbo.json is refused with a migrate hint" {
 }
 
 test "--dry=json prints the graph and runs nothing" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib && touch built")
@@ -121,23 +121,60 @@ test "--dry=json prints the graph and runs nothing" {
     }
 }
 
-test "a package turbo.json is reported as not read yet" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+test "a package turbo.json extends the root one" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
-        let r2 = try put("$root/packages/ui/turbo.json", "{ \"extends\": [\"//\"], \"tasks\": {} }")
-        let code = execute(["build", "--dry=json"], root)
+        let r2 = try put("$root/packages/ui/turbo.json", "{ \"$$schema\": \"x\", \"extends\": [\"//\"], \"tasks\": { \"deploy\": { \"dependsOn\": [\"build\"] } } }")
+        let code = execute(["deploy", "--dry=json"], root)
+        let out = stdout_text()
         let err = stderr_text()
         t.close()?
         r?
         r2?
         assert code == 0
-        assert err.contains("packages/ui/turbo.json")
+        assert !err.contains("schema")
+        let doc = std.json.Value.parse(out)?
+        let tasks = doc.get("tasks")?
+        assert tasks.len() == 3
+        assert tasks.at(2)?.get("taskId")?.as_str() == .Some("ui#deploy")
     }
 }
 
-priv fn dry_tasks(root: str, args: Vec<str>) -> Map<str, (str, Vec<str>)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio.CaptureControl } fails { std.json.Bad, NotFound } {
+test "-v prints the turbo.json keys clot ignores" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib")
+        let r2 = try put("$root/packages/ui/turbo.json", "{ \"$$schema\": \"x\", \"extends\": [\"//\"] }")
+        let code = execute(["build", "--dry=json", "-v"], root)
+        let err = stderr_text()
+        t.close()?
+        r?
+        r2?
+        assert code == 0
+        assert err.contains("packages/ui/turbo.json") && err.contains("$$schema")
+    }
+}
+
+test "a package turbo.json without extends is refused naming the file" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib")
+        let r2 = try put("$root/packages/ui/turbo.json", "{ \"tasks\": {} }")
+        let code = execute(["build", "--dry=json"], root)
+        let err = stderr_text()
+        t.close()?
+        r?
+        r2?
+        assert code == 1
+        assert err.contains("packages/ui/turbo.json") && err.contains("extends")
+    }
+}
+
+priv fn dry_tasks(root: str, args: Vec<str>) -> Map<str, (str, Vec<str>)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals, std.sys.Stdio.CaptureControl } fails { std.json.Bad, NotFound } {
     let before = stdout_text()
     let code = execute(args, root)
     let all = stdout_text()
@@ -157,7 +194,7 @@ priv fn dry_tasks(root: str, args: Vec<str>) -> Map<str, (str, Vec<str>)> needs 
 }
 
 test "--dry=json reports inputs and hashes; an edit changes the package's and dependents' hashes" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try {
@@ -191,7 +228,7 @@ test "--dry=json reports inputs and hashes; an edit changes the package's and de
 }
 
 test "--dry=text prints the tasks without running them" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib && touch built")
@@ -209,7 +246,7 @@ test "--dry=text prints the tasks without running them" {
 }
 
 test "--filter scopes the run; a git range filter is refused as not supported yet" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
@@ -225,5 +262,29 @@ test "--filter scopes the run; a git range filter is refused as not supported ye
         assert doc.get("tasks")?.at(1)?.get("taskId")?.as_str() == .Some("ui#build")
         assert code2 == 1
         assert err.contains("clot: --filter=[main...HEAD]: git range filters (`[main...HEAD]`) are not supported yet")
+    }
+}
+
+test "a package turbo.json is an input of that package's tasks; editing it changes their hash" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try {
+            three_packages(root, "echo lib")?
+            put("$root/packages/ui/turbo.json", "{ \"extends\": [\"//\"], \"tasks\": {} }")?
+        }
+        let a: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        let r2 = try put("$root/packages/ui/turbo.json", "{ \"extends\": [\"//\"], \"tasks\": {} }\n")
+        let b: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        t.close()?
+        r?
+        r2?
+        let a = a ?? Map.new()
+        let b = b ?? Map.new()
+        let (ui_a, ui_inputs) = a.get("ui#build")?
+        assert ui_inputs == ["package.json", "turbo.json"]
+        assert b.get("lib#build")?.0 == a.get("lib#build")?.0
+        assert b.get("ui#build")?.0 != ui_a
+        assert b.get("app#build")?.0 != a.get("app#build")?.0
     }
 }

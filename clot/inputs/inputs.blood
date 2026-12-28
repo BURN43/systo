@@ -57,6 +57,23 @@ pub fn list(dir: str, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.
     out
 }
 
+/// `entries` plus the package's `package.json` and `turbo.json` when they exist, even if git
+/// ignores them: Turborepo always hashes both. Sorted by path.
+pub fn with_config_files(dir: str, entries: Vec<Entry>) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
+    let out = entries.clone()
+    for name in ["package.json", "turbo.json"] {
+        let known = false
+        for e in out {
+            if e.path == name { known = true }
+        }
+        if known { continue }
+        let .Some(kind) = kind_on_disk(std.path.join(dir, name))? else { continue }
+        out.push(Entry { path: name.clone(), kind })
+    }
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
 /// True when `rel` lies in one of the `skip` directories.
 priv fn skipped(rel: str, skip: Vec<str>) -> bool {
     for s in skip {

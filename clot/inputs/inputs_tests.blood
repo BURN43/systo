@@ -149,3 +149,21 @@ test "symlinks are listed as symlinks, files as files" {
         }
     }
 }
+
+test "package.json and turbo.json are inputs even when git ignores them" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let root = t.path()
+        let r = try {
+            let _ = git(root, ["init", "-q"])?
+            put("$root/.gitignore", "turbo.json\npackage.json\n")?
+            put("$root/package.json", "{}")?
+            put("$root/turbo.json", "{}")?
+            put("$root/src/a.ts", "a\n")?
+        }
+        let got = try with_config_files(root, list(root, []) ?? [])
+        t.close()?
+        r?
+        assert paths(got?) == [".gitignore", "package.json", "src/a.ts", "turbo.json"]
+    }
+}

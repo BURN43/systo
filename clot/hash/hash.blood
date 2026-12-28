@@ -162,8 +162,9 @@ priv fn external_deps_part(_ws: clot.workspace.Workspace, _n: clot.graph.TaskNod
     ""
 }
 
-/// The default input files of the package in `dir` (relative to the root), hashed. Nested
-/// packages (all packages, for the root package) and `.clot` are left out.
+/// The default input files of the package in `dir` (relative to the root), hashed, always with
+/// its `package.json` and `turbo.json` if they exist. Nested packages (all packages, for the
+/// root package) and `.clot` are left out.
 pub fn package_files(ws: clot.workspace.Workspace, dir: str) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let skip: Vec<str> = [".clot"]
     for p in ws.packages {
@@ -175,5 +176,5 @@ pub fn package_files(ws: clot.workspace.Workspace, dir: str) -> Vec<FileHash> ne
         }
     }
     let abs = clot.workspace.join_rel(ws.root, dir)
-    files(abs, clot.inputs.list(abs, skip)?)?
+    files(abs, clot.inputs.with_config_files(abs, clot.inputs.list(abs, skip)?)?)?
 }
