@@ -7,6 +7,8 @@
 # (`sleep N & sleep N & wait`) and trap SIGTERM, then checks with pgrep that
 #   1. Ctrl-C (SIGINT) to systo: exit 130, every task's trap ran, 0 processes left
 #   2. SIGTERM, SIGHUP, SIGQUIT to systo: exit 143, 129, 131, traps ran, 0 left
+#      (traps are counted per task: npm forwards the signal to its child again,
+#      so on Linux one task's trap can print twice)
 #   3. fail-fast: a failing task stops its running siblings: exit = its code, 0 left
 #   4. --continue: the siblings finish on their own, exit = the failing code
 #   5. a grandchild holding stdout after its task exited does not hang systo, 0 left
@@ -72,7 +74,7 @@ for sig in INT TERM HUP QUIT; do
         rc=$?
         sleep 0.3
         left=$(count "$s")
-        traps=$(grep -c ': got TERM' "$repo/out.log")
+        traps=$(grep ': got TERM' "$repo/out.log" | cut -d: -f1 | sort -u | wc -l | tr -d ' ')
         case $sig in INT) want=130 ;; TERM) want=143 ;; HUP) want=129 ;; QUIT) want=131 ;; esac
         if [ "$rc" = "$want" ] && [ "$left" = 0 ] && [ "$traps" = 4 ]; then
             ok "SIG$sig: exit $rc, $before task processes before, 0 left, 4 traps ran"
@@ -99,7 +101,7 @@ rc=$?
 took=$(($(date +%s) - start))
 sleep 0.3
 left=$(count "$s")
-traps=$(grep -c ': got TERM' "$repo/out.log")
+traps=$(grep ': got TERM' "$repo/out.log" | cut -d: -f1 | sort -u | wc -l | tr -d ' ')
 if [ "$rc" = 5 ] && [ "$left" = 0 ] && [ "$traps" = 2 ] && [ "$took" -lt 10 ]; then
     ok "fail-fast: exit 5 after ${took}s, siblings' traps ran, 0 left"
 else
