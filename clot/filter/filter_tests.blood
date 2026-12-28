@@ -53,10 +53,32 @@ test "selector syntax follows Turborepo's table" {
     assert shape("lib-u.")? == "|lib-u.|-"
 }
 
-test "git ranges and tags are refused as not supported yet" {
-    assert parse_error("[main...HEAD]").contains("not supported yet")
-    assert parse_error("...[HEAD^1]").contains("not supported yet")
-    assert parse_error("web...[main]").contains("not supported yet")
+priv fn range_shape(raw: str) -> str fails { clot.Error } {
+    let s = parse(raw)?
+    let .Some(g) = s.git_range else { return "none" }
+    let flags = ""
+    if g.include_uncommitted { flags.push("u") }
+    if g.merge_base { flags.push("m") }
+    if s.match_dependencies { flags.push("d") }
+    if s.include_dependencies { flags.push(">") }
+    if s.include_dependents { flags.push("<") }
+    if s.exclude_self { flags.push("^") }
+    let to = g.to_ref ?? "-"
+    "${s.name_pattern}|${g.from_ref}|$to|$flags"
+}
+
+// Expected shapes: Turborepo 2.11's target_selector.rs GitRange table.
+test "git ranges parse like Turborepo" {
+    assert range_shape("[main...HEAD]")? == "|main|HEAD|m"
+    assert range_shape("[HEAD^1]")? == "|HEAD^1|-|u"
+    assert range_shape("[main..HEAD]")? == "|main|HEAD|"
+    assert range_shape("web...[main]")? == "web|main|-|ud"
+    assert range_shape("...^[main...HEAD]")? == "|main|HEAD|m<^"
+    assert range_shape("[main...HEAD]...")? == "|main|HEAD|m>"
+    assert parse_error("[]") == "invalid git range selector: "
+    assert parse_error("[main...]") == "invalid git range selector: main..."
+    assert parse_error("[...HEAD]") == "invalid git range selector: ...HEAD"
+    assert parse_error("[main..]") == "invalid git range selector: main.."
     assert parse_error("tag:ci").contains("not supported yet")
     assert parse_error("{}").contains("empty path")
 }
@@ -80,13 +102,13 @@ priv fn basic() -> clot.workspace.Workspace {
     }
 }
 
-priv fn picked(filters: Vec<str>) -> str fails { clot.Error } {
+priv fn picked(filters: Vec<str>) -> str needs { std.sys.Fs } fails { clot.Error } {
     let sels: Vec<Selector> = []
     for f in filters { sels.push(parse(f)?) }
     std.text.join(resolve(basic(), sels)?, " ")
 }
 
-priv fn picked_error(filters: Vec<str>) -> str {
+priv fn picked_error(filters: Vec<str>) -> str needs { std.sys.Fs } {
     match try picked(filters) {
         .Ok(s) => "no error: $s",
         .Err(e) => e.message,
@@ -95,6 +117,7 @@ priv fn picked_error(filters: Vec<str>) -> str {
 
 // Expected scopes: turbo 2.11.17 `--dry=json` on the same workspace (with a root package).
 test "names, globs and the dependency walks" {
+    provide { std.sys.MemFs } {
     assert picked(["lib-ui"])? == "lib-ui"
     assert picked(["lib-*"])? == "lib-core lib-ui"
     assert picked(["*"])? == "// docs lib-core lib-ui web"
@@ -109,9 +132,11 @@ test "names, globs and the dependency walks" {
     assert picked(["...^lib-core"])? == "docs lib-ui web"
     assert picked(["...^web"])? == ""
     assert picked(["//"])? == "//"
+    }
 }
 
 test "exclusions, directories and several filters" {
+    provide { std.sys.MemFs } {
     assert picked(["!docs"])? == "// lib-core lib-ui web"
     assert picked(["!lib-*"])? == "// docs web"
     assert picked(["!docs", "!web"])? == "// lib-core lib-ui"
@@ -143,15 +168,18 @@ test "exclusions, directories and several filters" {
     assert picked([".."])? == ""
     assert picked(["web{./apps/*}"])? == "web"
     assert picked(["...{./packages/lib-core}"])? == "docs lib-core lib-ui web"
+    }
 }
 
 test "unknown exact names and empty selectors are errors" {
+    provide { std.sys.MemFs } {
     assert picked_error(["nope"]) == "No package found with name 'nope' in workspace"
     assert picked_error(["!nope"]) == "No package found with name 'nope' in workspace"
     assert picked_error(["lib-u."]).contains("'lib-u.'")
     assert picked_error(["..."]).contains("must have a reference, directory, or name pattern")
     assert picked_error(["!"]).contains("must have")
     assert picked_error([""]).contains("must have")
+    }
 }
 
 priv fn select_error(filters: Vec<str>) -> str needs { std.sys.Fs } {
@@ -175,7 +203,6 @@ test "directory filters must point at an existing directory" {
         assert std.text.join(select(basic(), ["./apps/*", "!docs"])?, " ") == "web"
         assert std.text.join(select(basic(), ["./**"])?, " ") == "// docs lib-core lib-ui web"
         assert select_error(["./nope/*"]) == "Directory '/r/nope' specified in filter does not exist"
-        assert select_error(["[main...HEAD]"]).contains("not supported yet")
     }
 }
 
@@ -189,4 +216,193 @@ priv fn budget_parse(raw: str) -> bool {
 
 test "filter parse stays allocation-free" {
     assert budget_parse("...^lib-ui") == true
+}
+
+priv fn wfile(path: str, text: str) needs { std.sys.Fs } fails { clot.Error } {
+    let r = try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+    }
+    if r is .Err(std.sys.IoError { kind, .. }) { fail clot.Error { message: "write $path: $kind" } }
+}
+
+priv fn git_run(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { clot.Error } {
+    let cmd = std.sys.command("git")
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = dir.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME=$dir", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid"])
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "git: $kind" },
+        std.sys.Nonzero { output } => fail clot.Error { message: "git ${std.text.join(args, " ")}: ${output.stderr}" },
+    }
+    out.stdout
+}
+
+/// web -> lib-ui -> lib-core <- docs, plus an empty newpkg directory.
+priv fn repo_ws(root: str) -> clot.workspace.Workspace {
+    clot.workspace.Workspace {
+        root: root.clone(),
+        package_manager: .Pnpm,
+        root_package: clot.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [], external_deps: [] },
+        packages: [
+            pkg("docs", "apps/docs", ["lib-core"]),
+            pkg("lib-core", "packages/lib-core", []),
+            pkg("lib-ui", "packages/lib-ui", ["lib-core"]),
+            pkg("newpkg", "apps/newpkg", []),
+            pkg("web", "apps/web", ["lib-ui"]),
+        ],
+    }
+}
+
+priv fn seed_repo(root: str) needs { std.sys.Fs, std.sys.Process } fails { clot.Error } {
+    wfile("$root/README.md", "root\n")?
+    wfile("$root/.gitignore", "ignored.txt\nnode_modules\n")?
+    wfile("$root/apps/docs/src/index.ts", "docs\n")?
+    wfile("$root/apps/web/src/index.ts", "web\n")?
+    wfile("$root/packages/lib-core/src/a.ts", "core\n")?
+    wfile("$root/packages/lib-ui/src/index.ts", "ui\n")?
+    let _ = git_run(root, ["init", "-q", "-b", "main"])?
+    let _ = git_run(root, ["add", "-A"])?
+    let _ = git_run(root, ["commit", "-qm", "init"])?
+    let _ = git_run(root, ["tag", "v1"])?
+}
+
+priv fn picked_at(root: str, filters: Vec<str>) -> str needs { std.sys.Fs } fails { clot.Error } {
+    let sels: Vec<Selector> = []
+    for f in filters { sels.push(parse(f)?) }
+    std.text.join(resolve(repo_ws(root), sels)?, " ")
+}
+
+priv fn err_at(root: str, filters: Vec<str>) -> str needs { std.sys.Fs } {
+    match try picked_at(root, filters) {
+        .Ok(s) => "no error: $s",
+        .Err(e) => e.message,
+    }
+}
+
+priv fn commit_file(root: str, rel: str, text: str, msg: str) needs { std.sys.Fs, std.sys.Process } fails { clot.Error } {
+    wfile("$root/$rel", text)?
+    let _ = git_run(root, ["add", "-A"])?
+    let _ = git_run(root, ["commit", "-qm", msg.clone()])?
+}
+
+// Expected scopes: turbo 2.11.17 `--dry=json` on the same git history.
+test "git range selects packages with changed files, deletions, renames and new packages" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("clot-filter-git")?
+        let root = t.path()
+        let r = try {
+            seed_repo(root)?
+            let _ = git_run(root, ["checkout", "-qb", "feature"])?
+            commit_file(root, "packages/lib-ui/src/index.ts", "ui2\n", "ui")?
+            assert picked_at(root, ["[main...HEAD]"])? == "lib-ui"
+            let _ = git_run(root, ["rm", "-q", "packages/lib-core/src/a.ts"])?
+            let _ = git_run(root, ["commit", "-qm", "delete"])?
+            assert picked_at(root, ["[main...HEAD]"])? == "lib-core lib-ui"
+            let _ = git_run(root, ["mv", "apps/docs/src/index.ts", "packages/lib-ui/src/moved.ts"])?
+            let _ = git_run(root, ["commit", "-qm", "rename"])?
+            assert picked_at(root, ["[main...HEAD]"])? == "docs lib-core lib-ui"
+            wfile("$root/apps/newpkg/package.json", "{\"name\":\"newpkg\"}\n")?
+            wfile("$root/apps/newpkg/src/index.ts", "new\n")?
+            let _ = git_run(root, ["add", "-A"])?
+            let _ = git_run(root, ["commit", "-qm", "newpkg"])?
+            assert picked_at(root, ["[main...HEAD]"])? == "docs lib-core lib-ui newpkg"
+            commit_file(root, "README.md", "root2\n", "root")?
+            assert picked_at(root, ["[main...HEAD]"])? == "// docs lib-core lib-ui newpkg"
+            assert picked_at(root, ["lib-ui[main...HEAD]"])? == "lib-ui"
+            assert picked_at(root, ["newpkg[main...HEAD]"])? == "newpkg"
+            assert picked_at(root, ["lib-ui[main...HEAD]", "!docs"])? == "lib-ui"
+            assert err_at(root, ["nope[main...HEAD]"]) == "No package found with name 'nope' in workspace"
+            ""
+        }
+        t.close()?
+        let _ = r?
+    }
+}
+
+test "a single ref also includes uncommitted changes, not ignored files" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("clot-filter-git")?
+        let root = t.path()
+        let r = try {
+            seed_repo(root)?
+            let _ = git_run(root, ["checkout", "-qb", "feature"])?
+            commit_file(root, "packages/lib-ui/src/index.ts", "ui2\n", "ui")?
+            wfile("$root/packages/lib-core/src/ignored.txt", "ignored\n")?
+            assert picked_at(root, ["[main]"])? == "lib-ui"
+            assert picked_at(root, ["[HEAD^1]"])? == "lib-ui"
+            let _ = git_run(root, ["clean", "-fdxq"])?
+            wfile("$root/apps/web/src/untracked.ts", "untracked\n")?
+            assert picked_at(root, ["[main...HEAD]"])? == "lib-ui"
+            assert picked_at(root, ["[main]"])? == "lib-ui web"
+            assert picked_at(root, ["[HEAD]"])? == "web"
+            wfile("$root/apps/docs/src/index.ts", "docs2\n")?
+            assert picked_at(root, ["[HEAD]"])? == "docs web"
+            assert picked_at(root, ["[main...HEAD]"])? == "lib-ui"
+            wfile("$root/packages/lib-core/src/staged.ts", "staged\n")?
+            let _ = git_run(root, ["add", "packages/lib-core/src/staged.ts"])?
+            assert picked_at(root, ["[HEAD]"])? == "docs lib-core web"
+            ""
+        }
+        t.close()?
+        let _ = r?
+    }
+}
+
+test "three dots start at the merge base, two dots compare the two trees" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("clot-filter-git")?
+        let root = t.path()
+        let r = try {
+            seed_repo(root)?
+            let _ = git_run(root, ["checkout", "-qb", "feature"])?
+            commit_file(root, "packages/lib-ui/src/index.ts", "ui2\n", "ui")?
+            let _ = git_run(root, ["checkout", "-q", "main"])?
+            commit_file(root, "apps/docs/src/index.ts", "docs2\n", "docs")?
+            let _ = git_run(root, ["checkout", "-q", "feature"])?
+            assert picked_at(root, ["[main...HEAD]"])? == "lib-ui"
+            assert picked_at(root, ["[main..HEAD]"])? == "docs lib-ui"
+            assert picked_at(root, ["[v1]"])? == "lib-ui"
+            ""
+        }
+        t.close()?
+        let _ = r?
+    }
+}
+
+test "git range walks dependencies, dependents and match dependencies" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("clot-filter-git")?
+        let root = t.path()
+        let r = try {
+            seed_repo(root)?
+            let _ = git_run(root, ["checkout", "-qb", "feature"])?
+            commit_file(root, "packages/lib-ui/src/index.ts", "ui2\n", "ui")?
+            assert picked_at(root, ["...[main...HEAD]"])? == "lib-ui web"
+            assert picked_at(root, ["[main...HEAD]..."])? == "lib-core lib-ui"
+            assert picked_at(root, ["web...[main...HEAD]"])? == "web"
+            assert picked_at(root, ["docs...[main...HEAD]"])? == ""
+            assert picked_at(root, ["![main...HEAD]"])? == "// docs lib-core newpkg web"
+            ""
+        }
+        t.close()?
+        let _ = r?
+    }
+}
+
+test "git range errors match Turborepo: invalid refs and no repository" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("clot-filter-git")?
+        let root = t.path()
+        let r = try {
+            assert err_at(root, ["[main...HEAD]"]).contains("is not part of a Git repository. Git is required for operations based on source control")
+            seed_repo(root)?
+            assert err_at(root, ["[nope...HEAD]"]).contains("Unable to query SCM: Git error:")
+            assert err_at(root, ["[main...nope]"]).contains("Unable to query SCM: Git error:")
+            assert err_at(root, ["[nope]"]).contains("Unable to query SCM: Git error:")
+            ""
+        }
+        t.close()?
+        let _ = r?
+    }
 }
