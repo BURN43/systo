@@ -53,58 +53,71 @@ sha256_of() {
 }
 
 fetch() { # fetch URL FILE
-  if command -v curl >/dev/null 2>&1; then curl -fsSL --proto '=https,file' -o "$2" "$1"
-  elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"
+  case "$1" in
+    https://* | file://*) ;;
+    *) die "refusing to download over an insecure URL: $1" ;;
+  esac
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --proto '=https,file' -o "$2" "$1"
+  elif command -v wget >/dev/null 2>&1; then
+    case "$1" in
+      https://*) wget --https-only -q -O "$2" "$1" ;;
+      *) die "wget cannot fetch $1; need curl for local file:// installs" ;;
+    esac
   else die "need curl or wget"; fi
 }
 
-version=""
-prefix="${HOME:?HOME is not set}/.local"
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --version) [ $# -ge 2 ] || die "--version needs a value"; version="$2"; shift 2 ;;
-    --version=*) version="${1#*=}"; shift ;;
-    --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; prefix="$2"; shift 2 ;;
-    --prefix=*) prefix="${1#*=}"; shift ;;
-    -h | --help) usage; exit 0 ;;
-    *) die "unknown option: $1 (see --help)" ;;
+main() {
+  version=""
+  prefix="${HOME:?HOME is not set}/.local"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --version) [ $# -ge 2 ] || die "--version needs a value"; version="$2"; shift 2 ;;
+      --version=*) version="${1#*=}"; shift ;;
+      --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; prefix="$2"; shift 2 ;;
+      --prefix=*) prefix="${1#*=}"; shift ;;
+      -h | --help) usage; exit 0 ;;
+      *) die "unknown option: $1 (see --help)" ;;
+    esac
+  done
+
+  target="$(detect_target)" ||
+    die "unsupported platform: ${CLOT_UNAME_S:-$(uname -s)}/${CLOT_UNAME_M:-$(uname -m)} (prebuilt: macOS arm64, Linux x86-64, Linux arm64)"
+  asset="clot-$target"
+
+  if [ -n "${CLOT_INSTALL_BASE_URL:-}" ]; then
+    base="$CLOT_INSTALL_BASE_URL"
+  elif [ -n "$version" ]; then
+    base="https://github.com/$REPO/releases/download/$version"
+  else
+    base="https://github.com/$REPO/releases/latest/download"
+  fi
+
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/clot-install.XXXXXX")"
+  trap 'rm -rf "$tmp"' EXIT INT TERM
+
+  say "downloading $asset from $base"
+  fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "could not download $base/SHA256SUMS"
+  fetch "$base/$asset" "$tmp/$asset" || die "could not download $base/$asset"
+
+  expected="$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA256SUMS")"
+  [ -n "$expected" ] || die "no checksum for $asset in SHA256SUMS"
+  actual="$(sha256_of "$tmp/$asset")"
+  [ "$expected" = "$actual" ] || die "checksum mismatch for $asset: expected $expected, got $actual"
+  say "sha256 ok ($actual)"
+
+  bindir="$prefix/bin"
+  mkdir -p "$bindir"
+  chmod 755 "$tmp/$asset"
+  # Copy next to the destination, then rename: an existing clot is replaced atomically or not at all.
+  cp "$tmp/$asset" "$bindir/.clot.tmp.$$"
+  mv -f "$bindir/.clot.tmp.$$" "$bindir/clot"
+  say "installed $bindir/clot"
+
+  case ":${PATH:-}:" in
+    *":$bindir:"*) ;;
+    *) say "note: $bindir is not on your PATH; add it, e.g.: export PATH=\"$bindir:\$PATH\"" ;;
   esac
-done
+}
 
-target="$(detect_target)" ||
-  die "unsupported platform: ${CLOT_UNAME_S:-$(uname -s)}/${CLOT_UNAME_M:-$(uname -m)} (prebuilt: macOS arm64, Linux x86-64, Linux arm64)"
-asset="clot-$target"
-
-if [ -n "${CLOT_INSTALL_BASE_URL:-}" ]; then
-  base="$CLOT_INSTALL_BASE_URL"
-elif [ -n "$version" ]; then
-  base="https://github.com/$REPO/releases/download/$version"
-else
-  base="https://github.com/$REPO/releases/latest/download"
-fi
-
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/clot-install.XXXXXX")"
-trap 'rm -rf "$tmp"' EXIT INT TERM
-
-say "downloading $asset from $base"
-fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "could not download $base/SHA256SUMS"
-fetch "$base/$asset" "$tmp/$asset" || die "could not download $base/$asset"
-
-expected="$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA256SUMS")"
-[ -n "$expected" ] || die "no checksum for $asset in SHA256SUMS"
-actual="$(sha256_of "$tmp/$asset")"
-[ "$expected" = "$actual" ] || die "checksum mismatch for $asset: expected $expected, got $actual"
-say "sha256 ok ($actual)"
-
-bindir="$prefix/bin"
-mkdir -p "$bindir"
-chmod 755 "$tmp/$asset"
-# Copy next to the destination, then rename: an existing clot is replaced atomically or not at all.
-cp "$tmp/$asset" "$bindir/.clot.tmp.$$"
-mv -f "$bindir/.clot.tmp.$$" "$bindir/clot"
-say "installed $bindir/clot"
-
-case ":${PATH:-}:" in
-  *":$bindir:"*) ;;
-  *) say "note: $bindir is not on your PATH; add it, e.g.: export PATH=\"$bindir:\$PATH\"" ;;
-esac
+main "$@"

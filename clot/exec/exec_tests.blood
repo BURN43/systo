@@ -258,6 +258,9 @@ test "exit code: the largest failing code, 1 when unknown, 128 + signal when int
     assert exit_code_of(Report { results: [res(.Failed, .Some(2)), res(.Failed, .Some(7)), res(.Cancelled, .Some(143))], interrupted: .None }) == 7
     assert exit_code_of(Report { results: [res(.Failed, .None)], interrupted: .None }) == 1
     assert exit_code_of(Report { results: [res(.Failed, .Some(2))], interrupted: .Some(std.sys.Signal.Term) }) == 143
+    assert exit_code_of(Report { results: [], interrupted: .Some(std.sys.Signal.Hup) }) == 129
+    assert exit_code_of(Report { results: [], interrupted: .Some(std.sys.Signal.Quit) }) == 131
+    assert exit_code_of(Report { results: [], interrupted: .None, broken_pipe: true }) == 141
 }
 
 /// A cache plan for a task of the root package in `root` storing `dist/**` under `hash`.

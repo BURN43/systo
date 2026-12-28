@@ -82,6 +82,13 @@ test "a package without the script stays in the graph as a no-op" {
     assert g.nodes[0].script == .Some("echo build")
 }
 
+test "an empty script is no script, as in Turborepo" {
+    let p = pkg("app", [], [])
+    p.scripts.insert("build", "")
+    let g = build(ws([p]), turbo("{ \"tasks\": { \"build\": {} } }")?, ["build"])?
+    assert g.nodes[0].script.is_none()
+}
+
 test "a cycle is reported with its path" {
     let w = ws([pkg("a", ["build"], ["b"]), pkg("b", ["build"], ["c"]), pkg("c", ["build"], ["a"])])
     let msg = graph_error(w, turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] } } }")?, ["build"])

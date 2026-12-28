@@ -14,7 +14,7 @@ namespace clot.inputs
 pub fn select(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let globs = inputs ?? []
     if globs.is_empty() {
-        return with_config_files(dir, list(dir, skip)?)?
+        return with_config_files(dir, list(root, dir, skip)?)?
     }
     let includes: Vec<str> = []
     let excludes: Vec<str> = []
@@ -30,12 +30,15 @@ pub fn select(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>) -> 
     }
     let never = std.path.join(root, ".clot")
     if !with_default {
-        return with_config_files(dir, walk_globs(dir, includes, excludes, never, true)?)?
+        let out = walk_globs(dir, includes, excludes, never, true)?
+        for e in sparse_matches(root, dir, includes, excludes)? { out.push(e.clone()) }
+        return with_config_files(dir, out)?
     }
-    let found = with_config_files(dir, list(dir, skip)?)?
+    let found = with_config_files(dir, list(root, dir, skip)?)?
     for e in walk_globs(dir, includes, [], never, true)? {
         found.push(e.clone())
     }
+    for e in sparse_matches(root, dir, includes, [])? { found.push(e.clone()) }
     let out: Vec<Entry> = []
     let seen: Set<str> = Set.new()
     for e in found {
@@ -43,6 +46,20 @@ pub fn select(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>) -> 
         if seen.insert(e.path.clone()) { out.push(e.clone()) }
     }
     out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
+/// What `walk_globs` can't see: the sparse-checkout files of the repository that `includes`
+/// match and `excludes` don't, relative to `dir`.
+priv fn sparse_matches(root: str, dir: str, includes: Vec<str>, excludes: Vec<str>) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
+    let out: Vec<Entry> = []
+    if includes.is_empty() { return out }
+    for e in sparse(root)? {
+        let rel = std.path.relative(dir, std.path.join(root, e.path))
+        if matching(includes, rel, false, true) && !matches_any(excludes, rel, true) {
+            out.push(Entry { path: rel, kind: e.kind, index: e.index.clone() })
+        }
+    }
     out
 }
 
@@ -63,7 +80,12 @@ priv fn pattern(root: str, dir: str, raw: str, field: str) -> str fails { clot.E
     if std.path.is_abs(g) {
         fail clot.Error { message: "`$field` cannot contain an absolute path: $raw" }
     }
-    std.path.relative(dir, std.path.normalize(std.path.join(dir, g)))
+    let abs = std.path.normalize(std.path.join(dir, g))
+    // outputs are copied into the cache and written back, so they must stay in the repository
+    if field == "outputs" && abs != root && !abs.starts_with("$root/") {
+        fail clot.Error { message: "`outputs` glob leaves the repository: $raw" }
+    }
+    std.path.relative(dir, abs)
 }
 
 /// Whether `path` (relative to the package) matches one of `globs`. With `below`, also when it
@@ -196,7 +218,8 @@ pub fn add_tracked_outputs(root: str, dir: str, outputs: Vec<str>, entries: Vec<
     let out = entries.clone()
     let seen: Set<str> = Set.new()
     for e in out { seen.insert(e.path.clone()) }
-    for p in tracked(dir)? {
+    for t in index(dir)? ?? [] {
+        let p = t.path.clone()
         if seen.contains(p) { continue }
         if !matching(includes, p, false, true) || matches_any(excludes, p, true) { continue }
         let full = std.path.join(dir, p)

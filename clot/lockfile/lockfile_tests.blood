@@ -202,10 +202,14 @@ test "load: pnpm and npm are parsed, yarn and bun hashed whole, none is no lockf
             let npm = load(root, .Npm)?
             put("$root/package-lock.json", "{ \"lockfileVersion\": 1, \"dependencies\": {} }")?
             let npm_v1 = load(root, .Npm)?
-            (pnpm, yarn, yarn_spaced, bun, npm, npm_v1)
+            put("$root/npm-shrinkwrap.json", NPM)?
+            let shrink = load(root, .Npm)?
+            (pnpm, yarn, yarn_spaced, bun, npm, npm_v1, shrink)
         }
         t.close()?
-        let (pnpm, yarn, yarn_spaced, bun, npm, npm_v1) = r?
+        let (pnpm, yarn, yarn_spaced, bun, npm, npm_v1, shrink) = r?
+        // npm prefers npm-shrinkwrap.json over package-lock.json
+        assert shrink.parsed && shrink.path == "npm-shrinkwrap.json"
         assert pnpm.parsed && pnpm.path == "pnpm-lock.yaml" && pnpm.closure("") == ["typescript@5.4.0"]
         assert !yarn.parsed && yarn.path == "yarn.lock" && yarn.whole != ""
         // documented: any byte change of a yarn or bun lockfile misses every task

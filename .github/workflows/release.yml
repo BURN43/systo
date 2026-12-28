@@ -27,6 +27,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Pinned checksum of https://blood-lang.org/install.sh.
+  BLOOD_INSTALL_SHA256: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
   # The `blood build` entry for the clot executable, run from the repository root.
   CLOT_ENTRY: clot.main
   # Arguments for the smoke run of each binary; its output must not be empty.
@@ -73,10 +75,16 @@ jobs:
           - { os: ubuntu-24.04-arm, target: linux-arm64, triple: aarch64-unknown-linux-musl }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install Blood (pinned)
         run: |
           curl -fsSL https://blood-lang.org/install.sh -o /tmp/blood-install.sh
+          if command -v sha256sum >/dev/null 2>&1; then
+            got="$(sha256sum /tmp/blood-install.sh | cut -d' ' -f1)"
+          else
+            got="$(shasum -a 256 /tmp/blood-install.sh | cut -d' ' -f1)"
+          fi
+          [ "$got" = "$BLOOD_INSTALL_SHA256" ] || { echo "::error::blood install.sh sha256 mismatch: $got"; exit 1; }
           BLOOD_VERSION="$(cat .blood-version)" sh /tmp/blood-install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Install musl and clang
@@ -123,7 +131,7 @@ jobs:
           out="$("$b" $CLOT_SMOKE_ARGS)"
           printf '%s\n' "$out"
           [ -n "$out" ]
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: clot-${{ matrix.target }}
           path: dist/clot-${{ matrix.target }}
@@ -133,10 +141,10 @@ jobs:
     needs: [plan, build]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { pattern: clot-*, path: release, merge-multiple: true }
       - name: Checksums
         working-directory: release
@@ -154,9 +162,9 @@ jobs:
         run: |
           node npm/scripts/stage.mjs --version "$VERSION" --dist release --out npm-stage
           for d in npm-stage/*/; do (cd "$d" && npm pack --dry-run); done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: release, path: release, if-no-files-found: error }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: { name: npm-stage, path: npm-stage, if-no-files-found: error }
 
   verify:
@@ -171,10 +179,10 @@ jobs:
           - { os: ubuntu-24.04-arm, target: linux-arm64 }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: release, path: release }
       - name: install.sh from the release files
         run: |
@@ -196,11 +204,11 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24, registry-url: "https://registry.npmjs.org" }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: release, path: release }
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: npm-stage, path: npm-stage }
       - name: Verify checksums again
         working-directory: release

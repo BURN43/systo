@@ -32,6 +32,9 @@ priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Std
 priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { clot.Error } {
     let root = clot.workspace.find_root(cwd)?
     let ws = clot.workspace.load(root)?
+    if !clot.inputs.in_git_repo(root)? {
+        std.sys.Stdio.eprintln("clot: warning: not a git repository: inputs are the files on disk not matched by .gitignore")
+    }
     let turbo = load_turbo(root, ws, opts.verbosity)?
     // the cache layer stores under this directory (relative to `root` unless absolute)
     let cache_dir = clot.config.cache_dir(opts.cache_dir, turbo)

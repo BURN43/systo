@@ -6,11 +6,13 @@
 # Builds a throwaway npm workspace in a temp dir whose `dev` tasks start grandchildren
 # (`sleep N & sleep N & wait`) and trap SIGTERM, then checks with pgrep that
 #   1. Ctrl-C (SIGINT) to clot: exit 130, every task's trap ran, 0 processes left
-#   2. SIGTERM to clot: exit 143, 0 processes left
+#   2. SIGTERM, SIGHUP, SIGQUIT to clot: exit 143, 129, 131, traps ran, 0 left
 #   3. fail-fast: a failing task stops its running siblings: exit = its code, 0 left
 #   4. --continue: the siblings finish on their own, exit = the failing code
 #   5. a grandchild holding stdout after its task exited does not hang clot, 0 left
 #   6. --concurrency=2 runs at most 2 tasks at once
+#   7. a reader that closes clot's stdout stops the run: exit 141, traps ran, 0 left
+#   8. a slow reader gets every line of a task that already exited
 # Exits 0 when all pass, 1 otherwise.
 set -u
 
@@ -46,7 +48,9 @@ count() { pgrep -f "$1" | wc -l | tr -d ' '; }
 # wait_for <file> <pattern> <n> [<seconds>]: until <file> has <n> lines matching <pattern>
 wait_for() {
     i=0
-    while [ "$(grep -c "$2" "$1" 2>/dev/null || true)" -lt "$3" ]; do
+    while :; do
+        n=$(grep -c "$2" "$1" 2>/dev/null || true)
+        [ "${n:-0}" -ge "$3" ] && return 0
         i=$((i + 1))
         [ $i -gt $((${4:-15} * 10)) ] && return 1
         sleep 0.1
@@ -54,7 +58,7 @@ wait_for() {
 }
 
 # --- 1 + 2: a signal to clot stops every task gracefully -------------------------------------
-for sig in INT TERM; do
+for sig in INT TERM HUP QUIT; do
     s="sleep 7${tag}1"
     repo=$tmp/sig-$sig
     long="trap 'echo got TERM; exit 143' TERM; echo up; $s & $s & wait"
@@ -69,8 +73,7 @@ for sig in INT TERM; do
         sleep 0.3
         left=$(count "$s")
         traps=$(grep -c ': got TERM' "$repo/out.log")
-        want=130
-        [ "$sig" = TERM ] && want=143
+        case $sig in INT) want=130 ;; TERM) want=143 ;; HUP) want=129 ;; QUIT) want=131 ;; esac
         if [ "$rc" = "$want" ] && [ "$left" = 0 ] && [ "$traps" = 4 ]; then
             ok "SIG$sig: exit $rc, $before task processes before, 0 left, 4 traps ran"
         else
@@ -145,6 +148,50 @@ if [ "$rc" = 0 ] && [ "$peak" -le 2 ]; then
     ok "--concurrency=2: at most $peak tasks at once"
 else
     bad "--concurrency=2: exit $rc, peak $peak"
+fi
+
+# --- 7: the reader of clot's stdout goes away --------------------------------------------------
+s="sleep 7${tag}7"
+repo=$tmp/pipe
+long="trap 'touch trapped; exit 143' TERM; $s & while :; do echo up; sleep 0.1; done"
+workspace "$repo" "a:$long" "b:$long"
+(
+    cd "$repo" || exit
+    "$clot" run dev 2>err.log
+    echo $? >rc
+) | { IFS= read -r _; sleep 1; } >/dev/null &
+if wait_for "$repo/rc" . 1; then
+    rc=$(cat "$repo/rc")
+    sleep 0.3
+    left=$(count "$s")
+    traps=$(ls "$repo"/packages/*/trapped 2>/dev/null | wc -l | tr -d ' ')
+    if [ "$rc" = 141 ] && [ "$left" = 0 ] && [ "$traps" = 2 ]; then
+        ok "broken stdout: exit 141, traps ran, 0 left"
+    else
+        bad "broken stdout: exit $rc (want 141), $left left, $traps of 2 traps ran"
+        cat "$repo/err.log"
+    fi
+else
+    bad "broken stdout: clot did not stop"
+    pkill -f "$clot run dev" 2>/dev/null
+fi
+pkill -f "$s" 2>/dev/null
+
+# --- 8: a slow reader loses nothing ------------------------------------------------------------
+repo=$tmp/slow
+workspace "$repo" "a:seq 1 30000"
+(cd "$repo" && "$clot" run dev 2>err.log) | node -e '
+    const fs = require("fs"), buf = Buffer.alloc(4096), nap = new Int32Array(new SharedArrayBuffer(4));
+    for (let n; ; Atomics.wait(nap, 0, 0, 20)) {
+        try { n = fs.readSync(0, buf); } catch (e) { if (e.code === "EAGAIN") continue; throw e; }
+        if (n === 0) break;
+        fs.writeSync(1, buf.subarray(0, n));
+    }' >"$repo/out.log"
+lines=$(grep -c '^a:dev: [0-9][0-9]*$' "$repo/out.log")
+if [ "$lines" = 30000 ]; then
+    ok "slow reader: all 30000 lines"
+else
+    bad "slow reader: $lines of 30000 lines"
 fi
 
 [ "$fails" = 0 ] && echo "all stop checks passed" || echo "$fails stop check(s) failed"

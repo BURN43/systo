@@ -274,3 +274,13 @@ test "outputs never include .clot" {
         assert !non_dirs(built(["$$TURBO_ROOT$$/**"])?).contains("../../.clot/runs/r.json")
     }
 }
+
+test "outputs resolving above the repository root are refused; `../` inside it is fine" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        for g in ["../../../x/**", "$$TURBO_ROOT$$/../**", "dist/../../../../x"] {
+            let r = try outputs("/r", "/r/packages/lib-ui", [g.clone()])
+            assert r is .Err(clot.Error { message }) && message.contains("leaves the repository")
+        }
+        assert non_dirs(built(["../../shared-out/**"])?).contains("../../shared-out/x.txt")
+    }
+}

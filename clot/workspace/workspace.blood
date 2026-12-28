@@ -144,7 +144,7 @@ pub fn detect_package_manager(root: str, m: Manifest) -> PackageManager needs { 
         fail clot.Error { message: "$root/package.json: unknown packageManager \"$field\"" }
     }
     if exists(join_rel(root, "pnpm-lock.yaml"))? { return .Pnpm }
-    if exists(join_rel(root, "package-lock.json"))? { return .Npm }
+    if exists(join_rel(root, "package-lock.json"))? || exists(join_rel(root, "npm-shrinkwrap.json"))? { return .Npm }
     if exists(join_rel(root, "yarn.lock"))? { return .Yarn }
     if exists(join_rel(root, "bun.lock"))? || exists(join_rel(root, "bun.lockb"))? { return .Bun }
     if exists(join_rel(root, "pnpm-workspace.yaml"))? { return .Pnpm }
