@@ -535,6 +535,10 @@ pub const LOCAL_DEP_LIMIT: u64 = 128 * 1024 * 1024
 pub fn local_deps_part(root: str, dir: str) -> str needs { std.sys.Fs } fails { systo.Error } {
     let package_abs = if dir == "" { root.clone() } else { std.path.join(root, dir) }
     let manifest_path = std.path.join(package_abs, "package.json")
+    let has_manifest = std.sys.Fs.exists(manifest_path.clone()) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $manifest_path: $kind" },
+    }
+    if !has_manifest { return "" }
     let manifest = systo.workspace.read_manifest(manifest_path)?
     let h = std.hash.Blake3.new()
     let any = false
@@ -549,7 +553,7 @@ pub fn local_deps_part(root: str, dir: str) -> str needs { std.sys.Fs } fails { 
         }
         let files: Vec<(str, str)> = []
         let total = 0u64
-        local_walk(target.clone(), "", kind, name.clone(), spec.clone(), dir.clone(), mut files, mut total)?
+        local_walk(target.clone(), "", kind, name, spec, dir, mut files, mut total)?
         put(mut h, name)
         put(mut h, spec)
         put_count(mut h, files.len())
@@ -573,7 +577,7 @@ priv fn local_walk(abs: str, rel: str, kind: std.sys.FileKind, name: str, spec: 
                 let child_rel = if rel == "" { e.name.clone() } else { "$rel/${e.name}" }
                 let child_abs = std.path.join(abs, e.name)
                 let .Some(ck) = kind_on_disk_hash(child_abs.clone())? else { continue }
-                local_walk(child_abs, child_rel.clone(), ck, name.clone(), spec.clone(), pkg_dir.clone(), mut files, mut total)?
+                local_walk(child_abs, child_rel.clone(), ck, name, spec, pkg_dir, mut files, mut total)?
             }
         },
         .File => {

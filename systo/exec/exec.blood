@@ -334,8 +334,10 @@ priv fn run_one(node: systo.graph.TaskNode, opts: Options, env: Option<Vec<str>>
 
 /// Whether the task's inputs differ now from the files hashed before it ran.
 priv fn inputs_changed(p: systo.cache.Plan) -> bool needs { std.sys.Fs } {
-    let now = systo.hash.recheck_inputs(p.root, p.package_dir, p.inputs.clone(), p.output_spec.clone(), p.config_file.clone(), p.pre_files.clone()) catch {
-        _ => return true,
+    let checked = try systo.hash.recheck_inputs(p.root, p.package_dir, p.inputs.clone(), p.output_spec.clone(), p.config_file.clone(), p.pre_files.clone())
+    let now = match checked {
+        .Ok(files) => files,
+        .Err(_) => return true,
     }
     if now.len() != p.pre_files.len() { return true }
     let a = p.pre_files.clone()

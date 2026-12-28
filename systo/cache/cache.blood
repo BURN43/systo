@@ -191,13 +191,13 @@ pub fn restore_traced(p: Plan, hashes: std.sync.Atomic<u64>) -> Option<Vec<u8>> 
         if it.kind == "file" {
             let from = std.path.join(std.path.join(e, FILES), "$i")
             if m.version == FORMAT_ZSTD {
-                let r = try restore_compressed(from, tmp.clone(), it.size, it.mode, mpath)
+                let r = try restore_compressed(from, tmp, it.size, it.mode, mpath)
                 if r is .Err(err) {
                     std.sys.Fs.remove(tmp) ?? ()
                     fail systo.Error { message: err.message.clone() }
                 }
             } else {
-                let r = try std.sys.Fs.copy_file(from, tmp.clone())
+                let r = try std.sys.Fs.copy_file(from, tmp)
                 if r is .Err(std.sys.IoError { kind, path }) {
                     std.sys.Fs.remove(tmp) ?? ()
                     fail systo.Error { message: "cannot restore $to from $path: $kind" }
