@@ -6,17 +6,17 @@
     "env-declared": "no input hashing or cache yet (T4, T5); env hashing (T7)",
     "env-undeclared": "no input hashing or cache yet (T4, T5); strict env (T7)",
     "failing-task": "no input hashing or cache yet (T4, T5)",
-    "filter": "--filter not supported yet (T10)",
+    "filter": "no input hashing or cache yet (T4, T5); task selection already matches",
     "global-deps": "no input hashing or cache yet (T4, T5); global hash (T8)",
     "inputs-excluded": "no input hashing or cache yet (T4, T5); inputs globs (T6)",
     "inputs-options": "no input hashing or cache yet (T4, T5); inputs globs (T6)",
     "lockfile-change": "no input hashing or cache yet (T4, T5); lockfile closure (T8)",
     "no-script-gap": "no input hashing or cache yet (T4, T5)",
     "npm-lockfile-change": "no input hashing or cache yet (T4, T5); lockfile closure (T8)",
-    "npm-workspace": "no cache yet (T4, T5); --filter (T10)",
+    "npm-workspace": "no input hashing or cache yet (T4, T5)",
     "outputs-env-options": "--force not supported yet (T5); outputs globs (T6); env (T7)",
     "outputs-restored": "no input hashing or cache yet (T4, T5)",
-    "package-extends": "package turbo.json extends (T9); --filter (T10)",
+    "package-extends": "no input hashing or cache yet (T4, T5)",
     "second-run-cached": "no input hashing or cache yet (T4, T5)"
   }
 }
