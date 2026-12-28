@@ -35,7 +35,7 @@ priv fn stderr_text() -> str needs { std.sys.Stdio.CaptureControl } {
 }
 
 test "clot build runs lib before ui before app with prefixed output" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo built lib")
@@ -54,7 +54,7 @@ test "clot build runs lib before ui before app with prefixed output" {
 }
 
 test "a failing script exits non-zero and its dependents don't run" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib breaks; exit 7")
@@ -71,7 +71,7 @@ test "a failing script exits non-zero and its dependents don't run" {
 }
 
 test "a dependency cycle is reported with its path" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
@@ -88,7 +88,7 @@ test "a dependency cycle is reported with its path" {
 }
 
 test "a Turborepo 1.x turbo.json is refused with a migrate hint" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
@@ -104,7 +104,7 @@ test "a Turborepo 1.x turbo.json is refused with a migrate hint" {
 }
 
 test "--dry=json prints the graph and runs nothing" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib && touch built")
@@ -122,7 +122,7 @@ test "--dry=json prints the graph and runs nothing" {
 }
 
 test "a package turbo.json is reported as not read yet" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
@@ -138,7 +138,7 @@ test "a package turbo.json is reported as not read yet" {
 }
 
 test "--filter scopes the run; a git range filter is refused as not supported yet" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
