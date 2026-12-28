@@ -125,22 +125,3 @@ test "glob matching: literals, *, ? and ** behave as documented" {
         }
     }
 }
-
-priv fn prop_pkg(name: str, dir: str, deps: Vec<str>) -> clot.workspace.Package {
-    clot.workspace.Package { name: name.clone(), dir: dir.clone(), scripts: Map.new(), deps: deps.clone(), external_deps: [] }
-}
-
-/// The parity prop_fixture's shape: web -> lib-ui -> lib-core <- docs.
-priv fn prop_fixture() -> clot.workspace.Workspace {
-    clot.workspace.Workspace {
-        root: "/r",
-        package_manager: .Pnpm,
-        root_package: clot.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [], external_deps: [] },
-        packages: [
-            prop_pkg("docs", "apps/docs", ["lib-core"]),
-            prop_pkg("lib-core", "packages/lib-core", []),
-            prop_pkg("lib-ui", "packages/lib-ui", ["lib-core"]),
-            prop_pkg("web", "apps/web", ["lib-ui"]),
-        ],
-    }
-}

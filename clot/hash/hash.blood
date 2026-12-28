@@ -112,12 +112,6 @@ pub fn file(path: str, file_kind: std.sys.FileKind) -> str needs { std.sys.Fs } 
     std.enc.hex_32(h.finish())
 }
 
-/// Hashes `entries` (relative to the directory `dir`); same order as `entries`.
-priv fn files(dir: str, entries: Vec<clot.inputs.Entry>) -> Vec<FileHash> needs { std.sys.Fs, std.tasks.Tasks } fails { clot.Error } {
-    let cache: Map<str, str> = Map.new()
-    files_cached(dir, entries, mut cache)?
-}
-
 priv fn file_cache_key(path: str, file_kind: std.sys.FileKind) -> str {
     let tag = match file_kind {
         .File => "f",
@@ -265,12 +259,6 @@ pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot
 /// - how the lockfile was read: a yarn or bun lockfile by the hash of its bytes (any change
 ///   misses every task); without a lockfile, the root `package.json` as a whole, like Turborepo.
 /// Editing the root `turbo.json` changes nothing here: task definitions are hashed per task.
-priv fn global_part(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, lock: clot.lockfile.Lockfile) -> str needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
-    let cache: Map<str, str> = Map.new()
-    let icache = clot.inputs.Cache.new()
-    global_part_cached(ws, turbo, lock, mut cache, mut icache)?
-}
-
 priv fn global_part_cached(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, lock: clot.lockfile.Lockfile, mut cache: Map<str, str>, mut icache: clot.inputs.Cache) -> str needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
     let h = std.hash.Blake3.new()
     put(mut h, "clot-global-v2")
@@ -345,11 +333,6 @@ priv fn root_engines(path: str) -> str needs { std.sys.Fs } fails { clot.Error }
 /// Turborepo selects them: `!` patterns exclude; a pattern naming a directory covers every file
 /// below it; git-ignored and hidden files count; `node_modules` and `.git` never do, and nor
 /// does clot's own `.clot`. A pattern that matches nothing is no error.
-priv fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.sys.Fs } fails { clot.Error } {
-    let cache: Map<str, str> = Map.new()
-    global_files_cached(root, patterns, mut cache)?
-}
-
 priv fn has_glob_meta(p: str) -> bool {
     for c in ["*", "?", "[", "]", "{", "}", "\\"] {
         if p.contains(c) { return true }
@@ -515,26 +498,8 @@ priv fn external_deps_part(lock: clot.lockfile.Lockfile, dir: str) -> str {
     if lock.parsed { lock.closure_hash(dir) } else { "" }
 }
 
-/// The default input files of the package in `dir` (relative to the root), hashed, always with
-/// its `package.json` and `turbo.json` if they exist, including files of packages nested inside
-/// it, as Turborepo does; only `.clot` is left out.
-priv fn package_files(ws: clot.workspace.Workspace, dir: str) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
-    let cache: Map<str, str> = Map.new()
-    let icache = clot.inputs.Cache.new()
-    package_files_cached(ws, dir, mut cache, mut icache)?
-}
-
 priv fn package_files_cached(ws: clot.workspace.Workspace, dir: str, mut cache: Map<str, str>, mut icache: clot.inputs.Cache) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
     task_files_cached(ws, dir, .None, .None, mut cache, mut icache)?
-}
-
-/// The input files of a task of the package in `dir` (relative to the root) selected by its
-/// `inputs` (`clot.inputs.select`), hashed. With explicit `inputs`, git-tracked files matched by
-/// `outputs` are added too, as Turborepo does. The default listing leaves out `.clot`.
-priv fn task_files(ws: clot.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
-    let cache: Map<str, str> = Map.new()
-    let icache = clot.inputs.Cache.new()
-    task_files_cached(ws, dir, inputs, outputs, mut cache, mut icache)?
 }
 
 priv fn task_files_cached(ws: clot.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, mut cache: Map<str, str>, mut icache: clot.inputs.Cache) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {

@@ -1,5 +1,10 @@
 namespace clot.inputs
 
+priv fn gselect(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    let cache = Cache.new()
+    select_cached(root, dir, inputs, skip, mut cache)?
+}
+
 // Expected values below were recorded with turbo 2.11.17 (`turbo run lint --dry=json`, the
 // `inputs` keys of the task) on a repo built like `probe_repo`.
 
@@ -44,7 +49,7 @@ priv fn probe(inputs: Option<Vec<str>>) -> Vec<str> needs { std.sys.Fs, std.sys.
     let root = t.path()
     let r = try {
         probe_repo(root)?
-        select(root, "$root/packages/lib-ui", inputs, [".clot"])?
+        gselect(root, "$root/packages/lib-ui", inputs, [".clot"])?
     }
     t.close()?
     paths(r?)

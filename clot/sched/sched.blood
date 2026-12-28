@@ -36,7 +36,6 @@ pub struct Model {
     pub bug: u8,
 }
 
-pub const MAX_TASKS: u8 = 8
 
 pub const PENDING: u32 = 0
 pub const RUNNING: u32 = 1

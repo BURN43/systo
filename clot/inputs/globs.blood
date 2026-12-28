@@ -11,11 +11,6 @@ namespace clot.inputs
 /// Globs are relative to `dir`; `$TURBO_ROOT$/` stands for the repository root, `../` leaves the
 /// package. A glob naming a directory takes everything below it. Paths outside `dir` are answered
 /// with `../`. `skip` are directories relative to `dir` the default listing leaves out.
-priv fn select(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
-    let cache = Cache.new()
-    select_cached(root, dir, inputs, skip, mut cache)?
-}
-
 /// `select`, sharing the repository walk and git index reads with the other packages of one run.
 pub fn select_cached(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let globs = inputs ?? []

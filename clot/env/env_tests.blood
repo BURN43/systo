@@ -15,6 +15,10 @@ priv fn names(m: Map<str, str>) -> Vec<str> {
     out
 }
 
+priv fn task(vars: Map<str, str>, s: Settings, def: clot.config.TaskDef, fw: Option<Framework>) -> TaskEnv {
+    task_with(vars, s, def, fw, shared_env(vars, s))
+}
+
 test "env patterns: `*` wildcards, `!` excludes, `\\*` and `\\!` are literal" {
     let v = vars([("E_A", "1"), ("E_NO", "2"), ("LIT*", "3"), ("LITX", "4"), ("!BANG", "5"), ("AxyB", "6"), ("AB", "7"), ("OTHER", "8")])
     assert names(matching(v, ["E_*", "!E_NO"])) == ["E_A"]

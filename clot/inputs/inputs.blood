@@ -32,11 +32,6 @@ pub struct Entry {
 /// `skip` are directories relative to `dir` left out completely (`.clot`).
 /// Answers the entries sorted by path. Anything that can't be read fails: a file is never
 /// silently dropped.
-priv fn list(root: str, dir: str, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
-    let cache = Cache.new()
-    list_cached(root, dir, skip, mut cache)?
-}
-
 /// `list`, sharing the repository walk and git index reads with the other listings of one run.
 pub fn list_cached(root: str, dir: str, skip: Vec<str>, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let out: Vec<Entry> = []
