@@ -668,6 +668,9 @@ fn apply_job(job: CompareJob, sink: std.sync.Sink<Msg>, stop_box: u64) needs { s
 /// Background worker for the compare screen; jobs arrive from the UI thread.
 pub fn compare_worker_run(jobs: std.sync.Channel<CompareJob>, sink: std.sync.Sink<Msg>, stop_box: u64) needs { std.sys.Process, std.sys.Fs } {
     loop {
+        // The window may close while the worker idles: leave as soon as stop is set, or `main`
+        // would wait forever on a worker that only checks the flag during a job.
+        if stop_requested(stop_box) { break }
         let job_opt: Option<CompareJob> = match jobs.recv_timeout(50_000_000u64) {
             .Ok(job) => .Some(job.clone()),
             .Err(.Timeout) => .None,

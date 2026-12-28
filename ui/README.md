@@ -19,6 +19,11 @@ The app entry point is `checkui.main`. The macOS bundle
 (`scripts/build-macos-app.sh`) builds that same entry as
 `Contents/MacOS/systo-compare` with `systo` next to it.
 
+Fonts live in `ui/fonts/` (IBM Plex Mono Regular/Medium/Bold and Anton, SIL OFL 1.1).
+At startup the app registers them from `../Resources/fonts` next to the executable (inside
+the .app), else `../fonts` (dev `ui/out/`), else `ui/fonts` under the repo root or cwd; when
+the files are missing it falls back to system mono.
+
 Requires Blood 0.0.25 and the toolchain for the target platform:
 
 | Platform | Needs |
@@ -40,13 +45,14 @@ surface can reuse the model and views with a server-side runner.
 
 ## Using the app
 
-One 880×620 window, Blood dark palette (blood-theme), one 720 pt column, one font family,
+One 880×620 window, Blood site look: #0a0a0a ground, full-width hairlines, no rounded cards
+(radius ≤ 2), a 760 pt left-aligned column, IBM Plex Mono with an Anton "SYSTO" wordmark,
 tabular numbers. The product name comes from one constant, `APP_NAME` in `compare_model.blood`.
 
-- **Empty** — a centered card: **Choose folder…** opens the native folder picker; below it
-  "or paste a folder (⌘V) or a Git URL" with a single-line field. **Clone** appears only when
-  the text looks like a URL. ⌘V with a folder copied in Finder opens that folder. The card
-  explains the job in one sentence and never shows errors.
+- **Empty** — a left-aligned band under the wordmark: **Choose folder…** opens the native folder
+  picker; below it "or paste a folder (⌘V) or a Git URL" with a single-line field. **Clone**
+  appears only when the text looks like a URL. ⌘V with a folder copied in Finder opens that
+  folder. The band explains the job in one sentence and never shows errors.
 - **Repo chosen** — repo name, shortened path, package count, **Show in Finder** and
   **Change…**; a task picker from `turbo.json` (default `build`, else the first task); one
   primary **Compare**. Without Turbo, the button area becomes a sand notice: "Turborepo is
@@ -78,11 +84,13 @@ next start only if it still exists; a stale path is ignored. Opening a repo neve
 
 ### Motion
 
-All timing lives in `anim.blood` and uses pkg/ui `motion` springs and tokens:
+All timing lives in `anim.blood` and uses pkg/ui `motion` springs and tokens. Buttons are
+uppercase "stamps" (2 px radius, red fill, #0a0a0a text), secondary actions are outlined or
+plain text, and task pickers are plain uppercase tabs with an accent underline:
 
 - state changes fade the outgoing content, fade in the incoming content and rise it 8 pt
   (220 ms, ease-out, interruptible through pkg/ui tracks);
-- the primary action scales to 0.97 for 120 ms on press; hover is color only (150 ms);
+- buttons and tabs give color-only feedback (150–180 ms, no press scale), like the site;
 - running rows draw a thin indeterminate line that slides linearly; a finished row fades its
   time in over 180 ms;
 - the result counts the hero from 1.0× to the final multiple (600 ms), grows both bars from

@@ -208,6 +208,7 @@ pub fn main() -> u8 {
         state.cjobs_box = cjobs_box
         state.cstop_box = cstop_box
 
+        let app_dir = exe_dir()
         // `--demo <state>`: seeded data only, no binary lookup and no processes.
         let args = std.os.args()
         let demo = arg_value(args, "--demo")
@@ -225,7 +226,6 @@ pub fn main() -> u8 {
             state.compare.reduce_motion = detect_reduce_motion()
             state.compare.home = std.sys.Env.var("HOME") ?? ""
             if state.compare.home.is_empty() { state.compare.home = std.sys.Env.var("USERPROFILE") ?? "" }
-            let app_dir = exe_dir()
             let systo_pick = find_systo(app_dir, root)
             state.compare.systo_bin = systo_pick.path
             state.compare.systo_hint = systo_pick.hint
@@ -241,9 +241,18 @@ pub fn main() -> u8 {
 
         let rc = scope {
             let cworker = fork { compare_worker_run(cjobs, inbox_sink, cstop_box) }
-            let status = ui.run(APP_NAME, 880.0, 620.0, move state,
-                |s, mut v| draw(s, mut v),
-                |mut s, move msg, move cmds| on(mut s, move msg, move cmds))
+            let sh = ui.Window.open(880.0, 620.0, APP_NAME, ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+            let status = if !sh.is_open() {
+                2u8
+            } else {
+                defer sh.close()
+                state.compare.fonts = register_fonts(mut sh, app_dir.clone(), root.clone())
+                let scene = ui.Scene.new<Msg>(880.0, 620.0)
+                sh.run_with(mut scene, mut state, 16u64,
+                    |s, mut v| draw(s, mut v),
+                    |mut s, move msg, move cmds| on(mut s, move msg, move cmds))
+                0u8
+            }
             std.hot.with_box_mut<std.sync.Atomic<u32>, ()>(cstop_box, |mut a| a.store(1u32, .Release))
             let _ = std.tasks.Task.join(move cworker)
             status
