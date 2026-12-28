@@ -439,3 +439,30 @@ test "no entry is no hit, and an entry from another format version is none eithe
         r?
     }
 }
+
+test "restore writes through a temp file and leaves no temp files beside outputs" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-cache-tmp")?
+        let root = t.path()
+        let r = try {
+            outputs_fixture("$root/pkg")?
+            let p = plan(root, "tmp123", ["dist/**"])
+            store(p, log_of("built\n"))?
+            io(try std.sys.Fs.remove_tree("$root/pkg/dist"))?
+            let got = restore(p)?
+            assert got is .Some(_)
+            let left: Vec<str> = []
+            for dir in ["$root/pkg", "$root/pkg/dist", "$root/pkg/dist/sub"] {
+                let entries = std.sys.Fs.list(dir) catch {
+                    std.sys.IoError { .. } => [],
+                }
+                for e in entries {
+                    if e.name.starts_with(".systo-restore") { left.push(e.name.clone()) }
+                }
+            }
+            left.is_empty()
+        }
+        t.close()?
+        assert r?
+    }
+}

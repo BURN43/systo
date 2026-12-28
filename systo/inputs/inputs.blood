@@ -212,12 +212,15 @@ pub fn with_config_files(dir: str, entries: Vec<Entry>, turbo_source: str = "") 
     }
     if has_source {
         out.push(Entry { path: "turbo.json", kind: std.sys.FileKind.File, source: turbo_source.clone() })
-    } else if kind_on_disk(std.path.join(dir, "turbo.json"))? is .Some(kind) {
-        let known = false
-        for e in out {
-            if e.path == "turbo.json" { known = true }
+    } else {
+        for name in ["turbo.json", "turbo.jsonc"] {
+            let .Some(kind) = kind_on_disk(std.path.join(dir, name))? else { continue }
+            let known = false
+            for e in out {
+                if e.path == name { known = true }
+            }
+            if !known { out.push(Entry { path: name.clone(), kind }) }
         }
-        if !known { out.push(Entry { path: "turbo.json", kind }) }
     }
     out.sort_by { a, b => a.path.cmp(b.path) }
     out

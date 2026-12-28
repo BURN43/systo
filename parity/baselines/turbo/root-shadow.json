@@ -1,0 +1,210 @@
+{
+  "scenario": "root-shadow",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "a#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/same.ts"
+          ]
+        },
+        "b#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/same.ts"
+          ]
+        },
+        "c#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "a#build",
+        "b#build",
+        "c#build"
+      ],
+      "artifacts": {
+        "packages/a/dist/env.txt": "3d55138f979c",
+        "packages/a/dist/index.txt": "4d509ba44188",
+        "packages/b/dist/env.txt": "3d55138f979c",
+        "packages/b/dist/index.txt": "ed04a6798957",
+        "packages/c/dist/env.txt": "3d55138f979c",
+        "packages/c/dist/index.txt": "8e56535d8851"
+      }
+    },
+    {
+      "step": 2,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "a#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/same.ts"
+          ]
+        },
+        "b#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/same.ts"
+          ]
+        },
+        "c#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "packages/a/dist/env.txt": "3d55138f979c",
+        "packages/a/dist/index.txt": "4d509ba44188",
+        "packages/b/dist/env.txt": "3d55138f979c",
+        "packages/b/dist/index.txt": "ed04a6798957",
+        "packages/c/dist/env.txt": "3d55138f979c",
+        "packages/c/dist/index.txt": "8e56535d8851"
+      }
+    },
+    {
+      "step": 3,
+      "kind": "edit",
+      "description": "write packages/a/src/same.ts"
+    },
+    {
+      "step": 4,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "a#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/same.ts"
+          ]
+        },
+        "b#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/same.ts"
+          ]
+        },
+        "c#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "a#build"
+      ],
+      "artifacts": {
+        "packages/a/dist/env.txt": "3d55138f979c",
+        "packages/a/dist/index.txt": "9e691bdba66a",
+        "packages/b/dist/env.txt": "3d55138f979c",
+        "packages/b/dist/index.txt": "ed04a6798957",
+        "packages/c/dist/env.txt": "3d55138f979c",
+        "packages/c/dist/index.txt": "8e56535d8851"
+      }
+    },
+    {
+      "step": 5,
+      "kind": "edit",
+      "description": "write packages/b/src/same.ts"
+    },
+    {
+      "step": 6,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "a#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/same.ts"
+          ]
+        },
+        "b#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/same.ts"
+          ]
+        },
+        "c#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "a#build",
+        "b#build",
+        "c#build"
+      ],
+      "artifacts": {
+        "packages/a/dist/env.txt": "3d55138f979c",
+        "packages/a/dist/index.txt": "9e691bdba66a",
+        "packages/b/dist/env.txt": "3d55138f979c",
+        "packages/b/dist/index.txt": "071335ae8e4b",
+        "packages/c/dist/env.txt": "3d55138f979c",
+        "packages/c/dist/index.txt": "8e56535d8851"
+      }
+    }
+  ]
+}

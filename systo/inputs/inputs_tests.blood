@@ -370,3 +370,25 @@ test "a shared listing cache agrees with fresh listings across packages" {
         assert sp?.is_empty()
     }
 }
+
+test "literal paths with brackets in inputs and outputs are selected literally" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-inputs-literal")?
+        let root = t.path()
+        let pkg = "$root/pkg"
+        let r = try {
+            put("$pkg/package.json", "{}")?
+            put("$pkg/src/[id]/page.js", "page\n")?
+            put("$pkg/dist/[id]/o.js", "out\n")?
+        }
+        let sel = try iselect(root, pkg, .Some(["src/[id]/page.js"]), [])
+        let outs = try { outputs(root, pkg, ["dist/[id]/o.js"])? }
+        t.close()?
+        r?
+        assert paths(sel?) == ["package.json", "src/[id]/page.js"]
+        let outs_v = outs?
+        let out_paths: Vec<str> = []
+        for e in outs_v { out_paths.push(e.path.clone()) }
+        assert out_paths == ["dist/[id]/o.js"]
+    }
+}

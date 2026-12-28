@@ -85,13 +85,20 @@ test "init refuses repos with turbo.json or systo.toml" {
         let r4 = try put("$root/systo.toml", "")
         let code2 = systo.run.execute(["init", "--print"], root)
         let err2 = stderr_text()
+        let r5 = try std.sys.Fs.remove("$root/systo.toml")
+        let r6 = try put("$root/turbo.jsonc", "{ // c\n \"tasks\": {},\n}\n")
+        let code3 = systo.run.execute(["init", "--print"], root)
+        let err3 = stderr_text()
         t.close()?
         r?
         r2?
         r3?
         r4?
+        r5?
+        r6?
         assert code != 0 && err.contains("already configured")
         assert code2 != 0 && err2.contains("already configured")
+        assert code3 != 0 && err3.contains("already configured")
     }
 }
 
@@ -676,5 +683,74 @@ test "root app observation uses build/**, ignores extensions and .react-router i
         assert out.contains("\"outputs\": [\"build/**\"]")
         assert !out.contains("extensions/**") && !out.contains(".react-router/**") && !out.contains("node_modules")
         assert !err.contains("no outputs")
+    }
+}
+
+@timeout(ms: 120000)
+test "init orders package tasks after a non-recursive root build script (vue shape)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-init-rootfirst")?
+        let root = t.path()
+        let r = try {
+            put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"pnpm@10.4.1\", \"scripts\": { \"build\": \"mkdir -p packages/playground/dist && echo built > packages/playground/dist/built.txt\" } }")?
+            put("$root/pnpm-workspace.yaml", "packages:\n  - \"packages/*\"\n")?
+            put("$root/packages/playground/package.json", "{ \"name\": \"playground\", \"private\": true, \"scripts\": { \"build\": \"test -f dist/built.txt\" } }")?
+            put("$root/packages/playground/src/main.ts", "export const x = 1;\n")?
+        }
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["init"], root)
+        let note = stderr_text()
+        let cfg = std.sys.Fs.read_text("$root/turbo.json") ?? ""
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let run_code = systo.run.execute(["run", "build"], root)
+        let run_out = stdout_text()
+        let run_err = stderr_text()
+        t.close()?
+        r?
+        assert code == 0
+        assert note.contains("depend on `//#build`")
+        let doc = std.json.Value.parse(cfg)?
+        let deps = doc.get("tasks")?.get("build")?.get("dependsOn")?
+        assert deps.len() == 2
+        assert deps.at(0)?.as_str() == .Some("^build")
+        assert deps.at(1)?.as_str() == .Some("//#build")
+        assert doc.get("tasks")?.get("//#build")?.is_object()
+        assert run_code == 0
+        assert run_out.contains("playground:build") || run_err == ""
+    }
+}
+
+@timeout(ms: 120000)
+test "init refuses nameless and duplicate fixture packages with a path and a fix" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-init-ambiguous")?
+        let root = t.path()
+        let r = try {
+            put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"pnpm@10.4.1\", \"scripts\": { \"build\": \"echo root\" } }")?
+            put("$root/pnpm-workspace.yaml", "packages:\n  - \"packages/*\"\n  - \"packages/**/__tests__/**\"\n")?
+            put("$root/packages/a/package.json", "{ \"name\": \"a\", \"scripts\": { \"build\": \"echo a\" } }")?
+            put("$root/packages/a/__tests__/fixtures/config/package.json", "{ \"type\": \"module\" }")?
+        }
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["init", "--print"], root)
+        let err = stderr_text()
+        let r2 = try std.sys.Fs.remove("$root/packages/a/__tests__/fixtures/config/package.json")
+        let r3 = try put("$root/packages/a/__tests__/fixtures/dup1/package.json", "{ \"name\": \"dup\" }")
+        let r4 = try put("$root/packages/a/__tests__/fixtures/dup2/package.json", "{ \"name\": \"dup\" }")
+        std.sys.Stdio.Capture.clear_stderr()
+        let code2 = systo.run.execute(["init", "--print"], root)
+        let err2 = stderr_text()
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        assert code != 0
+        assert err.contains("packages/a/__tests__/fixtures/config/package.json")
+        assert err.contains("!**/__tests__/**")
+        assert code2 != 0 && err2.contains("dup") && err2.contains("!**/__tests__/**")
     }
 }

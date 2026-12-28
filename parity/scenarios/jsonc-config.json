@@ -1,0 +1,8 @@
+{
+  "description": "turbo.jsonc is read with comments and trailing commas; a->b chain builds and caches",
+  "fixture": "jsonc-config",
+  "steps": [
+    { "run": ["build"] },
+    { "run": ["build"] }
+  ]
+}

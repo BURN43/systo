@@ -212,7 +212,7 @@ priv fn package_of(rel: str, dirs: Vec<str>) -> Option<str> {
 /// Root files every task may depend on: a change to one reruns the whole graph.
 priv fn is_root_config(rel: str) -> bool {
     if rel.contains("/") { return false }
-    let names: Vec<str> = ["turbo.json", "package.json", "package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb"]
+    let names: Vec<str> = ["turbo.json", "turbo.jsonc", "package.json", "package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb"]
     names.contains(rel)
 }
 

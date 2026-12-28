@@ -16,6 +16,10 @@ Status legend:
 
 ## `turbo.json` keys
 
+The root config may be `turbo.json` or `turbo.jsonc` (comments and trailing
+commas); having both is an error, as in Turborepo 2.11.17. `init` refuses either
+as "already configured". Scenario `jsonc-config`.
+
 | Key | Status | Note |
 |---|---|---|
 | `tasks` | Supported | Turborepo 2.x format. The 1.x `pipeline` key is refused with a rename hint (`systo/config/turbo.blood`). |
@@ -102,7 +106,7 @@ Status legend:
 | Run summaries (`--summarize`) | Supported with difference | Own JSON format under `.systo/runs/`. |
 | `--dry=json` | Supported with difference | Own documented format. |
 | Package manager scripts | Supported | npm, pnpm, yarn, bun detected (`systo/workspace/discover.blood`); scripts run through the package manager. |
-| Workspace discovery | Supported | `pnpm-workspace.yaml`, `package.json` `workspaces`; `npm-workspace` scenario. |
+| Workspace discovery | Supported | `pnpm-workspace.yaml`, `package.json` `workspaces`; `npm-workspace`, `workspace-protocol` scenarios. pnpm `workspace:` specifiers follow Turborepo 2.11.17: `workspace:*`/`^`/`~` and `workspace:<alias>@*`/`^`/`~` are internal; a scoped exact version like `workspace:@scope/x@1.0.0` is parsed as a path and adds no edge (prisma's `workspace:@repo/prisma-bin@8.0.1`); an unscoped `workspace:x@1.0.0` falls back to the dependency key name; `npm:` aliases stay external. |
 | pnpm and npm lockfile hashing | Supported with difference | Per-package dependency closures (pnpm v9, npm v2/v3). Unparseable lockfiles are errors instead of a whole-file fallback. Resolution (integrity) is hashed too, which is stricter than Turborepo. |
 | yarn and bun lockfile hashing | Supported with difference | Hashed whole; more misses possible, never a wrong hit (`docs/adr/lockfile-and-global-hash.md`). |
 | Sparse checkouts and submodules | Supported with difference | Sparse index entries are hashed (Turborepo drops them); unreadable index formats are refused; non-git dirs warn on stderr (`docs/adr/sparse-checkouts-and-non-git-repos.md`). |
@@ -110,6 +114,43 @@ Status legend:
 | Blood workspaces (`workspace.blood`, `package.blood`) | Supported | systo extension (v2), no Turborepo equivalent. See `docs/configuration.md`. |
 | `systo.toml` (v2 config) | Supported | systo extension for any language. Same graph, hashing, cache and executor; no watch mode. See `docs/configuration.md`. |
 | `systo init` | systo extension | No Turborepo equivalent here: suggests a Turborepo-compatible `turbo.json` for plain JS workspaces, and can learn `build` outputs from a baseline build via `--snapshot` / `--observe`. Refuses repos already configured. See `docs/configuration.md`. |
+
+## Intended differences: where systo is stricter than Turborepo
+
+1. **Root internal dependency files keep their package prefix in the global
+   hash.** Turborepo 2.11.17 merges the files of the root package's transitive
+   workspace dependencies into one map keyed only by package-relative path;
+   when two packages share a relative path, the later package shadows the
+   earlier one, so edits to the shadowed file are invisible and every task can
+   get a wrong cache hit (nuxt: editing `packages/nitro-compat/src/diagnostics.ts`
+   changes 1 task in turbo, 76 in systo). systo prefixes paths with the package
+   name and includes all dependency kinds, including `peerDependencies`, so
+   no internal package is hidden. Repro: two root dependencies each with
+   `src/same.ts`, edit the first one; turbo's global hash is unchanged, systo's
+   changes. Parity scenario `root-shadow` (expected DIFF). No matching
+   `vercel/turborepo` issue was found in a read-only `gh search` on 2026-12-28
+   (related: #13384, #11908).
+2. **`workspace:@scope/name@1.2.3` is a graph edge.** pnpm links the workspace
+   package for an aliased exact `workspace:` specifier, so the dependency is
+   real; Turborepo 2.11.17 drops the edge, allowing the dependent task to run
+   before its dependency and missing invalidation when it changes. systo
+   resolves every `workspace:` specifier that names a workspace package (the
+   same alias/path rules as pnpm), while `npm:` aliases stay external. Repro:
+   `app` has `"prisma": "workspace:@repo/prisma-bin@8.0.1"`; turbo's
+   `app#build` has no dependency, systo's depends on `@repo/prisma-bin#build`
+   (prisma has 3 such edges). Parity scenario `workspace-protocol` (expected
+   DIFF). Checked `vercel/turborepo` issues on 2026-12-28: no existing report
+   found.
+3. **Literal paths with glob characters are selected literally** (e.g.
+   `inputs: ["src/[id]/page.js"]`); turbo 2.11.17 reads `[id]` as a character
+   class and misses edits (`#14843`). systo first checks whether the pattern
+   names an existing path.
+4. **Local `file:`/`link:` dependencies outside the workspace are hashed**
+   (`#14844`), with a 128 MB cap that errors clearly rather than skipping.
+5. **Inputs edited while a task runs are re-hashed after it finishes**; if they
+   changed, the cache entry is not stored (`#14835`, `#10111`).
+6. **Restore writes through a temp file and atomic rename**, so a killed
+   restore never leaves a partial output (`#14837`).
 
 ## Known differences from Turborepo
 

@@ -6,16 +6,18 @@ model as `turbo.json`: same graph, hashing, cache and executor.
 
 ## Which config is used
 
-- Only `turbo.json` at the repo root: the v1 Turborepo-compatible loader,
-  unchanged (including package `turbo.json` files).
+- Only `turbo.json` or `turbo.jsonc` at the repo root: the v1
+  Turborepo-compatible loader, unchanged (including package `turbo.json`
+  files). `turbo.jsonc` accepts comments and trailing commas. Having both
+  `turbo.json` and `turbo.jsonc` is an error, as in Turborepo 2.11.17.
 - Only `systo.toml` at the repo root: the v2 loader. It may be combined with
   `workspace.blood` / `package.blood` and JS workspace packages (`package.json`
   workspaces or `pnpm-workspace.yaml`).
-- No `systo.toml` and no `turbo.json`, but `workspace.blood`: the v2 loader with
-  Blood workspace defaults (see below).
-- Both `turbo.json` and `systo.toml` in the same directory: **error**. systo
-  refuses to guess; keep one (remove `systo.toml` to use v1, remove `turbo.json`
-  to use v2).
+- No `systo.toml` and no `turbo.json`/`turbo.jsonc`, but `workspace.blood`: the
+  v2 loader with Blood workspace defaults (see below).
+- Both a turbo config and `systo.toml` in the same directory: **error**. systo
+  refuses to guess; keep one (remove `systo.toml` to use v1, remove the turbo
+  config to use v2).
 
 ### Using another config file
 
@@ -64,8 +66,14 @@ systo init --task format   # also include a non-common script name (repeatable)
 systo run build --config FILE
 ```
 
-It refuses repos that already have `turbo.json` or `systo.toml` ("already
-configured"). It collects scripts from the root and every package. `build`,
+It refuses repos that already have `turbo.json`, `turbo.jsonc` or `systo.toml`
+("already configured"). Workspace globs follow pnpm: a negated directory
+excludes only that directory, not its children. Ambiguous workspaces are
+refused with a one-line error naming the first offending `package.json` and a
+fix: a package without a name (vite's fixture manifests under `__tests__`)
+suggests `add "!**/__tests__/**" to pnpm-workspace.yaml` or adding a name, and
+duplicate package names name both manifests and suggest renaming or excluding
+one. It collects scripts from the root and every package. `build`,
 `test`, `lint`, `typecheck`, `check-types`, `dev` and `start` become tasks when
 present (`dev`/`start` are `cache: false, persistent: true`); other scripts are
 ignored unless named with `--task`. `build` depends on `^build`; `test`,
@@ -119,8 +127,13 @@ such as `.react-router/` are not treated as root outputs. Root scripts that
 are recursive runners (`turbo`, `systo`, `pnpm -r`/`--recursive`/`--filter`,
 `npm run … --workspaces`/`-ws`, `yarn workspaces`, `lerna`, `nx`,
 `bun --filter`) are skipped with a stderr note, since they would run the
-packages a second time. `init` verifies that every selected non-recursive root
-script is covered by a `//#task` before writing the config.
+packages a second time. When a non-recursive root script exists and packages
+also define that task (e.g. vuejs/core's root `node scripts/build.js` and a
+playground `build`), every package `<task>` also depends on `//#<task>`
+(`"dependsOn": ["^build", "//#build"]`), the root task itself has no
+dependencies, and a stderr note explains the ordering. `init` verifies that
+every selected non-recursive root script is covered by a `//#task` before
+writing the config.
 
 ## Schema
 

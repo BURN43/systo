@@ -1,0 +1,5 @@
+{
+  "name": "parity-workspace-protocol",
+  "private": true,
+  "packageManager": "pnpm@10.4.1"
+}

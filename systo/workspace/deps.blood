@@ -10,7 +10,9 @@ pub struct Member {
 /// The workspace package a dependency `name: spec` of the package in `from_dir` refers to, or
 /// `.None` when it is external. Follows Turborepo's `DependencySplitter`:
 /// - without `link` (pnpm 9+ default) only `workspace:` specifiers are internal;
-/// - `workspace:` always matches; `workspace:alias@range` and `workspace:../path` pick the target;
+/// - `workspace:` matches a workspace package (systo follows pnpm, including scoped exact
+///   aliases like `workspace:@scope/name@1.0.0`); `workspace:alias@range` and
+///   `workspace:../path` pick the target;
 /// - `file:`/`link:` are internal, other protocols (`github:`, `npm:` aliases, `catalog:` left
 ///   unresolved, ...) external;
 /// - `*` matches; a member without a version never matches a range; otherwise the range must be
@@ -24,6 +26,9 @@ pub fn resolve_dependency(name: str, spec: str, from_dir: str, members: Vec<Memb
             let dir = std.path.normalize(join_rel(from_dir, rest))
             return member_by_dir(members, dir)
         }
+        // pnpm links every `workspace:` specifier that names a workspace package, including
+        // scoped exact aliases like `workspace:@scope/name@1.2.3` (unlike Turborepo 2.11.17,
+        // which drops that edge).
         let target = alias_target(rest) ?? name.clone()
         let .Some(m) = member_by_name(members, target) else { return .None }
         return .Some(m.name.clone())
@@ -37,7 +42,7 @@ pub fn resolve_dependency(name: str, spec: str, from_dir: str, members: Vec<Memb
     if npm_range_matches(s, m.version) { .Some(m.name.clone()) } else { .None }
 }
 
-/// `foo` from `foo@^1` or `@scope/foo@*`; `.None` for a plain range.
+/// `foo` from `foo@range` or `@scope/foo@range`; `.None` for a plain range or bare name.
 priv fn alias_target(rest: str) -> Option<str> {
     let from: u64 = if rest.starts_with("@") { 1 } else { 0 }
     let .Ok(at) = try rest.find_from("@", from) else { return .None }

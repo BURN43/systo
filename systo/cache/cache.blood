@@ -40,6 +40,14 @@ pub struct Plan {
     /// the task's `outputs` globs
     pub outputs: Vec<str>,
     pub logs: LogMode,
+    /// the task definition's `inputs` (`None` = default files), for the post-run check
+    pub inputs: Option<Vec<str>> = .None,
+    /// the task definition's `outputs` (`None` = absent), for the post-run check
+    pub output_spec: Option<Vec<str>> = .None,
+    /// the exact root config file when `--config` was used
+    pub config_file: str = "",
+    /// the task's input files as hashed before it ran
+    pub pre_files: Vec<systo.hash.FileHash> = [],
     /// store output files zstd-compressed (entry format version 2)
     pub compress: bool = false,
     /// after storing, prune least-recently-used entries until the cache is at most this many
@@ -174,18 +182,31 @@ pub fn restore_traced(p: Plan, hashes: std.sync.Atomic<u64>) -> Option<Vec<u8>> 
                 }
             }
         }
-        io(try std.sys.Fs.make_dir_all(std.path.parent(to) ?? "/"))?
+        let parent = std.path.parent(to) ?? "/"
+        io(try std.sys.Fs.make_dir_all(parent))?
         clear(to)?
+        // Write beside the target and rename into place, so a killed restore never leaves a
+        // partial output file.
+        let tmp = fresh_name(parent, ".systo-restore")
         if it.kind == "file" {
             let from = std.path.join(std.path.join(e, FILES), "$i")
             if m.version == FORMAT_ZSTD {
-                restore_compressed(from, to, it.size, it.mode, mpath)?
+                let r = try restore_compressed(from, tmp, it.size, it.mode, mpath)
+                if r is .Err(err) {
+                    std.sys.Fs.remove(tmp) ?? ()
+                    fail systo.Error { message: err.message.clone() }
+                }
             } else {
-                let r = try std.sys.Fs.copy_file(from, to)
-                if r is .Err(std.sys.IoError { kind, path }) { fail systo.Error { message: "cannot restore $to from $path: $kind" } }
+                let r = try std.sys.Fs.copy_file(from, tmp)
+                if r is .Err(std.sys.IoError { kind, path }) {
+                    std.sys.Fs.remove(tmp) ?? ()
+                    fail systo.Error { message: "cannot restore $to from $path: $kind" }
+                }
             }
+            rename_into(tmp, to, mpath)?
         } else if it.kind == "symlink" {
-            io(try std.sys.Fs.symlink(it.target, to))?
+            io(try std.sys.Fs.symlink(it.target, tmp.clone()))?
+            rename_into(tmp, to, mpath)?
         } else {
             fail systo.Error { message: "$mpath: unknown kind `${it.kind}`" }
         }
@@ -235,6 +256,14 @@ priv fn write_state(p: Plan, items: Vec<Item>) needs { std.sys.Fs, std.sys.Clock
     }
     let sf = StatFile { version: 1, recorded_ns: std.sys.Clock.wall().ns, files }
     std.sys.Fs.write_atomic(state_path(p), std.bytes.of_str(std.json.encode(sf))) ?? ()
+}
+
+priv fn rename_into(tmp: str, to: str, mpath: str) needs { std.sys.Fs } fails { systo.Error } {
+    let r = try std.sys.Fs.rename(tmp, to)
+    if r is .Err(std.sys.IoError { kind, .. }) {
+        std.sys.Fs.remove(tmp) ?? ()
+        fail systo.Error { message: "$mpath: cannot restore $to: $kind" }
+    }
 }
 
 /// Restores one zstd-compressed file and its permission bits.

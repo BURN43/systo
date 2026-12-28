@@ -1,0 +1,8 @@
+{
+  "description": "Intended DIFF: pnpm links workspace:@scope/extra@8.0.1 so app depends on @scope/extra#build; turbo 2.11.17 drops that edge (wrong order / missed invalidation). Other workspace: forms and npm: aliases agree.",
+  "fixture": "workspace-protocol",
+  "steps": [
+    { "run": ["build"] },
+    { "run": ["build"] }
+  ]
+}

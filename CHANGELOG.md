@@ -33,6 +33,45 @@ pre-release.
 
 ### Fixed
 
+- **Inputs edited while a task runs are not stored under the old hash.** After a
+  successful task, systo re-hashes its inputs; if they changed, the entry is
+  skipped with a one-line stderr note (`#14835`, `#10111`).
+- **Literal `[id]`-style paths in inputs and outputs are selected literally.**
+  An existing path such as `src/[id]/page.js` is hashed/restored instead of
+  being read as a glob character class (`#14843`).
+- **Local `file:`/`link:` dependencies outside the workspace are hashed.** Their
+  file trees feed the package hash; trees over 128 MB fail with an explicit
+  error instead of being skipped (`#14844`).
+- **Restores write through a temp file and atomic rename.** A killed restore no
+  longer leaves a partial output file (`#14837`).
+- **`systo init` refuses ambiguous workspaces with a path and a fix.** A
+  nameless fixture `package.json` (vite's `packages/**/__tests__/**`) or a
+  duplicate fixture name now fails with one line naming the offending path and
+  suggesting a workspace exclusion (e.g. `!**/__tests__/**` in
+  `pnpm-workspace.yaml`) or a rename, instead of a bare "package has no name".
+  pnpm negations stay exact: excluding a directory does not exclude children
+  inside it (matching pnpm/vite's lockfile).
+- **`systo init` orders package tasks after a custom root orchestrator.**
+  When the root script for a task is not a recursive runner and packages also
+  define that task (vuejs/core's `node scripts/build.js`), the generated
+  config makes every package `<task>` depend on `//#<task>` (turbo syntax
+  `"dependsOn": ["^build", "//#build"]`), drops the root task's own
+  dependencies to avoid a cycle, and prints a stderr note. Parity scenario
+  `root-first-build`.
+- **`turbo.jsonc` is supported by the v1 loader.** Comments and trailing
+  commas work like Turborepo 2.11.17; having both `turbo.json` and
+  `turbo.jsonc` is refused with turbo's message; `systo init` treats
+  `turbo.jsonc` as already configured. Parity scenario `jsonc-config`.
+- **pnpm `workspace:@scope/name@version` keeps its graph edge (stricter than
+  turbo).** pnpm links that specifier, so systo resolves it; Turborepo 2.11.17
+  drops the edge. Prisma therefore has 3 extra correct edges vs turbo. Parity
+  scenario `workspace-protocol` is an expected DIFF.
+- **Global hash is stricter than Turborepo's root internal dependency
+  folding.** Workspace packages reached from the root (all dependency kinds,
+  including peers) are hashed with their package prefix, so shadowed relative
+  paths still invalidate; nuxt intentionally rebuilds 76 tasks where turbo
+  rebuilds 1 because of its path-collision bug. Parity scenario `root-shadow`
+  is an expected DIFF.
 - **`systo init` package overrides keep the generic task definition.** A
   `pkg#build` entry replaces `build` in Turborepo, so emitted overrides now
   repeat `dependsOn` (and any other generic fields); previously they dropped

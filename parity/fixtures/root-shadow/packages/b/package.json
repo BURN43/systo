@@ -1,0 +1,6 @@
+{
+  "name": "b",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": { "build": "node ../../tools/build.mjs" }
+}

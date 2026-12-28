@@ -13,7 +13,10 @@ Like Turborepo's `globalCacheInputs`:
 - the root `package.json` `engines` (other fields such as `description` or
   `scripts` don't change the global hash);
 - the root package's external dependency closure, and the files of the
-  workspace packages the root depends on directly;
+  workspace packages the root depends on transitively via all dependency
+  kinds (including peers), each prefixed with its package name. This is
+  stricter than Turborepo 2.11.17, which folds these files by relative path
+  and can miss shadowed edits (`docs/COMPATIBILITY.md`, parity `root-shadow`);
 - yarn/bun: the hash of the whole lockfile; no lockfile: the root
   `package.json`, as Turborepo does.
 
@@ -51,5 +54,5 @@ definition, so an edit that leaves the definitions alone misses nothing.
 
 - Per-package closures for pnpm v5/v6 lockfiles (`/name/version` keys) and
   for yarn and bun.
-- The content of `file:` directory dependencies is not hashed (Turborepo
-  doesn't either).
+- The content of local `file:`/`link:` dependencies outside the workspace is
+  hashed into the package hash (stricter than Turborepo; cap 128 MB).

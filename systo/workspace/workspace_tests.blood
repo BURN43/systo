@@ -121,8 +121,30 @@ test "npm ranges" {
 }
 
 test "workspace: aliases and paths" {
-    let members: Vec<Member> = [Member { name: "@s/lib", dir: "packages/lib", version: "1.0.0" }]
+    let members: Vec<Member> = [
+        Member { name: "@s/lib", dir: "packages/lib", version: "1.0.0" },
+        Member { name: "plain", dir: "packages/plain", version: "1.0.0" },
+    ]
     assert resolve_dependency("lib", "workspace:@s/lib@*", "apps/web", members, false) == .Some("@s/lib")
+    assert resolve_dependency("lib", "workspace:@s/lib@^", "apps/web", members, false) == .Some("@s/lib")
+    assert resolve_dependency("lib", "workspace:@s/lib@~", "apps/web", members, false) == .Some("@s/lib")
+    // pnpm links scoped exact versions too (turbo 2.11.17 drops this edge).
+    assert resolve_dependency("@s/lib", "workspace:@s/lib@1.0.0", "apps/web", members, false) == .Some("@s/lib")
+    assert resolve_dependency("alias-key", "workspace:@s/lib@1.0.0", "apps/web", members, false) == .Some("@s/lib")
+    assert resolve_dependency("@s/missing", "workspace:@s/missing@1.0.0", "apps/web", members, false) == .None
+    assert resolve_dependency("plain", "workspace:plain@1.0.0", "apps/web", members, false) == .Some("plain")
     assert resolve_dependency("x", "workspace:../../packages/lib", "apps/web", members, false) == .Some("@s/lib")
     assert resolve_dependency("@s/lib", "npm:@s/lib@1.0.0", "apps/web", members, true) == .None
+    assert resolve_dependency("@s/lib", "npm:@s/lib@1", "apps/web", members, true) == .None
+}
+
+test "pnpm workspace: a negated directory excludes only that directory, not its children" {
+    provide { std.sys.MemFs } {
+        put("/r/package.json", "{ \"name\": \"root\", \"packageManager\": \"pnpm@10.4.1\" }")?
+        put("/r/pnpm-workspace.yaml", "packages:\n  - \"packages/**/__tests__/**\"\n  - \"!packages/a/__tests__/fixtures/pnpm\"\n")?
+        put("/r/packages/a/__tests__/fixtures/pnpm/package.json", "{ \"name\": \"excluded\" }")?
+        put("/r/packages/a/__tests__/fixtures/pnpm/nested/package.json", "{ \"name\": \"nested\" }")?
+        let ws = load("/r")?
+        assert names(ws) == ["nested"]
+    }
 }

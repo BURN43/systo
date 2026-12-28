@@ -1,4 +1,7 @@
 {
   "comment": "Scenarios systo still fails. CI runs --expected-failures with this file: an unlisted failure or a listed scenario that passes fails the build. Remove a scenario as soon as it passes; never add one that existed before (check-shrink.ts). See README.",
-  "failing": {}
+  "failing": {
+    "root-shadow": "Intended DIFF: turbo 2.11.17 hashes root internal dependency files by package-relative path without a package prefix, so shadowed paths miss invalidation; systo keeps package prefixes and over-invalidates (stricter, no wrong cache hit).",
+    "workspace-protocol": "Intended DIFF: pnpm links workspace:@scope/extra@8.0.1, so systo adds the app#build -> @scope/extra#build edge; turbo 2.11.17 drops it (wrong order and missed invalidation)."
+  }
 }

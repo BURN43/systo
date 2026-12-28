@@ -1,0 +1,6 @@
+{
+  "name": "parity-root-shadow",
+  "private": true,
+  "packageManager": "pnpm@10.4.1",
+  "devDependencies": { "a": "workspace:*", "b": "workspace:*" }
+}

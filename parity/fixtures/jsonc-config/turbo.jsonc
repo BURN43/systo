@@ -1,0 +1,9 @@
+{
+  // Turborepo 2.11 reads turbo.jsonc
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build",], /* trailing comma */
+      "outputs": ["dist/**",],
+    },
+  },
+}

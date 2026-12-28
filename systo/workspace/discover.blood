@@ -102,13 +102,24 @@ priv fn load_impl(root: str, force_single: bool) -> Workspace needs { std.sys.Fs
     let members: Vec<Member> = []
     let by_name: Map<str, str> = Map.new()
     for dir in dirs {
-        let path = join_rel(root, join_rel(dir, "package.json"))
+        let rel_path = join_rel(dir, "package.json")
+        let path = join_rel(root, rel_path)
         let m = read_manifest(path)?
         let .Some(name) = m.name.clone() else {
-            fail systo.Error { message: "$path: package has no \"name\"" }
+            let fix = if dir.contains("__tests__") {
+                "exclude test fixtures (e.g. add \"!**/__tests__/**\" to pnpm-workspace.yaml) or add a name"
+            } else {
+                "add a name or exclude its directory in pnpm-workspace.yaml"
+            }
+            fail systo.Error { message: "$path: package has no \"name\"; $fix" }
         }
         if by_name.lookup(name) is .Some(other) {
-            fail systo.Error { message: "two packages are named \"$name\": $other and $dir" }
+            let fix = if dir.contains("__tests__") || other.contains("__tests__") {
+                "add \"!**/__tests__/**\" to pnpm-workspace.yaml or rename one"
+            } else {
+                "rename one or exclude its directory in pnpm-workspace.yaml"
+            }
+            fail systo.Error { message: "two packages are named \"$name\": ${other}/package.json and ${rel_path}; $fix" }
         }
         by_name.insert(name.clone(), dir.clone())
         members.push(Member { name, dir: dir.clone(), version: m.version.clone() })

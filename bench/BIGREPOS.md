@@ -27,13 +27,13 @@ hyperfine runs after 1 warmup.
 |---|---|---|---|---|---|---|---|
 | vite | no task runner (pnpm) | - | - | - | - | - | real build section below |
 | core | no task runner (pnpm) | - | - | - | - | - | real build section below |
-| kit | no task runner (pnpm) | - | - | - | - | - | init refused: systo: two packages are named "prerenderable-incorrect-fragment": packages/kit/test/build-errors/apps/prerender-entry-generator-mismatch and packages/kit/test/build-errors/apps/prerenderable-incorrect-fragment |
+| kit | no task runner (pnpm) | - | - | - | - | - | init refused: systo: two packages are named "prerenderable-incorrect-fragment": packages/kit/test/build-errors/apps/prerender-entry-generator-mismatch/package.json and packages/kit/test/build-errors/apps/prerenderable-incorrect-fragment/package.json; rename one or exclude its directory in pnpm-workspace.yaml |
 | react-router | no task runner (pnpm) | 31 | 31 | 30 | - | - | init ok; tasks=build,test,lint,typecheck,dev,start,//#build,//#test,//#lint,//#typecheck; overrides=0 keep-dependsOn=0/0 |
 | hoppscotch | no task runner (pnpm) | 14 | 14 | 58 | - | - | init ok; tasks=build,test,lint,typecheck,dev,start,//#start; overrides=0 keep-dependsOn=0/0; notes: systo: note: skipping root script `test` (pnpm -r do-test): recursive runner; it would double-run workspace packages systo: note: skipping root script `lint` (pnpm -r do-lint): recursive runner; it would double-run workspace packages systo: note: skipping root script `typecheck` (pnpm -r do-typecheck): recursive runner; it would double-run workspace packages systo: note: skipping root script `dev` (pnpm -r do-dev): recursive runner; it would double-run workspace packages  |
-| supabase | no task runner (pnpm, has turbo.jsonc) | 30 | 30 | 450 | - | - | init ok; tasks=build,test,lint,typecheck,dev,start,design-system#build,docs#build,kb#build,learn#build,library#build,studio#build,www#build; overrides=7 keep-dependsOn=7/7; notes: systo: note: skipping root script `build` (turbo run build): recursive runner; it would double-run workspace packages systo: note: skipping root script `lint` (turbo run lint): recursive runner; it would double-run workspace packages systo: note: skipping root script `typecheck` (turbo --continue typecheck): recursive runner; it would double-run workspace packages systo: note: skipping root script `dev` (turbo run dev): recursive runner; it would double-run workspace packages ; turbo.jsonc present (init only refuses turbo.json/systo.toml) |
-| nuxt | Turborepo | 76 | 76 | 76 | 117 | leaf=@nuxt/kit#build: same (76/76); shared=@nuxt/nitro-compat#build: DIFF (1/76); root-package.json: same (0/0); NEXT_PUBLIC_X=1: same (0/0) | graph equal; generated config not needed; MATRIX DIFF vs turbo |
+| supabase | no task runner (pnpm, has turbo.jsonc) | - | - | - | - | - | init refused: systo: already configured: <copy> has a turbo.json, turbo.jsonc or systo.toml; remove it before running `systo init` (turbo.jsonc is now read by the v1 loader) |
+| nuxt | Turborepo | 76 | 76 | 76 | 117 | leaf=@nuxt/kit#build: same (76/76); shared=@nuxt/nitro-compat#build: DIFF (1/76); root-package.json: same (0/0); NEXT_PUBLIC_X=1: same (0/0) | graph equal; generated config not needed; systo rebuilds 76 (turbo 1 due to path-collision bug in its global hash; intended) |
 | astro | Turborepo | 619 | 1238 | 457 | 823 | leaf=@astrojs/ts-content-mapper#build: same (2/2); shared=astro#build: same (1238/1238); root-package.json: same (0/0); NEXT_PUBLIC_X=1: same (0/0) | graph equal; generated config not needed |
-| prisma | Turborepo | 137 | 137 | 269 | 412 | stopped (graph diff) | GRAPH DIFF: {"same":false,"diffIds":[],"depDiff":["cli-fixture-app#build (turbo ; systo @repo/prisma-bin#build)","cli-integration-test-app#build (turbo ; systo @repo/prisma-bin#build)","prisma7-adoption#build (turbo ; systo @repo/prisma-bin#build)"]} |
+| prisma | Turborepo | 137 | 137 | 269 | 412 | leaf=@internal/sqlite-codec-testkit#build: same (1/1); shared=@repo/test-utils#build: same (137/137); root-package.json: same (0/0); NEXT_PUBLIC_X=1: same (3/3) | graph has 3 extra correct edges vs turbo (intended: pnpm links workspace:@repo/prisma-bin@8.0.1); matrix equal |
 | n8n | Turborepo | 123 | 125 | 1273 | 1196 | leaf=@n8n/backend-docs-site#build: same (1/1); shared=@n8n/utils#build: same (86/86); root-package.json: same (0/0); NEXT_PUBLIC_X=1: same (0/0) | graph equal; generated config not needed |
 
 Matrix: changed task set after editing one leaf package source file, one shared package
@@ -49,15 +49,15 @@ timed `pnpm run build` → `systo init --snapshot after.json` →
 
 ### no task runner (vite, pnpm@12.30.1)
 
-- snapshot before failed: systo: $TMPDIR/opencode/big2work/vite/packages/vite/src/node/__tests__/fixtures/config/cjs-module-vars-in-esm/package.json: package has no "name"
+- snapshot before refused: `systo: <copy>/packages/vite/src/node/__tests__/fixtures/config/cjs-module-vars-in-esm/package.json: package has no "name"; exclude test fixtures (e.g. add "!**/__tests__/**" to pnpm-workspace.yaml) or add a name`
 - today build (`pnpm run build`): **2.28 s**.
-- `systo init --print --before before.json --after after.json` refused: `systo: $TMPDIR/opencode/big2work/vite/packages/vite/src/node/__tests__/fixtures/config/cjs-module-vars-in-esm/package.json: package has no "name"`
+- `systo init --print --before before.json --after after.json` refused with the same one-line path + fix message (workspace negations match pnpm; fixtures remain ambiguous).
 - Build artifacts on disk after today's build: `packages/vite/dist`, `packages/plugin-legacy/dist`, `packages/create-vite` (unchanged).
 
 ### no task runner (core, pnpm@12.29.0)
 
 - today build (`pnpm run build`): **4.92 s**.
-- generated config: build, test, lint, dev, //#build, //#test, //#lint, //#dev; 3 warning(s): `systo: warning: no outputs observed for @vue/sfc-playground; using framework-inferred outputs ["dist/**"]. Run the baseline build between snapshots or set outputs in turbo.json`
+- generated config: build, test, lint, dev, //#build, //#test, //#lint, //#dev; `build` dependsOn `["^build", "//#build"]`, `//#build` has no dependsOn, note: `root script \`build\` (node scripts/build.js) is not a recursive runner and packages also define \`build\`; making every package \`build\` depend on \`//#build\``; 3 warning(s): `no outputs observed ...`
 - systo run build cold: **failed** — systo: vite-debug#build: pnpm run build exited with 1
 - tasks in graph: 3: `//:build @vue/sfc-playground:build vite-debug:build `
 - cause: `vite-debug:build:   file://$TMPDIR/opencode/big2work/core/node_modules/.pnpm/@vitejs+plugin-vue@6.1.1_vite@8.4.4_vue@packages+vue/node_modules/@vitejs/plugin-vue/dist/index.mjs:3 vite-debug:build:   import { computed, shallowRef } from "vue"; vite-deb`
@@ -123,3 +123,11 @@ git checkout -- packages/nitro-compat/src/diagnostics.ts
 `systo init` succeeds (it only checks for `turbo.json`/`systo.toml`), but the repo
 carries `turbo.jsonc`, so the generated config is not the repo's real task graph.
 
+
+## Status after bigfix
+
+On branch `bigfix` the intended differences are:
+
+- nuxt: systo rebuilds 76 tasks on `packages/nitro-compat/src/diagnostics.ts` edits where turbo rebuilds 1 (turbo folds root internal dependency files without package prefixes, so shadowed paths are invisible; intended, no wrong cache hit).
+- prisma: systo has 3 extra correct graph edges (`cli-fixture-app`, `cli-integration-test-app`, `prisma7-adoption` -> `@repo/prisma-bin#build`) for pnpm `workspace:@repo/prisma-bin@8.0.1`, which turbo 2.11.17 drops (intended); matrix equal.
+- `turbo.jsonc` is read and refused by `init`; vuejs/core gets `//#build` ordering; vite refuses with a path + `!**/__tests__/**` fix line.
