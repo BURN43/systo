@@ -289,6 +289,63 @@ test "a package turbo.json is an input of that package's tasks; editing it chang
     }
 }
 
+test "a task's inputs globs select its files; an edit outside them keeps its hash" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try {
+            three_packages(root, "echo lib")?
+            put("$root/turbo.json", "{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"], \"inputs\": [\"$$TURBO_DEFAULT$$\", \"!**/*.md\"] }, \"lint\": { \"inputs\": [\"src/**\"] } } }")?
+            put("$root/packages/ui/src/index.ts", "export {}\n")?
+            put("$root/packages/ui/README.md", "docs\n")?
+        }
+        let a: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        let r2 = try put("$root/packages/ui/README.md", "more docs\n")
+        let b: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        t.close()?
+        r?
+        r2?
+        let a = a ?? Map.new()
+        let b = b ?? Map.new()
+        let (ui_a, ui_inputs) = a.get("ui#build")?
+        assert ui_inputs == ["package.json", "src/index.ts"]
+        assert b.get("ui#build")?.0 == ui_a
+    }
+}
+
+test "a root task's default inputs include the nested packages' files, as in Turborepo" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try {
+            put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"npm@11.0.0\", \"workspaces\": [\"packages/*\"], \"scripts\": { \"check\": \"echo root\" } }")?
+            put("$root/turbo.json", "{ \"tasks\": { \"//#check\": {} } }")?
+            put("$root/packages/lib/package.json", "{ \"name\": \"lib\", \"version\": \"1.0.0\", \"scripts\": { \"check\": \"echo lib\" } }")?
+            put("$root/packages/ui/package.json", "{ \"name\": \"ui\", \"version\": \"1.0.0\", \"scripts\": { \"check\": \"echo ui\" } }")?
+            put("$root/packages/ui/src/index.ts", "export {}\n")?
+            put("$root/notes.md", "n\n")?
+            put("$root/.gitignore", "node_modules/\n")?
+            put("$root/packages/ui/node_modules/x/x.js", "x\n")?
+            put("$root/.clot/runs/old.json", "{}")?
+        }
+        // a git repo, so .gitignore applies
+        let cmd = std.sys.command("git")
+        cmd.args.push("init")
+        cmd.args.push("-q")
+        cmd.cwd = root.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME=$root", "GIT_CONFIG_NOSYSTEM=1"])
+        let init: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        let a: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["check", "--filter=//", "--dry=json"])
+        t.close()?
+        r?
+        assert init.is_some()
+        let a = a ?? Map.new()
+        let (_, inputs) = a.get("//#check")?
+        // recorded with turbo 2.11.17 on the same layout
+        assert inputs == [".gitignore", "notes.md", "package.json", "packages/lib/package.json", "packages/ui/package.json", "packages/ui/src/index.ts", "turbo.json"]
+    }
+}
+
 /// npm workspace with one package whose `build` records two variables; `build` declares
 /// `DECLARED` in `env` and `PASSED` in `passThroughEnv`.
 priv fn env_repo(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {

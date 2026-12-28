@@ -127,11 +127,15 @@ pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot
     let out: Vec<TaskHash> = []
     for i in 0..g.nodes.len() {
         let n = g.nodes[i].clone()
-        if !by_dir.contains(n.dir) {
-            by_dir.insert(n.dir.clone(), package_files(ws, n.dir)?)
+        // tasks of one package with the same `inputs` share their listing
+        let key = "${n.dir}\u{0}${std.text.join(n.definition.inputs ?? [], "\u{0}")}\u{0}${n.definition.inputs.is_some()}"
+        if !by_dir.contains(key) {
+            by_dir.insert(key.clone(), task_files(ws, n.dir, n.definition.inputs)?)
+        }
+        if !external.contains(n.dir) {
             external.insert(n.dir.clone(), external_deps_part(lock, n.dir))
         }
-        let fs = by_dir.get(n.dir) ?? []
+        let fs = by_dir.get(key) ?? []
         let deps: Vec<(str, str)> = []
         for d in n.deps {
             // `g` is in topological order: dependencies are hashed already
@@ -263,18 +267,24 @@ priv fn external_deps_part(lock: clot.lockfile.Lockfile, dir: str) -> str {
 }
 
 /// The default input files of the package in `dir` (relative to the root), hashed, always with
-/// its `package.json` and `turbo.json` if they exist. Nested packages (all packages, for the
-/// root package) and `.clot` are left out.
+/// its `package.json` and `turbo.json` if they exist. Packages nested in a package (not in the
+/// root package: Turborepo hashes everything into root tasks) and `.clot` are left out.
 pub fn package_files(ws: clot.workspace.Workspace, dir: str) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    task_files(ws, dir, .None)?
+}
+
+/// The input files of a task of the package in `dir` (relative to the root) selected by its
+/// `inputs` (`clot.inputs.select`), hashed. The default listing leaves out `.clot` and packages
+/// nested in a package other than the root one.
+pub fn task_files(ws: clot.workspace.Workspace, dir: str, inputs: Option<Vec<str>>) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let skip: Vec<str> = [".clot"]
     for p in ws.packages {
-        if p.dir == dir { continue }
-        if dir == "" {
-            skip.push(p.dir.clone())
-        } else if p.dir.starts_with("$dir/") {
+        // the root package keeps the packages' files: Turborepo hashes them into root tasks
+        if p.dir == dir || dir == "" { continue }
+        if p.dir.starts_with("$dir/") {
             skip.push(p.dir[dir.len() + 1..p.dir.len()].clone())
         }
     }
     let abs = clot.workspace.join_rel(ws.root, dir)
-    files(abs, clot.inputs.with_config_files(abs, clot.inputs.list(abs, skip)?)?)?
+    files(abs, clot.inputs.select(ws.root, abs, inputs, skip)?)?
 }
