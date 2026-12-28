@@ -1,0 +1,229 @@
+namespace hemo.run
+
+/// Runs hemo with `args` (without the program name) from directory `cwd` and answers the exit
+/// status: 0 on success; when tasks failed, the largest exit code among them (as Turborepo);
+/// 130/143 when Ctrl-C/SIGTERM stopped the run; 1 when hemo refused the input (the reason is
+/// printed as `hemo: ...` on stderr).
+pub fn execute(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env, std.os.Libc } {
+    let r = try dispatch(args, cwd)
+    match r {
+        .Ok(code) => code,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("hemo: ${e.message}")
+            1
+        },
+    }
+}
+
+priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env, std.os.Libc } fails { hemo.Error } {
+    match hemo.cli.parse(args)? {
+        .Help => {
+            say(hemo.cli.HELP)?
+            0
+        },
+        .Version => {
+            say("${hemo.VERSION}\n")?
+            0
+        },
+        .Run(opts) => if opts.watch {
+            hemo.watch.watch_loop(opts, args, cwd)?
+        } else {
+            run_tasks(opts, args, cwd)?
+        },
+    }
+}
+
+pub fn run_tasks(opts: hemo.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { hemo.Error } {
+    let root = match hemo.v2.detect(cwd)? {
+        .V2(r) => return hemo.v2.run_tasks(opts, args, r)?,
+        .V1 => hemo.workspace.find_root(cwd)?,
+    }
+    let ws = hemo.workspace.load(root)?
+    if !hemo.inputs.in_git_repo(root)? {
+        std.sys.Stdio.eprintln("hemo: warning: not a git repository: inputs are the files on disk not matched by .gitignore")
+    }
+    let turbo = load_turbo(root, ws, opts.verbosity)?
+    // the cache layer stores under this directory (relative to `root` unless absolute)
+    let cache_dir = hemo.config.cache_dir(opts.cache_dir, turbo)
+    if opts.verbosity > 0 {
+        std.sys.Stdio.eprintln("hemo: note: cache directory: $cache_dir")
+    }
+    let g = if opts.filters.is_empty() {
+        hemo.graph.build(ws, turbo, opts.tasks)?
+    } else {
+        hemo.graph.build_scoped(ws, turbo, opts.tasks, hemo.filter.select(ws, opts.filters)?)?
+    }
+    let concurrency = if opts.concurrency_given { opts.concurrency } else { hemo.config.concurrency(turbo)? ?? opts.concurrency }
+    // as Turborepo: a dry run checks the dependencies on persistent tasks, not the concurrency
+    hemo.graph.check_persistent(g, if opts.dry == hemo.cli.DryMode.Off { .Some(concurrency) } else { .None })?
+    let info = hemo.summary.RunInfo {
+        id: run_id(),
+        command: "hemo ${std.text.join(args, " ")}",
+        package_manager: ws.package_manager.command(),
+        exit_code: 0,
+    }
+    let envs = hemo.env.graph(ws, g, hemo.env.current()?, hemo.env.settings(turbo, opts.env_mode, opts.framework_inference)?)
+    let hashes = hemo.hash.graph(ws, turbo, g, envs)?
+    let max_bytes = hemo.config.cache_max_size(turbo)?
+    let plans = cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)), max_bytes)?
+    let trace = opts.verbosity >= 2
+    if trace {
+        for i in 0..g.nodes.len() {
+            let n = g.nodes[i].clone()
+            let h = hashes[i].hash.clone()
+            std.sys.Stdio.eprintln("hemo: trace: ${n.id}: hash $h")
+            std.sys.Stdio.eprintln("hemo: trace: ${n.id}: cache key $h")
+            std.sys.Stdio.eprintln("hemo: trace: ${n.id}: cache lookup ${cache_status(plans.get_cloned(i) ?? .None)}")
+            std.sys.Stdio.eprintln(hemo.summary.env_line(n.id, envs[i]))
+        }
+    }
+    let facts = task_facts(g, hashes, plans)
+    if opts.dry == hemo.cli.DryMode.Json {
+        say(hemo.summary.encode(hemo.summary.with_facts(hemo.summary.of_dry(g, info), facts)))?
+        return 0
+    }
+    if opts.dry == hemo.cli.DryMode.Text {
+        say(hemo.summary.encode_text(hemo.summary.with_facts(hemo.summary.of_dry(g, info), facts)))?
+        return 0
+    }
+    let color = hemo.summary.color_enabled(opts.color ?? std.sys.ColorMode.Auto, 1)
+    let exec_opts = hemo.exec.Options {
+        root: root.clone(),
+        command: hemo.exec.script_command(ws.package_manager),
+        continue_on_error: opts.continue_on_error,
+        concurrency,
+        env: child_envs(envs, hashes),
+        cache: plans,
+        color,
+        trace,
+    }
+    let report = hemo.exec.run(g, exec_opts)?
+    let results = report.results
+    let code = hemo.exec.exit_code_of(report)
+    if opts.summarize {
+        info.exit_code = code
+        // what really happened: a predicted hit whose entry could not be restored ran
+        for i in 0..g.nodes.len() {
+            let .Some(f) = facts.lookup(g.nodes[i].id) else { continue }
+            let actual = f.clone()
+            actual.cache_status = if results[i].cache_hit { "HIT" } else { "MISS" }
+            facts.insert(g.nodes[i].id.clone(), actual)
+        }
+        let path = hemo.summary.write(root, hemo.summary.with_facts(hemo.summary.of_run(g, results, info), facts))?
+        std.sys.Stdio.eprintln("hemo: run summary: $path")
+    }
+    code
+}
+
+/// Each task's process environment, by node index: its filtered environment plus `TURBO_HASH`.
+pub fn child_envs(envs: Vec<hemo.env.TaskEnv>, hashes: Vec<hemo.hash.TaskHash>) -> Vec<Option<Vec<str>>> {
+    let out: Vec<Option<Vec<str>>> = []
+    for i in 0..envs.len() {
+        out.push(.Some(hemo.env.with_hash(envs[i], hashes[i].hash)))
+    }
+    out
+}
+
+/// Hash, inputs and predicted cache status of every task, keyed by task id. Hashes are taken
+/// before anything runs, as Turborepo does.
+pub fn task_facts(g: hemo.graph.TaskGraph, hashes: Vec<hemo.hash.TaskHash>, plans: Vec<Option<hemo.cache.Plan>>) -> Map<str, hemo.summary.TaskFacts> needs { std.sys.Fs } {
+    let facts: Map<str, hemo.summary.TaskFacts> = Map.new()
+    for i in 0..g.nodes.len() {
+        let h = hashes[i].clone()
+        let inputs: Vec<str> = []
+        for f in h.files { inputs.push(f.path.clone()) }
+        facts.insert(g.nodes[i].id.clone(), hemo.summary.TaskFacts { hash: h.hash.clone(), inputs, cache_status: cache_status(plans.get_cloned(i) ?? .None) })
+    }
+    facts
+}
+
+/// `HIT` when the task may read the cache and it has an entry for the task's hash, else `MISS`.
+priv fn cache_status(plan: Option<hemo.cache.Plan>) -> str needs { std.sys.Fs } {
+    if plan is .Some(p) && p.read && hemo.cache.has(p) { "HIT" } else { "MISS" }
+}
+
+/// Each task's cache plan, by node index, as Turborepo 2.11 decides: `cache: false` neither
+/// reads nor writes; `--force` doesn't read but writes; `--cache=local:…` limits both; the log
+/// mode is `--output-logs`, else the task's `outputLogs`, else `full`. `cache_dir` is absolute.
+/// Persistent tasks are not special-cased: Turborepo stores and replays one that exits 0.
+pub fn cache_plans(g: hemo.graph.TaskGraph, hashes: Vec<hemo.hash.TaskHash>, opts: hemo.cli.RunOptions, root: str, cache_dir: str, max_bytes: Option<u64> = .None) -> Vec<Option<hemo.cache.Plan>> fails { hemo.Error } {
+    let out: Vec<Option<hemo.cache.Plan>> = []
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i].clone()
+        let cacheable = n.definition.cache != .Some(false)
+        let logs = if opts.output_logs is .Some(m) {
+            m
+        } else if n.definition.output_logs is .Some(v) {
+            hemo.cache.parse_log_mode(v, "`outputLogs` of ${n.id}")?
+        } else {
+            hemo.cache.LogMode.Full
+        }
+        out.push(.Some(hemo.cache.Plan {
+            dir: cache_dir.clone(),
+            hash: hashes[i].hash.clone(),
+            read: cacheable && opts.cache_read && !opts.force,
+            write: cacheable && opts.cache_write,
+            force: opts.force,
+            root: root.clone(),
+            package_dir: hemo.workspace.join_rel(root, n.dir),
+            outputs: n.definition.outputs.clone() ?? [],
+            logs,
+            compress: opts.cache_compress,
+            max_bytes,
+        }))
+    }
+    out
+}
+
+/// The root `turbo.json` with the package `turbo.json` files merged in (`hemo.config.resolve`).
+/// Notes about ignored keys go to stderr from verbosity 1 on.
+pub fn load_turbo(root: str, ws: hemo.workspace.Workspace, verbosity: u64) -> hemo.config.TurboJson needs { std.sys.Fs, std.sys.Stdio } fails { hemo.Error } {
+    let path = hemo.workspace.join_rel(root, "turbo.json")
+    let .Some(text) = read_optional(path)? else {
+        fail hemo.Error { message: "no turbo.json in $root" }
+    }
+    let notes: Vec<str> = []
+    let turbo = if verbosity > 0 {
+        let parsed = hemo.config.parse_root(text, path)?
+        for n in parsed.notes.clone() { notes.push(n.clone()) }
+        parsed.turbo.clone()
+    } else {
+        hemo.config.parse_turbo(text, path)?
+    }
+    let packages: Vec<hemo.config.PackageConfig> = []
+    for p in ws.packages {
+        let rel = hemo.workspace.join_rel(p.dir, "turbo.json")
+        let .Some(src) = read_optional(hemo.workspace.join_rel(ws.root, rel))? else { continue }
+        let pp = hemo.config.parse_package(src, rel)?
+        for n in pp.notes { notes.push(n.clone()) }
+        packages.push(hemo.config.PackageConfig { name: p.name.clone(), path: rel, turbo: pp.turbo })
+    }
+    if verbosity > 0 {
+        for n in notes { std.sys.Stdio.eprintln("hemo: note: $n") }
+    }
+    hemo.config.resolve(turbo, packages)?
+}
+
+/// The text of `path`, or `.None` when there is no such file.
+priv fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } fails { hemo.Error } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound {
+            return .None
+        } else {
+            fail hemo.Error { message: "cannot read $path: $kind" }
+        },
+        std.Malformed { .. } => fail hemo.Error { message: "$path: not valid UTF-8" },
+    }
+    .Some(text)
+}
+
+/// Unique enough for one repo: wall-clock nanoseconds.
+pub fn run_id() -> str needs { std.sys.Clock } {
+    "${std.sys.Clock.wall().ns}"
+}
+
+pub fn say(s: str) needs { std.sys.Stdio } fails { hemo.Error } {
+    std.sys.Stdio.write_out(s) catch {
+        std.sys.IoError { kind, .. } => fail hemo.Error { message: "cannot write to stdout: $kind" },
+    }
+}

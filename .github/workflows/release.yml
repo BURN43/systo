@@ -1,5 +1,5 @@
 name: release
-# Builds clot for macOS arm64, Linux x86-64 and Linux arm64, checks the
+# Builds hemo for macOS arm64, Linux x86-64 and Linux arm64, checks the
 # binaries, install.sh and the npm package against them, and (only for a pushed
 # v* tag, after approval in the `release` environment) publishes a GitHub
 # release and the npm packages. Everything else is a dry run.
@@ -31,12 +31,12 @@ concurrency:
 env:
   # Pinned checksum of https://blood-lang.org/install.sh.
   BLOOD_INSTALL_SHA256: 274a4dcb8b763c0f565110f77aa764f26b1d46dd071cbed569ecf195ede8adb3
-  # The `blood build` entry for the clot executable, run from the repository root.
-  CLOT_ENTRY: clot.main
+  # The `blood build` entry for the hemo executable, run from the repository root.
+  HEMO_ENTRY: hemo.main
   # Arguments for the smoke run of each binary; its output must not be empty.
-  CLOT_SMOKE_ARGS: "--version"
+  HEMO_SMOKE_ARGS: "--version"
   # Oldest macOS the binary starts on (Blood's default is 15.0; 14.4 is the lowest it accepts).
-  CLOT_MACOS_MIN: "14.4"
+  HEMO_MACOS_MIN: "14.4"
 
 jobs:
   plan:
@@ -102,41 +102,41 @@ jobs:
             # Run on any x86-64 / armv8 CPU, not only AVX2 / armv8.2 (Blood's defaults).
             export BLOOD_CPU=generic
           else
-            export MACOSX_DEPLOYMENT_TARGET="$CLOT_MACOS_MIN"
+            export MACOSX_DEPLOYMENT_TARGET="$HEMO_MACOS_MIN"
           fi
           mkdir -p dist
-          out="$PWD/dist/clot-${{ matrix.target }}"
+          out="$PWD/dist/hemo-${{ matrix.target }}"
           set -- --release -o "$out"
           [ -n "$TRIPLE" ] && set -- "$@" --target "$TRIPLE"
-          blood build "$CLOT_ENTRY" "$@"
+          blood build "$HEMO_ENTRY" "$@"
       - name: Sign (ad hoc)
         if: runner.os == 'macOS'
         run: |
-          codesign --force --sign - --identifier dev.clot.clot dist/clot-${{ matrix.target }}
-          codesign --verify --verbose=2 dist/clot-${{ matrix.target }}
+          codesign --force --sign - --identifier dev.hemo.hemo dist/hemo-${{ matrix.target }}
+          codesign --verify --verbose=2 dist/hemo-${{ matrix.target }}
       - name: Check the binary
         run: |
           set -eu
-          b=dist/clot-${{ matrix.target }}
+          b=dist/hemo-${{ matrix.target }}
           file "$b"
           ls -l "$b"
           if [ "$RUNNER_OS" = macOS ]; then
             otool -L "$b"
             otool -l "$b" | grep -A4 LC_BUILD_VERSION | grep minos
-            codesign -dv "$b" 2>&1 | grep -q 'Identifier=dev.clot.clot'
+            codesign -dv "$b" 2>&1 | grep -q 'Identifier=dev.hemo.hemo'
           else
             # Static: no dynamic section, no interpreter, so no glibc version needed.
             if readelf -d "$b" | grep -q NEEDED || readelf -l "$b" | grep -q INTERP; then
               readelf -d "$b"; echo "::error::$b is not static"; exit 1
             fi
           fi
-          out="$("$b" $CLOT_SMOKE_ARGS)"
+          out="$("$b" $HEMO_SMOKE_ARGS)"
           printf '%s\n' "$out"
           [ -n "$out" ]
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: clot-${{ matrix.target }}
-          path: dist/clot-${{ matrix.target }}
+          name: hemo-${{ matrix.target }}
+          path: dist/hemo-${{ matrix.target }}
           if-no-files-found: error
       - name: Build macOS app and DMG
         if: runner.os == 'macOS'
@@ -144,9 +144,9 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: runner.os == 'macOS'
         with:
-          # Not named clot-*: the package job's pattern download must only pull binaries.
+          # Not named hemo-*: the package job's pattern download must only pull binaries.
           name: macos-app-dmg
-          path: dist/clot-compare-*-macos-arm64.dmg
+          path: dist/hemo-compare-*-macos-arm64.dmg
           if-no-files-found: error
 
   package:
@@ -157,16 +157,16 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 24 }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with: { pattern: clot-*, path: release, merge-multiple: true }
+        with: { pattern: hemo-*, path: release, merge-multiple: true }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { name: macos-app-dmg, path: release }
       - name: Checksums
         working-directory: release
         run: |
           ls -l
-          [ "$(ls clot-* | grep -v '\.dmg$' | wc -l)" -eq 3 ] || { echo "::error::expected 3 binaries"; exit 1; }
-          ls clot-compare-*-macos-arm64.dmg >/dev/null || { echo "::error::expected the macOS DMG"; exit 1; }
-          sha256sum clot-* > SHA256SUMS
+          [ "$(ls hemo-* | grep -v '\.dmg$' | wc -l)" -eq 3 ] || { echo "::error::expected 3 binaries"; exit 1; }
+          ls hemo-compare-*-macos-arm64.dmg >/dev/null || { echo "::error::expected the macOS DMG"; exit 1; }
+          sha256sum hemo-* > SHA256SUMS
           cat SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"
           cp ../LICENSE ../THIRD-PARTY-NOTICES.md .
       - name: Test install.sh and the npm staging script
@@ -203,12 +203,12 @@ jobs:
       - name: install.sh from the release files
         run: |
           set -eu
-          CLOT_INSTALL_BASE_URL="file://$PWD/release" sh install.sh --prefix "$RUNNER_TEMP/clot"
-          want="$(chmod +x release/clot-${{ matrix.target }} && release/clot-${{ matrix.target }} $CLOT_SMOKE_ARGS)"
-          got="$("$RUNNER_TEMP/clot/bin/clot" $CLOT_SMOKE_ARGS)"
+          HEMO_INSTALL_BASE_URL="file://$PWD/release" sh install.sh --prefix "$RUNNER_TEMP/hemo"
+          want="$(chmod +x release/hemo-${{ matrix.target }} && release/hemo-${{ matrix.target }} $HEMO_SMOKE_ARGS)"
+          got="$("$RUNNER_TEMP/hemo/bin/hemo" $HEMO_SMOKE_ARGS)"
           [ "$got" = "$want" ]
-      - name: npm pack, install, npx clot
-        run: sh npm/test/e2e.sh release/clot-${{ matrix.target }} $CLOT_SMOKE_ARGS
+      - name: npm pack, install, npx hemo
+        run: sh npm/test/e2e.sh release/hemo-${{ matrix.target }} $HEMO_SMOKE_ARGS
 
   publish:
     needs: [plan, verify]
@@ -237,16 +237,16 @@ jobs:
           pre=""
           case "$TAG" in *-*) pre="--prerelease" ;; esac
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes $pre release/*
-      - name: npm publish (platform packages first, then clot-run)
+      - name: npm publish (platform packages first, then hemo)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           set -eu
-          chmod +x npm-stage/clot-run-*/bin/clot
-          # Pre-releases (vX.Y.Z-beta.N) go to the "beta" dist-tag so `npm i clot-run` keeps the last stable.
+          chmod +x npm-stage/hemo-*/bin/hemo
+          # Pre-releases (vX.Y.Z-beta.N) go to the "beta" dist-tag so `npm i hemo` keeps the last stable.
           dist_tag=latest
           case "$TAG" in *-*) dist_tag=beta ;; esac
-          for d in npm-stage/clot-run-*/ npm-stage/clot-run/; do
+          for d in npm-stage/hemo-*/ npm-stage/hemo/; do
             (cd "$d" && npm publish --provenance --access public --tag "$dist_tag")
           done

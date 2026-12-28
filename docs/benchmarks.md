@@ -1,7 +1,7 @@
 # Benchmarks
 
-clot is measured against **Turborepo 2.11.17** on public monorepos. The
-benchmark is scripted and reproducible, and it includes the cases where clot
+hemo is measured against **Turborepo 2.11.17** on public monorepos. The
+benchmark is scripted and reproducible, and it includes the cases where hemo
 loses. The raw generated output of the last run is in
 [bench/RESULTS.md](../bench/RESULTS.md); this page explains it and presents
 the same numbers.
@@ -13,8 +13,8 @@ evolve.
 
 Both tools run in the same copy of a repository, under `nice -n 19`, one at a
 time. Times are hyperfine mean ± stddev over 5 runs (3 cold runs); lower is
-better. Speedup compares clot to Turborepo on the same repo and metric. Rows
-where clot is slower are kept and marked as losses.
+better. Speedup compares hemo to Turborepo on the same repo and metric. Rows
+where hemo is slower are kept and marked as losses.
 
 - **Dry run** (`run build --dry=json`): config parsing, workspace discovery,
   task graph and input hashing on the repository's real `turbo.json`. No tasks
@@ -57,7 +57,7 @@ cargo, and the `command` key is unsupported).
 
 | | |
 |---|---|
-| clot | 0.1.0 (commit 0d4a8eb) |
+| hemo | 0.1.0 (commit 0d4a8eb) |
 | Turborepo | 2.11.17 |
 | Blood | blood 0.0.25 (store vintage #e480e909) |
 | Node | v26.7.0 |
@@ -67,13 +67,13 @@ cargo, and the `command` key is unsupported).
 
 Hardware and OS note: record your machine and OS here when you re-run the
 benchmark. Results are single-machine; absolute milliseconds are not
-comparable across machines, the clot-vs-turbo ratio on the same machine is.
+comparable across machines, the hemo-vs-turbo ratio on the same machine is.
 
 ## Timings (ms)
 
 ### create-t3-turbo (13 packages)
 
-| Metric | clot | turbo 2.11.17 | clot vs turbo |
+| Metric | hemo | turbo 2.11.17 | hemo vs turbo |
 |---|---|---|---|
 | hashing / graph (dry run) | 9.7 ± 0.1 | 49.4 ± 2.2 | 5.10x faster |
 | cold run | 430 ± 6.2 | 412 ± 5.4 | 1.04x slower (loss) |
@@ -82,7 +82,7 @@ comparable across machines, the clot-vs-turbo ratio on the same machine is.
 
 ### langfuse (14 packages)
 
-| Metric | clot | turbo 2.11.17 | clot vs turbo |
+| Metric | hemo | turbo 2.11.17 | hemo vs turbo |
 |---|---|---|---|
 | hashing / graph (dry run) | 207 ± 1.0 | 275 ± 1.4 | 1.33x faster |
 | cold run | 721 ± 10.2 | 1175 ± 15.8 | 1.63x faster |
@@ -91,7 +91,7 @@ comparable across machines, the clot-vs-turbo ratio on the same machine is.
 
 ### documenso (16 packages)
 
-| Metric | clot | turbo 2.11.17 | clot vs turbo |
+| Metric | hemo | turbo 2.11.17 | hemo vs turbo |
 |---|---|---|---|
 | hashing / graph (dry run) | 103 ± 1.7 | 127 ± 5.4 | 1.23x faster |
 | cold run | 610 ± 11.6 | 769 ± 30.4 | 1.26x faster |
@@ -100,7 +100,7 @@ comparable across machines, the clot-vs-turbo ratio on the same machine is.
 
 ### ui (6 packages)
 
-| Metric | clot | turbo 2.11.17 | clot vs turbo |
+| Metric | hemo | turbo 2.11.17 | hemo vs turbo |
 |---|---|---|---|
 | hashing / graph (dry run) | 92.8 ± 2.0 | 169 ± 1.4 | 1.82x faster |
 | cold run | 380 ± 11.4 | 665 ± 11.3 | 1.75x faster |
@@ -109,7 +109,7 @@ comparable across machines, the clot-vs-turbo ratio on the same machine is.
 
 ### monorepo-benchmarks (110 packages)
 
-| Metric | clot | turbo 2.11.17 | clot vs turbo |
+| Metric | hemo | turbo 2.11.17 | hemo vs turbo |
 |---|---|---|---|
 | hashing / graph (dry run) | 2322 ± 11.7 | 2529 ± 64.8 | 1.09x faster |
 | cold run | 5168 ± 71.8 | 8412 ± 614 | 1.63x faster |
@@ -120,13 +120,13 @@ comparable across machines, the clot-vs-turbo ratio on the same machine is.
 
 Execution metrics skipped: no workspace packages are present in this checkout.
 
-| Metric | clot | turbo 2.11.17 | clot vs turbo |
+| Metric | hemo | turbo 2.11.17 | hemo vs turbo |
 |---|---|---|---|
 | hashing / graph (dry run) | 74.2 ± 0.6 | 89.8 ± 1.7 | 1.21x faster |
 
 ### turborepo (19 packages)
 
-| Metric | clot | turbo 2.11.17 | clot vs turbo |
+| Metric | hemo | turbo 2.11.17 | hemo vs turbo |
 |---|---|---|---|
 | hashing / graph (dry run) | 159 ± 1.7 | 228 ± 8.6 | 1.43x faster |
 | cold run | 837 ± 17.5 | 1572 ± 35.3 | 1.88x faster |
@@ -135,23 +135,23 @@ Execution metrics skipped: no workspace packages are present in this checkout.
 
 ## Peak memory (MiB)
 
-- **create-t3-turbo**: dry run: clot 6.4 vs turbo 13.8; cached run: clot 6.8 vs
+- **create-t3-turbo**: dry run: hemo 6.4 vs turbo 13.8; cached run: hemo 6.8 vs
   turbo 13.9.
-- **langfuse**: dry run: clot 31.2 vs turbo 13.8; cached run: clot 26.5 vs
-  turbo 13.8. (clot higher)
-- **documenso**: dry run: clot 9.7 vs turbo 13.9; cached run: clot 8.3 vs
+- **langfuse**: dry run: hemo 31.2 vs turbo 13.8; cached run: hemo 26.5 vs
+  turbo 13.8. (hemo higher)
+- **documenso**: dry run: hemo 9.7 vs turbo 13.9; cached run: hemo 8.3 vs
   turbo 13.8.
-- **ui**: dry run: clot 16.6 vs turbo 13.9; cached run: clot 16.9 vs turbo
-  13.8. (clot higher)
-- **monorepo-benchmarks**: dry run: clot 146.8 vs turbo 13.9; cached run: clot
-  147.1 vs turbo 13.9. (clot higher)
-- **next.js**: dry run: clot 52.9 vs turbo 13.9. (clot higher)
-- **turborepo**: dry run: clot 15.9 vs turbo 13.9; cached run: clot 15.7 vs
-  turbo 14.0. (clot higher)
+- **ui**: dry run: hemo 16.6 vs turbo 13.9; cached run: hemo 16.9 vs turbo
+  13.8. (hemo higher)
+- **monorepo-benchmarks**: dry run: hemo 146.8 vs turbo 13.9; cached run: hemo
+  147.1 vs turbo 13.9. (hemo higher)
+- **next.js**: dry run: hemo 52.9 vs turbo 13.9. (hemo higher)
+- **turborepo**: dry run: hemo 15.9 vs turbo 13.9; cached run: hemo 15.7 vs
+  turbo 14.0. (hemo higher)
 
 ## Binary and install size (KiB, disk usage)
 
-| | clot | turbo |
+| | hemo | turbo |
 |---|---|---|
 | Executable | 1886 | 53873 (native binary; 1196 B node wrapper) |
 | Install tree | 1888 (install.sh bin only) | 54948 (turbo + platform npm packages) |
@@ -166,7 +166,7 @@ Prerequisites:
 - Blood 0.0.25 (`blood` on `PATH`; see `.blood-version`)
 - Node.js, pnpm and [hyperfine](https://github.com/sharkdp/hyperfine)
 - The seven public repositories above, cloned read-only into one data
-  directory. The default is `~/Downloads/clot-testdata`; each repository is
+  directory (default under `~/Downloads`, override with `HEMO_BENCH_DATA`); each repository is
   read from `<data>/<name>` (or `<data>/<name>/repo` or `<data>/big/<name>`).
   The script copies each into `bench/.work` and never modifies the originals.
 
@@ -176,12 +176,12 @@ Run:
 sh bench/run.sh
 ```
 
-The script builds `out/clot`, installs the pinned `turbo` in `parity/` if
+The script builds `out/hemo`, installs the pinned `turbo` in `parity/` if
 needed, and rewrites `bench/RESULTS.md`. Options via environment variables:
 
 ```sh
-CLOT_BENCH_DATA=/path/to/repos sh bench/run.sh
-CLOT_BENCH_RUNS=5 CLOT_BENCH_COLD_RUNS=3 sh bench/run.sh
+HEMO_BENCH_DATA=/path/to/repos sh bench/run.sh
+HEMO_BENCH_RUNS=5 HEMO_BENCH_COLD_RUNS=3 sh bench/run.sh
 ```
 
 ## Limits

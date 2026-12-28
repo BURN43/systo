@@ -1,40 +1,40 @@
 #!/bin/sh
-# Install clot from GitHub releases. No sudo, no root.
+# Install hemo from GitHub releases. No sudo, no root.
 #
-#   curl -fsSL https://raw.githubusercontent.com/BURN43/clot/main/install.sh | sh
-#   curl -fsSL .../install.sh | sh -s -- --version v0.1.0 --prefix "$HOME/.clot"
+#   curl -fsSL https://raw.githubusercontent.com/BURN43/hemo/main/install.sh | sh
+#   curl -fsSL .../install.sh | sh -s -- --version v0.1.0 --prefix "$HOME/.hemo"
 #
 # Options:
 #   --version TAG   release tag to install (default: latest)
-#   --prefix DIR    install to DIR/bin/clot (default: ~/.local, i.e. ~/.local/bin/clot)
+#   --prefix DIR    install to DIR/bin/hemo (default: ~/.local, i.e. ~/.local/bin/hemo)
 #   -h, --help      show this help
 #
 # Environment (mainly for testing):
-#   CLOT_INSTALL_BASE_URL  directory holding the assets and SHA256SUMS
+#   HEMO_INSTALL_BASE_URL  directory holding the assets and SHA256SUMS
 #                          (overrides --version; file:// works)
-#   CLOT_UNAME_S, CLOT_UNAME_M  override `uname -s` / `uname -m`
+#   HEMO_UNAME_S, HEMO_UNAME_M  override `uname -s` / `uname -m`
 set -eu
 
-REPO="BURN43/clot"
+REPO="BURN43/hemo"
 
-say() { printf 'clot-install: %s\n' "$*"; }
-die() { printf 'clot-install: error: %s\n' "$*" >&2; exit 1; }
+say() { printf 'hemo-install: %s\n' "$*"; }
+die() { printf 'hemo-install: error: %s\n' "$*" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
 usage: install.sh [--version TAG] [--prefix DIR]
   --version TAG   release tag to install (default: latest)
-  --prefix DIR    install to DIR/bin/clot (default: ~/.local)
+  --prefix DIR    install to DIR/bin/hemo (default: ~/.local)
 Verifies the download against the release's SHA256SUMS. Needs no sudo.
 EOF
 }
 
 # detect_target: prints macos-arm64, linux-x64 or linux-arm64; fails otherwise.
 detect_target() {
-  os="${CLOT_UNAME_S:-$(uname -s)}"
-  arch="${CLOT_UNAME_M:-$(uname -m)}"
+  os="${HEMO_UNAME_S:-$(uname -s)}"
+  arch="${HEMO_UNAME_M:-$(uname -m)}"
   # An x86-64 shell under Rosetta on Apple silicon still gets the arm64 binary.
-  if [ -z "${CLOT_UNAME_M:-}" ] && [ "$os/$arch" = Darwin/x86_64 ] &&
+  if [ -z "${HEMO_UNAME_M:-}" ] && [ "$os/$arch" = Darwin/x86_64 ] &&
      [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
     arch=arm64
   fi
@@ -82,18 +82,18 @@ main() {
   done
 
   target="$(detect_target)" ||
-    die "unsupported platform: ${CLOT_UNAME_S:-$(uname -s)}/${CLOT_UNAME_M:-$(uname -m)} (prebuilt: macOS arm64, Linux x86-64, Linux arm64)"
-  asset="clot-$target"
+    die "unsupported platform: ${HEMO_UNAME_S:-$(uname -s)}/${HEMO_UNAME_M:-$(uname -m)} (prebuilt: macOS arm64, Linux x86-64, Linux arm64)"
+  asset="hemo-$target"
 
-  if [ -n "${CLOT_INSTALL_BASE_URL:-}" ]; then
-    base="$CLOT_INSTALL_BASE_URL"
+  if [ -n "${HEMO_INSTALL_BASE_URL:-}" ]; then
+    base="$HEMO_INSTALL_BASE_URL"
   elif [ -n "$version" ]; then
     base="https://github.com/$REPO/releases/download/$version"
   else
     base="https://github.com/$REPO/releases/latest/download"
   fi
 
-  tmp="$(mktemp -d "${TMPDIR:-/tmp}/clot-install.XXXXXX")"
+  tmp="$(mktemp -d "${TMPDIR:-/tmp}/hemo-install.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT INT TERM
 
   say "downloading $asset from $base"
@@ -109,10 +109,10 @@ main() {
   bindir="$prefix/bin"
   mkdir -p "$bindir"
   chmod 755 "$tmp/$asset"
-  # Copy next to the destination, then rename: an existing clot is replaced atomically or not at all.
-  cp "$tmp/$asset" "$bindir/.clot.tmp.$$"
-  mv -f "$bindir/.clot.tmp.$$" "$bindir/clot"
-  say "installed $bindir/clot"
+  # Copy next to the destination, then rename: an existing hemo is replaced atomically or not at all.
+  cp "$tmp/$asset" "$bindir/.hemo.tmp.$$"
+  mv -f "$bindir/.hemo.tmp.$$" "$bindir/hemo"
+  say "installed $bindir/hemo"
 
   case ":${PATH:-}:" in
     *":$bindir:"*) ;;

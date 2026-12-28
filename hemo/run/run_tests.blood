@@ -1,0 +1,528 @@
+namespace hemo.run
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn manifest(name: str, build: str, deps: Vec<str>) -> str {
+    let ds: Vec<str> = []
+    for d in deps {
+        ds.push("\"$d\": \"*\"")
+    }
+    "{ \"name\": \"$name\", \"version\": \"1.0.0\", \"scripts\": { \"build\": ${std.text.fmt_quoted(build)} }, \"dependencies\": { ${std.text.join(ds, ", ")} } }"
+}
+
+/// npm workspace: app -> ui -> lib, `build` depends on `^build`. Each build writes a marker.
+priv fn three_packages(root: str, lib_build: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"npm@11.0.0\", \"workspaces\": [\"packages/*\"] }")?
+    put("$root/turbo.json", "{\n  // JSONC on purpose\n  \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"], }, },\n}\n")?
+    put("$root/packages/lib/package.json", manifest("lib", lib_build, []))?
+    put("$root/packages/ui/package.json", manifest("ui", "echo built ui && touch built", ["lib"]))?
+    put("$root/packages/app/package.json", manifest("app", "echo built app && touch built", ["ui"]))?
+}
+
+priv fn index_of(s: str, needle: str) -> u64 {
+    s.find(needle) ?? std.u64.MAX
+}
+
+priv fn stdout_text() -> str needs { std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.CaptureControl.stdout_text() ?? ""
+}
+
+priv fn stderr_text() -> str needs { std.sys.Stdio.CaptureControl } {
+    std.sys.Stdio.CaptureControl.stderr_text() ?? ""
+}
+
+@timeout(ms: 120000)
+test "hemo build runs lib before ui before app with prefixed output" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try three_packages(root, "echo built lib")
+        let code = execute(["build", "--summarize"], "$root/packages/app")
+        let out = stdout_text()
+        let runs = std.sys.Fs.list("$root/.hemo/runs") ?? []
+        t.close()?
+        r?
+        assert code == 0
+        let lib = index_of(out, "lib:build: built lib")
+        let ui = index_of(out, "ui:build: built ui")
+        let app = index_of(out, "app:build: built app")
+        assert lib < ui && ui < app && app != std.u64.MAX
+        assert runs.len() == 1
+    }
+}
+
+@timeout(ms: 120000)
+test "a failing script exits non-zero and its dependents don't run" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib breaks; exit 7")
+        let code = execute(["run", "build"], root)
+        let ui_ran = std.sys.Fs.exists("$root/packages/ui/built") ?? true
+        let app_ran = std.sys.Fs.exists("$root/packages/app/built") ?? true
+        let err = stderr_text()
+        t.close()?
+        r?
+        assert code != 0
+        assert !ui_ran && !app_ran
+        assert err.contains("lib#build")
+    }
+}
+
+@timeout(ms: 120000)
+test "a dependency cycle is reported with its path" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib")
+        // lib now depends on app: lib -> app -> ui -> lib
+        let r2 = try put("$root/packages/lib/package.json", manifest("lib", "echo lib", ["app"]))
+        let code = execute(["build"], root)
+        let err = stderr_text()
+        t.close()?
+        r?
+        r2?
+        assert code == 1
+        assert err.contains("cyclic dependency detected: app#build -> ui#build -> lib#build -> app#build")
+    }
+}
+
+@timeout(ms: 120000)
+test "a Turborepo 1.x turbo.json is refused with a migrate hint" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib")
+        let r2 = try put("$root/turbo.json", "{ \"pipeline\": { \"build\": {} } }")
+        let code = execute(["build"], root)
+        let err = stderr_text()
+        t.close()?
+        r?
+        r2?
+        assert code == 1
+        assert err.contains("pipeline") && err.contains("migrate")
+    }
+}
+
+@timeout(ms: 120000)
+test "--dry=json prints the graph and runs nothing" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib && touch built")
+        let code = execute(["run", "build", "--dry=json"], root)
+        let out = stdout_text()
+        let ran = std.sys.Fs.exists("$root/packages/lib/built") ?? true
+        t.close()?
+        r?
+        assert code == 0
+        assert !ran
+        let doc = std.json.Value.parse(out)?
+        assert doc.get("tasks")?.len() == 3
+        assert doc.get("tasks")?.at(2)?.get("taskId")?.as_str() == .Some("app#build")
+    }
+}
+
+@timeout(ms: 120000)
+test "a package turbo.json extends the root one" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib")
+        let r2 = try put("$root/packages/ui/turbo.json", "{ \"$$schema\": \"x\", \"extends\": [\"//\"], \"tasks\": { \"deploy\": { \"dependsOn\": [\"build\"] } } }")
+        let code = execute(["deploy", "--dry=json"], root)
+        let out = stdout_text()
+        let err = stderr_text()
+        t.close()?
+        r?
+        r2?
+        assert code == 0
+        assert !err.contains("schema")
+        let doc = std.json.Value.parse(out)?
+        let tasks = doc.get("tasks")?
+        assert tasks.len() == 3
+        assert tasks.at(2)?.get("taskId")?.as_str() == .Some("ui#deploy")
+    }
+}
+
+@timeout(ms: 120000)
+test "-v prints the turbo.json keys hemo ignores" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib")
+        let r2 = try put("$root/packages/ui/turbo.json", "{ \"$$schema\": \"x\", \"extends\": [\"//\"] }")
+        let code = execute(["build", "--dry=json", "-v"], root)
+        let err = stderr_text()
+        t.close()?
+        r?
+        r2?
+        assert code == 0
+        assert err.contains("packages/ui/turbo.json") && err.contains("$$schema")
+    }
+}
+
+@timeout(ms: 120000)
+test "a package turbo.json without extends is refused naming the file" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib")
+        let r2 = try put("$root/packages/ui/turbo.json", "{ \"tasks\": {} }")
+        let code = execute(["build", "--dry=json"], root)
+        let err = stderr_text()
+        t.close()?
+        r?
+        r2?
+        assert code == 1
+        assert err.contains("packages/ui/turbo.json") && err.contains("extends")
+    }
+}
+
+priv fn dry_tasks(root: str, args: Vec<str>) -> Map<str, (str, Vec<str>)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals, std.sys.Stdio.CaptureControl, std.os.Libc } fails { std.json.Bad, NotFound } {
+    let before = stdout_text()
+    let code = execute(args, root)
+    let all = stdout_text()
+    let out = all[before.len()..all.len()].clone()
+    let m: Map<str, (str, Vec<str>)> = Map.new()
+    if code != 0 { return m }
+    let doc = std.json.Value.parse(out)?
+    let tasks = doc.get("tasks")?
+    for i in 0..tasks.len() {
+        let t = tasks.at(i)?
+        let ins: Vec<str> = []
+        let arr = t.get("inputs")?
+        for k in 0..arr.len() { ins.push(arr.at(k)?.as_str() ?? "") }
+        m.insert(t.get("taskId")?.as_str() ?? "", (t.get("hash")?.as_str() ?? "", ins))
+    }
+    m
+}
+
+@timeout(ms: 120000)
+test "--dry=json reports inputs and hashes; an edit changes the package's and dependents' hashes" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try {
+            three_packages(root, "echo lib")?
+            put("$root/packages/ui/src/index.ts", "export {}\n")?
+            put("$root/.hemo/runs/old.json", "{}")?
+        }
+        let a: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        let b: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        let r2 = try put("$root/packages/ui/src/index.ts", "export const x = 1\n")
+        let c: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        t.close()?
+        r?
+        r2?
+        let a = a ?? Map.new()
+        let b = b ?? Map.new()
+        let c = c ?? Map.new()
+        let (lib_a, lib_inputs) = a.get("lib#build")?
+        let (ui_a, ui_inputs) = a.get("ui#build")?
+        let (app_a, _) = a.get("app#build")?
+        assert lib_a.len() == 64
+        assert lib_inputs == ["package.json"]
+        assert ui_inputs == ["package.json", "src/index.ts"]
+        // same inputs, same hashes
+        assert b.get("lib#build")?.0 == lib_a && b.get("ui#build")?.0 == ui_a && b.get("app#build")?.0 == app_a
+        // ui edited: ui and its dependent app miss, lib keeps its hash
+        assert c.get("lib#build")?.0 == lib_a
+        assert c.get("ui#build")?.0 != ui_a
+        assert c.get("app#build")?.0 != app_a
+    }
+}
+
+@timeout(ms: 120000)
+test "--dry=text prints the tasks without running them" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib && touch built")
+        let code = execute(["build", "--dry"], root)
+        let out = stdout_text()
+        let ran = std.sys.Fs.exists("$root/packages/lib/built") ?? true
+        t.close()?
+        r?
+        assert code == 0
+        assert !ran
+        assert out.contains("ui#build\n")
+        assert out.contains("  Dependencies             = lib#build\n")
+        assert out.contains("  Hash                     = ")
+    }
+}
+
+@timeout(ms: 120000)
+test "--filter scopes the run; a git range filter outside a repository is an error" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib")
+        let code = execute(["run", "build", "--filter=ui", "--dry=json"], root)
+        let out = stdout_text()
+        let code2 = execute(["run", "build", "--filter=[main...HEAD]"], root)
+        let err = stderr_text()
+        t.close()?
+        r?
+        assert code == 0
+        let doc = std.json.Value.parse(out)?
+        assert doc.get("tasks")?.len() == 2
+        assert doc.get("tasks")?.at(1)?.get("taskId")?.as_str() == .Some("ui#build")
+        assert code2 == 1
+        assert err.contains("is not part of a Git repository")
+    }
+}
+
+@timeout(ms: 120000)
+test "a package turbo.json is an input of that package's tasks; editing it changes their hash" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try {
+            three_packages(root, "echo lib")?
+            put("$root/packages/ui/turbo.json", "{ \"extends\": [\"//\"], \"tasks\": {} }")?
+        }
+        let a: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        let r2 = try put("$root/packages/ui/turbo.json", "{ \"extends\": [\"//\"], \"tasks\": {} }\n")
+        let b: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        t.close()?
+        r?
+        r2?
+        let a = a ?? Map.new()
+        let b = b ?? Map.new()
+        let (ui_a, ui_inputs) = a.get("ui#build")?
+        assert ui_inputs == ["package.json", "turbo.json"]
+        assert b.get("lib#build")?.0 == a.get("lib#build")?.0
+        assert b.get("ui#build")?.0 != ui_a
+        assert b.get("app#build")?.0 != a.get("app#build")?.0
+    }
+}
+
+@timeout(ms: 120000)
+test "a task's inputs globs select its files; an edit outside them keeps its hash" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try {
+            three_packages(root, "echo lib")?
+            put("$root/turbo.json", "{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"], \"inputs\": [\"$$TURBO_DEFAULT$$\", \"!**/*.md\"] }, \"lint\": { \"inputs\": [\"src/**\"] } } }")?
+            put("$root/packages/ui/src/index.ts", "export {}\n")?
+            put("$root/packages/ui/README.md", "docs\n")?
+        }
+        let a: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        let r2 = try put("$root/packages/ui/README.md", "more docs\n")
+        let b: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        t.close()?
+        r?
+        r2?
+        let a = a ?? Map.new()
+        let b = b ?? Map.new()
+        let (ui_a, ui_inputs) = a.get("ui#build")?
+        assert ui_inputs == ["package.json", "src/index.ts"]
+        assert b.get("ui#build")?.0 == ui_a
+    }
+}
+
+@timeout(ms: 120000)
+test "a root task's default inputs include the nested packages' files, as in Turborepo" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try {
+            put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"npm@11.0.0\", \"workspaces\": [\"packages/*\"], \"scripts\": { \"check\": \"echo root\" } }")?
+            put("$root/turbo.json", "{ \"tasks\": { \"//#check\": {} } }")?
+            put("$root/packages/lib/package.json", "{ \"name\": \"lib\", \"version\": \"1.0.0\", \"scripts\": { \"check\": \"echo lib\" } }")?
+            put("$root/packages/ui/package.json", "{ \"name\": \"ui\", \"version\": \"1.0.0\", \"scripts\": { \"check\": \"echo ui\" } }")?
+            put("$root/packages/ui/src/index.ts", "export {}\n")?
+            put("$root/notes.md", "n\n")?
+            put("$root/.gitignore", "node_modules/\n")?
+            put("$root/packages/ui/node_modules/x/x.js", "x\n")?
+            put("$root/.hemo/runs/old.json", "{}")?
+        }
+        // a git repo, so .gitignore applies
+        let cmd = std.sys.command("git")
+        cmd.args.push("init")
+        cmd.args.push("-q")
+        cmd.cwd = root.clone()
+        cmd.env = .Some(["PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME=$root", "GIT_CONFIG_NOSYSTEM=1"])
+        let init: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+        let a: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["check", "--filter=//", "--dry=json"])
+        t.close()?
+        r?
+        assert init.is_some()
+        let a = a ?? Map.new()
+        let (_, inputs) = a.get("//#check")?
+        // recorded with turbo 2.11.17 on the same layout
+        assert inputs == [".gitignore", "notes.md", "package.json", "packages/lib/package.json", "packages/ui/package.json", "packages/ui/src/index.ts", "turbo.json"]
+    }
+}
+
+/// npm workspace with one package whose `build` records two variables; `build` declares
+/// `DECLARED` in `env` and `PASSED` in `passThroughEnv`.
+priv fn env_repo(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"npm@11.0.0\", \"workspaces\": [\"packages/*\"] }")?
+    put("$root/turbo.json", "{ \"tasks\": { \"build\": { \"env\": [\"DECLARED\"], \"passThroughEnv\": [\"PASSED\"] } } }")?
+    put("$root/packages/lib/package.json", manifest("lib", "echo \"D=$${DECLARED-unset} P=$${PASSED-unset} U=$${UNDECLARED-unset} H=$${TURBO_HASH:+set}\" > seen.txt", []))?
+}
+
+priv fn seen_with(root: str, args: Vec<str>, declared: str, passed: str, undeclared: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals, std.os.Libc } fails { std.Malformed } {
+    let patch = std.sys.EnvPatch.new().set("DECLARED", declared)?.set("PASSED", passed)?.set("UNDECLARED", undeclared)?
+    provide { std.sys.Env.Overlay(move patch) } {
+        let code = execute(args, root)
+        if code != 0 { return "exit $code" }
+    }
+    std.sys.Fs.read_text("$root/packages/lib/seen.txt") ?? "unreadable"
+}
+
+priv fn dry_hash_with(root: str, declared: str, passed: str, undeclared: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals, std.sys.Stdio.CaptureControl, std.os.Libc } fails { std.Malformed, std.json.Bad, NotFound } {
+    let patch = std.sys.EnvPatch.new().set("DECLARED", declared)?.set("PASSED", passed)?.set("UNDECLARED", undeclared)?
+    provide { std.sys.Env.Overlay(move patch) } {
+        let m = dry_tasks(root, ["build", "--dry=json"])?
+        m.get("lib#build")?.0
+    }
+}
+
+@timeout(ms: 120000)
+test "strict env mode: a script sees declared and pass-through variables, not undeclared ones" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try env_repo(root)
+        let strict: Result<str, std.Malformed> = try seen_with(root, ["build"], "d", "p", "u")
+        let loose: Result<str, std.Malformed> = try seen_with(root, ["build", "--env-mode=loose"], "d", "p", "u")
+        t.close()?
+        r?
+        assert strict? == "D=d P=p U=unset H=set\n"
+        assert loose? == "D=d P=p U=u H=set\n"
+    }
+}
+
+@timeout(ms: 120000)
+test "only declared variables change the task hash" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try env_repo(root)
+        let a: Option<str> = try dry_hash_with(root, "one", "p", "u")
+        let b: Option<str> = try dry_hash_with(root, "one", "other", "other")
+        let c: Option<str> = try dry_hash_with(root, "two", "p", "u")
+        t.close()?
+        r?
+        let a = a ?? ""
+        assert a.len() == 64
+        assert (b ?? "") == a
+        assert (c ?? "") != a
+    }
+}
+
+/// npm workspace in a git repo with one package `lib`: `build` appends to the ignored `ran.txt`
+/// and writes `dist/o.txt` (`outputs: ["dist/**"]`).
+priv fn cache_repo(root: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"npm@11.0.0\", \"workspaces\": [\"packages/*\"] }")?
+    put("$root/turbo.json", "{ \"tasks\": { \"build\": { \"outputs\": [\"dist/**\"] } } }")?
+    put("$root/.gitignore", "dist/\nran.txt\n.hemo/\n")?
+    put("$root/packages/lib/package.json", manifest("lib", "echo ran >> ran.txt; mkdir -p dist && echo out > dist/o.txt && echo building", []))?
+    let cmd = std.sys.command("git")
+    cmd.args.push("init")
+    cmd.args.push("-q")
+    cmd.cwd = root.clone()
+    let _ = std.sys.Process.run_status(cmd)?
+}
+
+@timeout(ms: 120000)
+test "a second run is a cache hit: outputs restored, log replayed, script not run; --force runs it" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try cache_repo(root)
+        let first = execute(["build"], root)
+        std.sys.Fs.remove_tree("$root/packages/lib/dist") ?? ()
+        let dry = execute(["build", "--dry=json"], root)
+        let dry_out = stdout_text()
+        let second = execute(["build"], root)
+        let ran_twice = std.sys.Fs.read_text("$root/packages/lib/ran.txt") ?? ""
+        let restored = std.sys.Fs.read_text("$root/packages/lib/dist/o.txt") ?? ""
+        let forced = execute(["build", "--force"], root)
+        let ran_forced = std.sys.Fs.read_text("$root/packages/lib/ran.txt") ?? ""
+        let out = stdout_text()
+        t.close()?
+        r?
+        assert first == 0 && dry == 0 && second == 0 && forced == 0
+        assert dry_out.contains("\"HIT\"")
+        assert ran_twice == "ran\n"
+        assert restored == "out\n"
+        assert out.contains("lib:build: cache hit, replaying logs ")
+        assert out.contains("lib:build: cache bypass, force executing ")
+        assert ran_forced == "ran\nran\n"
+    }
+}
+
+@timeout(ms: 120000)
+test "zstd cache entries are transparent and cacheMaxSize prunes entries after storing" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo")?
+        let root = t.path()
+        let r = try {
+            cache_repo(root)?
+            let first = execute(["build", "--cache-compression=zstd"], root)
+            std.sys.Fs.remove_tree("$root/packages/lib/dist") ?? ()
+            let second = execute(["build", "--cache-compression=zstd"], root)
+            let restored = std.sys.Fs.read_text("$root/packages/lib/dist/o.txt") ?? ""
+            let out = stdout_text()
+            put("$root/turbo.json", "{ \"tasks\": { \"build\": { \"outputs\": [\"dist/**\"] } }, \"cacheMaxSize\": \"1B\" }")?
+            let forced = execute(["build", "--cache-compression=zstd", "--force"], root)
+            let left: u64 = 0
+            for e in std.sys.Fs.list("$root/.hemo/cache") ?? [] {
+                if e.kind == std.sys.FileKind.Dir { left += 1 }
+            }
+            (first, second, forced, restored, out, left)
+        }
+        t.close()?
+        let (first, second, forced, restored, out, left) = r?
+        assert first == 0 && second == 0 && forced == 0
+        assert restored == "out\n"
+        assert out.contains("lib:build: cache hit, replaying logs ")
+        assert left == 0
+    }
+}
+
+@timeout(ms: 120000)
+test "-vv traces hash, cache lookup, outputs, prune count, timing and env summary" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("hemo-trace")?
+        let root = t.path()
+        let r = try cache_repo(root)
+        let first = execute(["build", "-vv"], root)
+        let e1 = stderr_text()
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let second = execute(["build", "-vv"], root)
+        let e2 = stderr_text()
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let plain = execute(["build"], root)
+        let plain_out = stdout_text()
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let colored = execute(["build", "--color"], root)
+        let colored_out = stdout_text()
+        t.close()?
+        r?
+        assert first == 0 && second == 0 && plain == 0 && colored == 0
+        assert e1.contains("hemo: trace: lib#build: hash ")
+        assert e1.contains("hemo: trace: lib#build: cache key ")
+        assert e1.contains("hemo: trace: lib#build: cache lookup MISS")
+        assert e1.contains("hemo: trace: lib#build: outputs collected 2")
+        assert e1.contains("hemo: trace: lib#build: pruned entries 0")
+        assert e1.contains("hemo: trace: lib#build: start")
+        assert e1.contains("hemo: trace: lib#build: end ok in ")
+        assert e1.contains("hemo: trace: env lib#build: passed ")
+        assert e2.contains("hemo: trace: lib#build: cache lookup HIT")
+        assert !plain_out.contains("\u{1b}[")
+        assert colored_out.contains("\u{1b}[")
+        assert colored_out.contains("lib:build: ")
+    }
+}

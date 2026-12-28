@@ -2,7 +2,7 @@
 # The full local check, the source of truth while GitHub Actions are off.
 # Same steps as .github/workflows/ci.yml (parity job) plus the installer tests
 # from release.yml. Runs every step, one after another, under `nice -n 19`
-# (CLOT_CHECK_NICE=<n> to change), and exits 1 if any step failed.
+# (HEMO_CHECK_NICE=<n> to change), and exits 1 if any step failed.
 #
 #   sh scripts/check-local.sh [--base <ref>] [--quick] [--verbose]
 #
@@ -10,12 +10,12 @@
 #                 (default: merge-base of HEAD and origin/integration/v1,
 #                 else origin/main; skipped if neither exists)
 #   --quick       skip the turbo --repeat 2 baseline run and the harness
-#                 self-test (slow, and they don't involve clot)
+#                 self-test (slow, and they don't involve hemo)
 #   --verbose     stream every step's output instead of only failed ones
 #
 # Needs blood (version in .blood-version, on PATH or in ~/.blood/bin), node
 # with type stripping (>= 22.18), pnpm, npm, git. scripts/check-linux.sh runs
-# this inside the clot-linux machine.
+# this inside the hemo-linux machine.
 set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -50,8 +50,8 @@ if [ -z "$base" ]; then
   done
 fi
 
-NICE="${CLOT_CHECK_NICE:-19}"
-LOGS="$(mktemp -d "${TMPDIR:-/tmp}/clot-check.XXXXXX")"
+NICE="${HEMO_CHECK_NICE:-19}"
+LOGS="$(mktemp -d "${TMPDIR:-/tmp}/hemo-check.XXXXXX")"
 trap 'rm -rf "$LOGS"' EXIT
 n=0
 failed=0
@@ -90,10 +90,10 @@ skip() {
 step "blood check" blood check
 step "blood test" blood test
 step "blood lint" blood lint
-step "build clot (out/clot)" blood build clot.main -o out/clot
-step "executor: real signals (stop-check.sh)" sh clot/exec/stop-check.sh out/clot
-step "executor: dev servers (dev-check.sh)" sh clot/exec/dev-check.sh out/clot
-step "watch: real changes (watch-check.sh)" sh clot/watch/watch-check.sh out/clot
+step "build hemo (out/hemo)" blood build hemo.main -o out/hemo
+step "executor: real signals (stop-check.sh)" sh hemo/exec/stop-check.sh out/hemo
+step "executor: dev servers (dev-check.sh)" sh hemo/exec/dev-check.sh out/hemo
+step "watch: real changes (watch-check.sh)" sh hemo/watch/watch-check.sh out/hemo
 step "parity: pnpm install" sh -c 'cd parity && pnpm install --frozen-lockfile'
 step "parity: harness unit tests" sh -c 'cd parity && node --test test/*.test.ts'
 if [ "$quick" = 1 ]; then
@@ -103,10 +103,10 @@ else
   step "parity: turbo reproduces baselines (x2)" node parity/run.ts --baseline --repeat 2
   step "parity: harness self-test" node parity/test/selftest.ts
 fi
-step "parity: clot vs baselines (expected failures)" \
-  node parity/run.ts --runner clot --clot-bin out/clot --baseline --expected-failures parity/expected-failures.json
-step "parity: clot vs live turbo (expected failures)" \
-  node parity/run.ts --compare turbo,clot --clot-bin out/clot --expected-failures parity/expected-failures.json
+step "parity: hemo vs baselines (expected failures)" \
+  node parity/run.ts --runner hemo --hemo-bin out/hemo --baseline --expected-failures parity/expected-failures.json
+step "parity: hemo vs live turbo (expected failures)" \
+  node parity/run.ts --compare turbo,hemo --hemo-bin out/hemo --expected-failures parity/expected-failures.json
 if [ -n "$base" ]; then
   step "parity: expected failures only shrink" node parity/check-shrink.ts "$base"
 else
@@ -120,7 +120,7 @@ else
   skip "macos app bundle tests" "not macOS"
 fi
 step "npm staging tests" node --test npm/test/stage.test.mjs
-step "npm e2e (npx clot --version)" sh npm/test/e2e.sh out/clot --version
+step "npm e2e (npx hemo --version)" sh npm/test/e2e.sh out/hemo --version
 
 dirty=""
 [ -n "$(git status --porcelain)" ] && dirty=" (uncommitted changes)"

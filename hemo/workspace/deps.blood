@@ -1,0 +1,144 @@
+namespace hemo.workspace
+
+/// What dependency resolution needs to know about one workspace package.
+pub struct Member {
+    pub name: str,
+    pub dir: str,
+    pub version: str,
+}
+
+/// The workspace package a dependency `name: spec` of the package in `from_dir` refers to, or
+/// `.None` when it is external. Follows Turborepo's `DependencySplitter`:
+/// - without `link` (pnpm 9+ default) only `workspace:` specifiers are internal;
+/// - `workspace:` always matches; `workspace:alias@range` and `workspace:../path` pick the target;
+/// - `file:`/`link:` are internal, other protocols (`github:`, `npm:` aliases, `catalog:` left
+///   unresolved, ...) external;
+/// - `*` matches; a member without a version never matches a range; otherwise the range must be
+///   satisfied by the member's version, and a range or version that doesn't parse counts as a
+///   match (Turborepo does the same).
+pub fn resolve_dependency(name: str, spec: str, from_dir: str, members: Vec<Member>, link: bool) -> Option<str> {
+    let s = spec.trim()
+    if s.starts_with("workspace:") {
+        let rest = s[10..s.len()].clone()
+        if rest.starts_with(".") || rest.starts_with("/") {
+            let dir = std.path.normalize(join_rel(from_dir, rest))
+            return member_by_dir(members, dir)
+        }
+        let target = alias_target(rest) ?? name.clone()
+        let .Some(m) = member_by_name(members, target) else { return .None }
+        return .Some(m.name.clone())
+    }
+    if !link { return .None }
+    let .Some(m) = member_by_name(members, name) else { return .None }
+    if s.starts_with("file:") || s.starts_with("link:") { return .Some(m.name.clone()) }
+    if protocol_of(s) is .Some(_) { return .None }
+    if s == "*" || s == "" { return .Some(m.name.clone()) }
+    if m.version == "" { return .None }
+    if npm_range_matches(s, m.version) { .Some(m.name.clone()) } else { .None }
+}
+
+/// `foo` from `foo@^1` or `@scope/foo@*`; `.None` for a plain range.
+priv fn alias_target(rest: str) -> Option<str> {
+    let from: u64 = if rest.starts_with("@") { 1 } else { 0 }
+    let .Ok(at) = try rest.find_from("@", from) else { return .None }
+    if at == 0 { return .None }
+    .Some(rest[0..at].clone())
+}
+
+/// `github` in `github:user/repo`; `.None` without a `<letters>:` prefix.
+priv fn protocol_of(s: str) -> Option<str> {
+    let .Ok(colon) = try s.find(":") else { return .None }
+    if colon == 0 { return .None }
+    for i in 0..colon {
+        let c = s.byte(i)
+        let ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '+' || c == '-'
+        if !ok { return .None }
+    }
+    .Some(s[0..colon].clone())
+}
+
+priv fn member_by_name(members: Vec<Member>, name: str) -> Option<Member> {
+    for m in members {
+        if m.name == name { return .Some(m.clone()) }
+    }
+    .None
+}
+
+priv fn member_by_dir(members: Vec<Member>, dir: str) -> Option<str> {
+    for m in members {
+        if m.dir == dir { return .Some(m.name.clone()) }
+    }
+    .None
+}
+
+/// Whether `version` satisfies the npm range `range` (`||` alternatives, hyphen ranges, x-ranges,
+/// bare versions as exact). Translated to the `semver` package's comparators. When either side
+/// doesn't parse, answers `true`, as Turborepo does.
+pub fn npm_range_matches(range: str, version: str) -> bool {
+    let v = semver.Version.parse(strip_v(version.trim())) catch {
+        semver.Error { .. } => return true,
+    }
+    for alt in std.text.split(range, "||") {
+        let .Some(req_text) = translate_alternative(alt) else { return true }
+        let req = semver.VersionReq.parse(req_text) catch {
+            semver.Error { .. } => return true,
+        }
+        if req.matches(v) { return true }
+    }
+    false
+}
+
+priv fn strip_v(s: str) -> str {
+    if s.starts_with("v") || s.starts_with("=v") { s.replace("v", "") } else { s.clone() }
+}
+
+/// One npm range alternative as a comma-separated comparator list; `.None` if unsupported.
+priv fn translate_alternative(alt: str) -> Option<str> {
+    let words = std.text.split_whitespace(alt)
+    if words.is_empty() { return .Some("*") }
+    // hyphen range `a - b`
+    if words.len() == 3 && words[1] == "-" {
+        return .Some(">=${x_to_star(strip_v(words[0]))}, <=${x_to_star(strip_v(words[2]))}")
+    }
+    let parts: Vec<str> = []
+    let i: u64 = 0
+    while i < words.len() {
+        let w = words[i].clone()
+        // `>= 1.2.3` written with a space
+        if is_operator(w) && i + 1 < words.len() {
+            w.push(words[i + 1])
+            i += 1
+        }
+        parts.push(comparator(w)?)
+        i += 1
+    }
+    .Some(std.text.join(parts, ", "))
+}
+
+priv fn is_operator(w: str) -> bool {
+    w == ">=" || w == "<=" || w == ">" || w == "<" || w == "=" || w == "^" || w == "~"
+}
+
+priv fn comparator(w: str) -> Option<str> {
+    let op = if w.starts_with(">=") || w.starts_with("<=") {
+        w[0..2].clone()
+    } else if w.starts_with(">") || w.starts_with("<") || w.starts_with("=") || w.starts_with("^") || w.starts_with("~") {
+        w[0..1].clone()
+    } else {
+        ""
+    }
+    let ver = x_to_star(strip_v(w[op.len()..w.len()].clone()))
+    if ver == "" { return .None }
+    if ver == "*" { return .Some("*") }
+    // npm reads a bare version as exact; `semver` would read it as `^`
+    let op_out = if op == "" { "=" } else { op }
+    .Some("$op_out$ver")
+}
+
+priv fn x_to_star(s: str) -> str {
+    let parts: Vec<str> = []
+    for p in std.text.split(s, ".") {
+        parts.push(if p == "x" || p == "X" { "*" } else { p.clone() })
+    }
+    std.text.join(parts, ".")
+}

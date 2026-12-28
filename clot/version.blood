@@ -1,4 +1,0 @@
-namespace clot
-
-/// clot's version, printed by `clot --version` and recorded in run summaries.
-pub const VERSION: str = "0.1.0"

@@ -1,12 +1,12 @@
 #!/bin/sh
-# Build the macOS app "clot Compare" (native UI + clot next to it) and pack it
+# Build the macOS app "hemo Compare" (native UI + hemo next to it) and pack it
 # as a DMG, the same way release.yml does on the macos runner.
 #
 #   sh scripts/build-macos-app.sh [version]
 #
-# Version defaults to the built clot's `--version`. Output:
-#   dist/clot Compare.app
-#   dist/clot-compare-<version>-macos-arm64.dmg
+# Version defaults to the built hemo's `--version`. Output:
+#   dist/hemo Compare.app
+#   dist/hemo-compare-<version>-macos-arm64.dmg
 #   dist/SHA256SUMS (the DMG's line is created or replaced)
 # Needs blood (.blood-version) on PATH or in ~/.blood/bin, plus sips, iconutil,
 # plutil, codesign, ditto and hdiutil. Apple silicon only.
@@ -18,8 +18,8 @@ export PATH="$HOME/.blood/bin:$PATH"
 
 # Entry for the UI app; change it here if ui/package.blood's entry moves.
 UI_DIR="$ROOT/ui"
-UI_ENTRY="${CLOT_UI_ENTRY:-checkui.main}"
-CLOT_MACOS_MIN="${CLOT_MACOS_MIN:-14.4}"
+UI_ENTRY="${HEMO_UI_ENTRY:-checkui.main}"
+HEMO_MACOS_MIN="${HEMO_MACOS_MIN:-14.4}"
 
 die() { printf 'build-macos-app: error: %s\n' "$*" >&2; exit 1; }
 say() { printf 'build-macos-app: %s\n' "$*"; }
@@ -35,28 +35,28 @@ printf '%s\n' "$got_blood" | grep -q "$want_blood" || die "blood $want_blood req
 version="${1:-}"
 version="${version#v}"
 out="$ROOT/dist"
-app="$out/clot Compare.app"
+app="$out/hemo Compare.app"
 macos="$app/Contents/MacOS"
 resources="$app/Contents/Resources"
 mkdir -p "$out"
 
-work="$(mktemp -d "${TMPDIR:-/tmp}/clot-macos-app.XXXXXX")"
+work="$(mktemp -d "${TMPDIR:-/tmp}/hemo-macos-app.XXXXXX")"
 trap 'rm -rf "$work"' EXIT INT TERM
 
-say "building dist/clot Compare.app"
+say "building dist/hemo Compare.app"
 rm -rf "$app"
 mkdir -p "$macos" "$resources"
 
-MACOSX_DEPLOYMENT_TARGET="$CLOT_MACOS_MIN" \
-  blood build clot.main --release -o "$macos/clot"
-out_version="$("$macos/clot" --version)"
-[ -n "$out_version" ] || die "clot printed no version"
+MACOSX_DEPLOYMENT_TARGET="$HEMO_MACOS_MIN" \
+  blood build hemo.main --release -o "$macos/hemo"
+out_version="$("$macos/hemo" --version)"
+[ -n "$out_version" ] || die "hemo printed no version"
 [ -n "$version" ] || version="$out_version"
 say "version $version"
 
-(cd "$UI_DIR" && MACOSX_DEPLOYMENT_TARGET="$CLOT_MACOS_MIN" \
-  blood build "$UI_ENTRY" --release -o "$macos/clot-compare")
-[ -x "$macos/clot-compare" ] || die "UI build produced no executable $macos/clot-compare"
+(cd "$UI_DIR" && MACOSX_DEPLOYMENT_TARGET="$HEMO_MACOS_MIN" \
+  blood build "$UI_ENTRY" --release -o "$macos/hemo-compare")
+[ -x "$macos/hemo-compare" ] || die "UI build produced no executable $macos/hemo-compare"
 
 # Info.plist with the version filled in.
 sed "s/__VERSION__/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
@@ -75,26 +75,26 @@ iconutil -c icns "$iconset" -o "$resources/AppIcon.icns"
 cp LICENSE "$resources/LICENSE"
 cp THIRD-PARTY-NOTICES.md "$resources/THIRD-PARTY-NOTICES.md"
 
-# Ad hoc signing, after every file is in place. `--deep` re-signs the inner clot
-# with a hash identifier, so sign it again as dev.clot.clot and re-seal the bundle
+# Ad hoc signing, after every file is in place. `--deep` re-signs the inner hemo
+# with a hash identifier, so sign it again as dev.hemo.hemo and re-seal the bundle
 # (no --deep) to keep both the identifier and `--verify --strict --deep`.
 codesign --force --deep --sign - --timestamp=none "$app"
-codesign --force --sign - --identifier dev.clot.clot --timestamp=none "$macos/clot"
+codesign --force --sign - --identifier dev.hemo.hemo --timestamp=none "$macos/hemo"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict --deep --verbose=2 "$app"
 
 # DMG: the app, an Applications symlink and a short readme.
 stage="$work/dmg"
 mkdir -p "$stage"
-ditto "$app" "$stage/clot Compare.app"
+ditto "$app" "$stage/hemo Compare.app"
 ln -s /Applications "$stage/Applications"
 cat > "$stage/README.txt" <<'EOF'
-Drag clot Compare to Applications. First open: right-click → Open, because the app is ad-hoc signed, not notarized. Needs Turborepo installed (`npm i -g turbo`) to compare.
+Drag hemo Compare to Applications. First open: right-click → Open, because the app is ad-hoc signed, not notarized. Needs Turborepo installed (`npm i -g turbo`) to compare.
 EOF
 
-dmg="$out/clot-compare-$version-macos-arm64.dmg"
+dmg="$out/hemo-compare-$version-macos-arm64.dmg"
 say "creating dist/$(basename "$dmg")"
-hdiutil create -volname "clot Compare" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
+hdiutil create -volname "hemo Compare" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
