@@ -186,6 +186,23 @@ test "the cache directory: --cache-dir, else cacheDir, else .clot/cache" {
     assert cache_dir(.Some("/tmp/c"), set) == "/tmp/c"
 }
 
+test "cacheMaxSize parses human sizes and byte counts; zero or absent means no limit" {
+    assert cache_max_size(parse_turbo("{ \"cacheMaxSize\": \"500MB\" }", "turbo.json")?)? == .Some(524288000)
+    assert cache_max_size(parse_turbo("{ \"cacheMaxSize\": \"7.5GB\" }", "turbo.json")?)? == .Some(8053063680)
+    assert cache_max_size(parse_turbo("{ \"cacheMaxSize\": \"1.5KB\" }", "turbo.json")?)? == .Some(1536)
+    assert cache_max_size(parse_turbo("{ \"cacheMaxSize\": \"2tb\" }", "turbo.json")?)? == .Some(2199023255552)
+    assert cache_max_size(parse_turbo("{ \"cacheMaxSize\": \"1000000\" }", "turbo.json")?)? == .Some(1000000)
+    assert cache_max_size(parse_turbo("{ \"cacheMaxSize\": \"0\" }", "turbo.json")?)? == .None
+    assert cache_max_size(parse_turbo("{}", "turbo.json")?)? == .None
+    let p = parse_root("{ \"cacheMaxSize\": \"10GB\", \"tasks\": {} }", "turbo.json")?
+    assert p.notes.is_empty()
+    assert turbo_error("{ \"cacheMaxSize\": 1000 }").contains("`cacheMaxSize`")
+    assert turbo_error("{ \"cacheMaxSize\": \"1GiB\" }").contains("unknown unit")
+    assert turbo_error("{ \"cacheMaxSize\": \"1 KB\" }").contains("invalid size")
+    assert turbo_error("{ \"cacheMaxSize\": \"abc\" }").contains("numeric part")
+    assert turbo_error("{ \"cacheMaxSize\": \"-5\" }").contains("numeric part")
+}
+
 /// The message `parse_package` fails with, or "" when it parses.
 priv fn package_error(src: str) -> str {
     match try parse_package(src, "docs/turbo.json") {

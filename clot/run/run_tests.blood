@@ -36,7 +36,7 @@ priv fn stderr_text() -> str needs { std.sys.Stdio.CaptureControl } {
 
 @timeout(ms: 120000)
 test "clot build runs lib before ui before app with prefixed output" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo built lib")
@@ -56,7 +56,7 @@ test "clot build runs lib before ui before app with prefixed output" {
 
 @timeout(ms: 120000)
 test "a failing script exits non-zero and its dependents don't run" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib breaks; exit 7")
@@ -74,7 +74,7 @@ test "a failing script exits non-zero and its dependents don't run" {
 
 @timeout(ms: 120000)
 test "a dependency cycle is reported with its path" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
@@ -92,7 +92,7 @@ test "a dependency cycle is reported with its path" {
 
 @timeout(ms: 120000)
 test "a Turborepo 1.x turbo.json is refused with a migrate hint" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
@@ -109,7 +109,7 @@ test "a Turborepo 1.x turbo.json is refused with a migrate hint" {
 
 @timeout(ms: 120000)
 test "--dry=json prints the graph and runs nothing" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib && touch built")
@@ -128,7 +128,7 @@ test "--dry=json prints the graph and runs nothing" {
 
 @timeout(ms: 120000)
 test "a package turbo.json extends the root one" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
@@ -150,7 +150,7 @@ test "a package turbo.json extends the root one" {
 
 @timeout(ms: 120000)
 test "-v prints the turbo.json keys clot ignores" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
@@ -167,7 +167,7 @@ test "-v prints the turbo.json keys clot ignores" {
 
 @timeout(ms: 120000)
 test "a package turbo.json without extends is refused naming the file" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
@@ -182,7 +182,7 @@ test "a package turbo.json without extends is refused naming the file" {
     }
 }
 
-priv fn dry_tasks(root: str, args: Vec<str>) -> Map<str, (str, Vec<str>)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals, std.sys.Stdio.CaptureControl } fails { std.json.Bad, NotFound } {
+priv fn dry_tasks(root: str, args: Vec<str>) -> Map<str, (str, Vec<str>)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals, std.sys.Stdio.CaptureControl, std.os.Libc } fails { std.json.Bad, NotFound } {
     let before = stdout_text()
     let code = execute(args, root)
     let all = stdout_text()
@@ -203,7 +203,7 @@ priv fn dry_tasks(root: str, args: Vec<str>) -> Map<str, (str, Vec<str>)> needs 
 
 @timeout(ms: 120000)
 test "--dry=json reports inputs and hashes; an edit changes the package's and dependents' hashes" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try {
@@ -238,7 +238,7 @@ test "--dry=json reports inputs and hashes; an edit changes the package's and de
 
 @timeout(ms: 120000)
 test "--dry=text prints the tasks without running them" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib && touch built")
@@ -257,7 +257,7 @@ test "--dry=text prints the tasks without running them" {
 
 @timeout(ms: 120000)
 test "--filter scopes the run; a git range filter outside a repository is an error" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try three_packages(root, "echo lib")
@@ -278,7 +278,7 @@ test "--filter scopes the run; a git range filter outside a repository is an err
 
 @timeout(ms: 120000)
 test "a package turbo.json is an input of that package's tasks; editing it changes their hash" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try {
@@ -303,7 +303,7 @@ test "a package turbo.json is an input of that package's tasks; editing it chang
 
 @timeout(ms: 120000)
 test "a task's inputs globs select its files; an edit outside them keeps its hash" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try {
@@ -328,7 +328,7 @@ test "a task's inputs globs select its files; an edit outside them keeps its has
 
 @timeout(ms: 120000)
 test "a root task's default inputs include the nested packages' files, as in Turborepo" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try {
@@ -368,7 +368,7 @@ priv fn env_repo(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     put("$root/packages/lib/package.json", manifest("lib", "echo \"D=$${DECLARED-unset} P=$${PASSED-unset} U=$${UNDECLARED-unset} H=$${TURBO_HASH:+set}\" > seen.txt", []))?
 }
 
-priv fn seen_with(root: str, args: Vec<str>, declared: str, passed: str, undeclared: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals } fails { std.Malformed } {
+priv fn seen_with(root: str, args: Vec<str>, declared: str, passed: str, undeclared: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals, std.os.Libc } fails { std.Malformed } {
     let patch = std.sys.EnvPatch.new().set("DECLARED", declared)?.set("PASSED", passed)?.set("UNDECLARED", undeclared)?
     provide { std.sys.Env.Overlay(move patch) } {
         let code = execute(args, root)
@@ -377,7 +377,7 @@ priv fn seen_with(root: str, args: Vec<str>, declared: str, passed: str, undecla
     std.sys.Fs.read_text("$root/packages/lib/seen.txt") ?? "unreadable"
 }
 
-priv fn dry_hash_with(root: str, declared: str, passed: str, undeclared: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals, std.sys.Stdio.CaptureControl } fails { std.Malformed, std.json.Bad, NotFound } {
+priv fn dry_hash_with(root: str, declared: str, passed: str, undeclared: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals, std.sys.Stdio.CaptureControl, std.os.Libc } fails { std.Malformed, std.json.Bad, NotFound } {
     let patch = std.sys.EnvPatch.new().set("DECLARED", declared)?.set("PASSED", passed)?.set("UNDECLARED", undeclared)?
     provide { std.sys.Env.Overlay(move patch) } {
         let m = dry_tasks(root, ["build", "--dry=json"])?
@@ -387,7 +387,7 @@ priv fn dry_hash_with(root: str, declared: str, passed: str, undeclared: str) ->
 
 @timeout(ms: 120000)
 test "strict env mode: a script sees declared and pass-through variables, not undeclared ones" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try env_repo(root)
@@ -402,7 +402,7 @@ test "strict env mode: a script sees declared and pass-through variables, not un
 
 @timeout(ms: 120000)
 test "only declared variables change the task hash" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try env_repo(root)
@@ -434,7 +434,7 @@ priv fn cache_repo(root: str) needs { std.sys.Fs, std.sys.Process } fails { std.
 
 @timeout(ms: 120000)
 test "a second run is a cache hit: outputs restored, log replayed, script not run; --force runs it" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try cache_repo(root)
@@ -461,8 +461,37 @@ test "a second run is a cache hit: outputs restored, log replayed, script not ru
 }
 
 @timeout(ms: 120000)
+test "zstd cache entries are transparent and cacheMaxSize prunes entries after storing" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try {
+            cache_repo(root)?
+            let first = execute(["build", "--cache-compression=zstd"], root)
+            std.sys.Fs.remove_tree("$root/packages/lib/dist") ?? ()
+            let second = execute(["build", "--cache-compression=zstd"], root)
+            let restored = std.sys.Fs.read_text("$root/packages/lib/dist/o.txt") ?? ""
+            let out = stdout_text()
+            put("$root/turbo.json", "{ \"tasks\": { \"build\": { \"outputs\": [\"dist/**\"] } }, \"cacheMaxSize\": \"1B\" }")?
+            let forced = execute(["build", "--cache-compression=zstd", "--force"], root)
+            let left: u64 = 0
+            for e in std.sys.Fs.list("$root/.clot/cache") ?? [] {
+                if e.kind == std.sys.FileKind.Dir { left += 1 }
+            }
+            (first, second, forced, restored, out, left)
+        }
+        t.close()?
+        let (first, second, forced, restored, out, left) = r?
+        assert first == 0 && second == 0 && forced == 0
+        assert restored == "out\n"
+        assert out.contains("lib:build: cache hit, replaying logs ")
+        assert left == 0
+    }
+}
+
+@timeout(ms: 120000)
 test "-vv traces hash, cache lookup, outputs, prune count, timing and env summary" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-trace")?
         let root = t.path()
         let r = try cache_repo(root)
