@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1006" viewBox="0 0 1200 1006" role="img" aria-labelledby="title desc">
+<title id="title">systo vs Turborepo: fully cached run and one-file change</title>
+<desc id="desc">Mean wall time in milliseconds per public monorepo; lower is better. Losses are labelled.</desc>
+<rect width="1200" height="1006" fill="#0a0a0a"/>
+<style>text{font-family:"IBM Plex Mono", ui-monospace, monospace;font-variant-numeric:tabular-nums}</style>
+<text x="32" y="44" fill="#f2f2f2" font-size="24" font-weight="700" letter-spacing="0.02em">Cached runs: systo vs Turborepo</text>
+<text x="32" y="68" fill="#a2a2a2" font-size="13">Mean wall time in ms, lower is better · public monorepos · Apple M5</text>
+<rect x="852" y="34" width="12" height="12" rx="1" fill="#dc1f3a"/><text x="870" y="45" fill="#f2f2f2" font-size="12">systo</text>
+<rect x="946" y="34" width="12" height="12" rx="1" fill="#686868"/><text x="964" y="45" fill="#f2f2f2" font-size="12">Turborepo 2.11.17</text>
+<line x1="32" y1="78" x2="1168" y2="78" stroke="#1d1d1d" stroke-width="1"/>
+<text x="32" y="112" fill="#f2f2f2" font-size="15" font-weight="700">create-t3-turbo  (13 packages)</text>
+<line x1="32" y1="120" x2="1168" y2="120" stroke="#1d1d1d" stroke-width="1"/>
+<text x="32" y="153" fill="#a2a2a2" font-size="13">fully cached run</text>
+<rect x="280" y="138" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="138" width="2.0" height="13" rx="2" fill="#dc1f3a"/>
+<text x="290.0" y="149" fill="#f2f2f2" font-size="12">10.6 ms</text>
+<rect x="280" y="157" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="157" width="5.0" height="13" rx="2" fill="#686868"/>
+<text x="293.0" y="168" fill="#f2f2f2" font-size="12">47.0 ms</text>
+<text x="1168" y="153" fill="#f2f2f2" font-size="13" text-anchor="end">4.43× faster</text>
+<text x="32" y="201" fill="#a2a2a2" font-size="13">one-file change</text>
+<rect x="280" y="186" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="186" width="15.4" height="13" rx="2" fill="#dc1f3a"/>
+<text x="303.4" y="197" fill="#f2f2f2" font-size="12">146 ms</text>
+<rect x="280" y="205" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="205" width="18.1" height="13" rx="2" fill="#686868"/>
+<text x="306.1" y="216" fill="#f2f2f2" font-size="12">171 ms</text>
+<text x="1168" y="201" fill="#f2f2f2" font-size="13" text-anchor="end">1.17× faster</text>
+<text x="32" y="260" fill="#f2f2f2" font-size="15" font-weight="700">langfuse  (14 packages)</text>
+<line x1="32" y1="268" x2="1168" y2="268" stroke="#1d1d1d" stroke-width="1"/>
+<text x="32" y="301" fill="#a2a2a2" font-size="13">fully cached run</text>
+<rect x="280" y="286" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="286" width="20.6" height="13" rx="2" fill="#dc1f3a"/>
+<text x="308.6" y="297" fill="#f2f2f2" font-size="12">195 ms</text>
+<rect x="280" y="305" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="305" width="41.6" height="13" rx="2" fill="#686868"/>
+<text x="329.6" y="316" fill="#f2f2f2" font-size="12">393 ms</text>
+<text x="1168" y="301" fill="#f2f2f2" font-size="13" text-anchor="end">2.02× faster</text>
+<text x="32" y="349" fill="#a2a2a2" font-size="13">one-file change</text>
+<rect x="280" y="334" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="334" width="43.5" height="13" rx="2" fill="#dc1f3a"/>
+<text x="331.5" y="345" fill="#f2f2f2" font-size="12">411 ms</text>
+<rect x="280" y="353" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="353" width="102.3" height="13" rx="2" fill="#686868"/>
+<text x="390.3" y="364" fill="#f2f2f2" font-size="12">967 ms</text>
+<text x="1168" y="349" fill="#f2f2f2" font-size="13" text-anchor="end">2.35× faster</text>
+<text x="32" y="408" fill="#f2f2f2" font-size="15" font-weight="700">documenso  (16 packages)</text>
+<line x1="32" y1="416" x2="1168" y2="416" stroke="#1d1d1d" stroke-width="1"/>
+<text x="32" y="449" fill="#a2a2a2" font-size="13">fully cached run</text>
+<rect x="280" y="434" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="434" width="10.8" height="13" rx="2" fill="#dc1f3a"/>
+<text x="298.8" y="445" fill="#f2f2f2" font-size="12">102 ms</text>
+<rect x="280" y="453" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="453" width="16.1" height="13" rx="2" fill="#686868"/>
+<text x="304.1" y="464" fill="#f2f2f2" font-size="12">152 ms</text>
+<text x="1168" y="449" fill="#f2f2f2" font-size="13" text-anchor="end">1.49× faster</text>
+<text x="32" y="497" fill="#a2a2a2" font-size="13">one-file change</text>
+<rect x="280" y="482" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="482" width="26.1" height="13" rx="2" fill="#dc1f3a"/>
+<text x="314.1" y="493" fill="#f2f2f2" font-size="12">247 ms</text>
+<rect x="280" y="501" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="501" width="59.2" height="13" rx="2" fill="#686868"/>
+<text x="347.2" y="512" fill="#f2f2f2" font-size="12">560 ms</text>
+<text x="1168" y="497" fill="#f2f2f2" font-size="13" text-anchor="end">2.27× faster</text>
+<text x="32" y="556" fill="#f2f2f2" font-size="15" font-weight="700">ui  (6 packages)</text>
+<line x1="32" y1="564" x2="1168" y2="564" stroke="#1d1d1d" stroke-width="1"/>
+<text x="32" y="597" fill="#a2a2a2" font-size="13">fully cached run</text>
+<rect x="280" y="582" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="582" width="9.8" height="13" rx="2" fill="#dc1f3a"/>
+<text x="297.8" y="593" fill="#f2f2f2" font-size="12">92.7 ms</text>
+<rect x="280" y="601" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="601" width="24.4" height="13" rx="2" fill="#686868"/>
+<text x="312.4" y="612" fill="#f2f2f2" font-size="12">231 ms</text>
+<text x="1168" y="597" fill="#f2f2f2" font-size="13" text-anchor="end">2.49× faster</text>
+<text x="32" y="645" fill="#a2a2a2" font-size="13">one-file change</text>
+<rect x="280" y="630" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="630" width="29.3" height="13" rx="2" fill="#dc1f3a"/>
+<text x="317.3" y="641" fill="#f2f2f2" font-size="12">277 ms</text>
+<rect x="280" y="649" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="649" width="60.5" height="13" rx="2" fill="#686868"/>
+<text x="348.5" y="660" fill="#f2f2f2" font-size="12">572 ms</text>
+<text x="1168" y="645" fill="#f2f2f2" font-size="13" text-anchor="end">2.07× faster</text>
+<text x="32" y="704" fill="#f2f2f2" font-size="15" font-weight="700">monorepo-benchmarks  (110 packages)</text>
+<line x1="32" y1="712" x2="1168" y2="712" stroke="#1d1d1d" stroke-width="1"/>
+<text x="32" y="745" fill="#a2a2a2" font-size="13">fully cached run</text>
+<rect x="280" y="730" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="730" width="248.8" height="13" rx="2" fill="#dc1f3a"/>
+<text x="536.8" y="741" fill="#f2f2f2" font-size="12">2352 ms</text>
+<rect x="280" y="749" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="749" width="312.2" height="13" rx="2" fill="#686868"/>
+<text x="600.2" y="760" fill="#f2f2f2" font-size="12">2951 ms</text>
+<text x="1168" y="745" fill="#f2f2f2" font-size="13" text-anchor="end">1.25× faster</text>
+<text x="32" y="793" fill="#a2a2a2" font-size="13">one-file change</text>
+<rect x="280" y="778" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="778" width="265.2" height="13" rx="2" fill="#dc1f3a"/>
+<text x="553.2" y="789" fill="#f2f2f2" font-size="12">2507 ms</text>
+<rect x="280" y="797" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="797" width="560.0" height="13" rx="2" fill="#686868"/>
+<text x="848.0" y="808" fill="#f2f2f2" font-size="12">5293 ms</text>
+<text x="1168" y="793" fill="#f2f2f2" font-size="13" text-anchor="end">2.11× faster</text>
+<text x="32" y="852" fill="#f2f2f2" font-size="15" font-weight="700">turborepo  (19 packages)</text>
+<line x1="32" y1="860" x2="1168" y2="860" stroke="#1d1d1d" stroke-width="1"/>
+<text x="32" y="893" fill="#a2a2a2" font-size="13">fully cached run</text>
+<rect x="280" y="878" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="878" width="16.8" height="13" rx="2" fill="#dc1f3a"/>
+<text x="304.8" y="889" fill="#f2f2f2" font-size="12">159 ms</text>
+<rect x="280" y="897" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="897" width="30.0" height="13" rx="2" fill="#686868"/>
+<text x="318.0" y="908" fill="#f2f2f2" font-size="12">284 ms</text>
+<text x="1168" y="893" fill="#f2f2f2" font-size="13" text-anchor="end">1.78× faster</text>
+<text x="32" y="941" fill="#a2a2a2" font-size="13">one-file change</text>
+<rect x="280" y="926" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="926" width="36.5" height="13" rx="2" fill="#dc1f3a"/>
+<text x="324.5" y="937" fill="#f2f2f2" font-size="12">345 ms</text>
+<rect x="280" y="945" width="560" height="13" rx="2" fill="#1a1a1a"/>
+<rect x="280" y="945" width="107.0" height="13" rx="2" fill="#686868"/>
+<text x="395.0" y="956" fill="#f2f2f2" font-size="12">1011 ms</text>
+<text x="1168" y="941" fill="#f2f2f2" font-size="13" text-anchor="end">2.93× faster</text>
+<line x1="32" y1="972" x2="1168" y2="972" stroke="#1d1d1d" stroke-width="1"/>
+<text x="32" y="992" fill="#a2a2a2" font-size="11">Synthetic cached __bench task; source bench/RESULTS.md · cold runs, dry-run and losses in docs/benchmarks.md</text>
+</svg>
