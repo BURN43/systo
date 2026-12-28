@@ -23,7 +23,8 @@ trying an upgrade before committing to it.
 
 ## Requirements
 
-- Node.js ≥ 23.6 (runs `.ts` files directly; tested with Node 26)
+- Node.js ≥ 22.18 (runs `.ts` files directly; tested with Node 26 on macOS and
+  22.24 on Linux)
 - pnpm (tested with 10.4.1). Most fixtures are pnpm workspaces and turbo runs
   their scripts with `pnpm run`.
 - npm (tested with 11.19.0) for the `npm` fixture.
@@ -314,9 +315,31 @@ that existed in `<base-ref>` but was not listed there: the list may only
 shrink. A scenario added since `<base-ref>` may be listed. CI runs it against
 the PR base (or the previous `main` commit on push).
 
-CI builds clot from the commit (`blood build clot.main -o out/clot`) and runs
-both `--runner clot --baseline` and `--compare turbo,clot` with the list, on
-macOS and Linux.
+## Local check (source of truth while GitHub Actions are off)
+
+```sh
+sh scripts/check-local.sh            # this Mac: blood check/test/lint, build clot, harness
+sh scripts/check-linux.sh            # the same inside the Kiri machine clot-linux
+sh scripts/check-local.sh --quick    # skip the turbo --repeat 2 run and the self-test
+```
+
+`check-local.sh` builds clot (`blood build clot.main -o out/clot`), runs the
+harness unit tests, turbo against its baselines (`--repeat 2`), the self-test,
+clot with `--baseline` and with `--compare turbo,clot` (both with
+`--expected-failures`), `check-shrink.ts` against the merge-base with
+`origin/integration/v1`, and the installer tests (`test/install.test.sh`,
+`npm/test`). Steps run one at a time under `nice -n 19`; the summary names
+failed steps and the exit code is 1 if any failed.
+
+`check-linux.sh` starts `clot-linux` (Ubuntu 24.04 arm64) if it is stopped
+and stops it again afterwards, clones the committed HEAD into
+`/home/clot/clot-check` inside the machine and runs `check-local.sh` there with
+`HOME=/home/clot` and Node/pnpm/Blood from `/home/clot`. The machine mounts
+`/Users`; it never builds in the shared checkout or writes Mac dotfiles.
+Uncommitted changes are not part of the Linux check.
+
+`.github/workflows/ci.yml` runs the same parity steps on macOS and Linux, for
+when Actions are available again.
 
 ## Known gaps
 

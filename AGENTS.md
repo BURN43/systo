@@ -27,6 +27,10 @@ work.
   `--expected-failures parity/expected-failures.json`: when a scenario starts
   passing, remove it from that list (it may only shrink). See
   `parity/README.md`.
+- Full check before pushing (GitHub Actions are off): `sh scripts/check-local.sh`
+  on the Mac, `sh scripts/check-linux.sh` for Linux (Kiri machine `clot-linux`;
+  starts and stops it, runs a fresh clone with `HOME=/home/clot`). Run heavy
+  work with `nice -n 19`, one thing at a time.
 
 ## Agent skills
 
