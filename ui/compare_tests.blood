@@ -177,8 +177,8 @@ test "speed headline and plan checks summarise the comparison" {
     assert speed_label(2100u64, 2100u64) == "about the same"
     assert speed_label(2100u64, 800u64) == "2.6× slower"
     assert speed_label(0u64, 800u64) == ""
-    assert speed_headline(800u64, 2100u64) == "systo 800ms · Turborepo 2.1s · 2.6× faster"
-    assert speed_headline(0u64, 0u64) == "systo 0ms · Turborepo 0ms"
+    assert speed_headline(800u64, 2100u64) == "Dry-run planning: systo 800ms · Turborepo 2.1s · 2.6× faster"
+    assert speed_headline(0u64, 0u64) == "Dry-run planning: systo 0ms · Turborepo 0ms"
     let t = parse_dry(turbo_json())
     let c = parse_dry(systo_json())
     let d = diff_dry(t, c)
@@ -187,7 +187,7 @@ test "speed headline and plan checks summarise the comparison" {
     assert checks_line(bad) == "Task list differs (Turborepo 3, systo 1) · inputs differ on 1 task · dependencies differ on 1 task."
     let failed = diff_dry(t, parse_dry("not json"))
     assert checks_line(failed) == "Comparison not available"
-    assert result_summary(800u64, 2100u64, d) == "systo 800ms · Turborepo 2.1s · 2.6× faster · Same 3 tasks · same dependencies · same inputs"
+    assert result_summary(800u64, 2100u64, d) == "Dry-run planning: systo 800ms · Turborepo 2.1s · 2.6× faster · Same 3 tasks · same dependencies · same inputs"
 }
 
 test "speed verdict is honest within five percent" {
@@ -755,6 +755,16 @@ test "demo seeds all required states with realistic data and no process setup" {
         if name == "error" { assert !c.repo_error.is_empty() }
     }
     assert demo_compare("result-faster").repo_packages == 14u64
+    let pub_c = demo_compare("result-public")
+    assert pub_c.repo_name == "cal.com" && pub_c.repo_packages == 113u64
+    match pub_c.dry {
+        .Some(d) => {
+            assert d.diff.identical && d.diff.turbo_tasks == 115u64
+            assert d.turbo_ms == 366u64 && d.systo_ms == 383u64
+            assert speed_label(d.systo_ms, d.turbo_ms) == "about the same"
+        },
+        .None => assert false,
+    }
     assert demo_compare("empty").dry is .None
     match demo_extra("result-details") {
         .Some(c) => assert c.details_open,

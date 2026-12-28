@@ -77,6 +77,83 @@ fn demo_dry_mismatch(turbo_ms: u64, systo_ms: u64) -> DryView {
     }
 }
 
+/// Public hero measurement: cal.com dry-run planning, hyperfine mean of 10 runs (2026-12-28).
+pub const DEMO_PUBLIC_REPO_NAME: str = "cal.com"
+pub const DEMO_PUBLIC_REPO_PATH: str = "/Users/alex/code/cal.com"
+pub const DEMO_PUBLIC_PACKAGES: u64 = 113u64
+pub const DEMO_PUBLIC_TURBO_MS: u64 = 366u64
+pub const DEMO_PUBLIC_SYSTO_MS: u64 = 383u64
+
+fn demo_public_tasks() -> Vec<str> {
+    [
+     "@calcom/alby#build", "@calcom/api-proxy#build", "@calcom/api-v2#build", "@calcom/app-store#build",
+     "@calcom/app-store-cli#build", "@calcom/applecalendar#build", "@calcom/atoms#build", "@calcom/attio#build",
+     "@calcom/base#build", "@calcom/basecamp3#build", "@calcom/btcpayserver#build", "@calcom/caldavcalendar#build",
+     "@calcom/campfire#build", "@calcom/closecom#build", "@calcom/config#build", "@calcom/dailyvideo#build",
+     "@calcom/databuddy#build", "@calcom/dayjs#build", "@calcom/debugging#build", "@calcom/demodesk#build",
+     "@calcom/dialpad#build", "@calcom/discord#build", "@calcom/docs#build", "@calcom/dub#build",
+     "@calcom/eightxeight#build", "@calcom/element-call#build", "@calcom/emails#build", "@calcom/embed-core#build",
+     "@calcom/embed-react#build", "@calcom/embed-snippet#build", "@calcom/example-app-credential-sync#build", "@calcom/exchange2013calendar#build",
+     "@calcom/exchange2016calendar#build", "@calcom/exchangecalendar#build", "@calcom/facetime#build", "@calcom/famulor#build",
+     "@calcom/fathom#build", "@calcom/feature-auth#build", "@calcom/features#build", "@calcom/feishucalendar#build",
+     "@calcom/ga4#build", "@calcom/giphy#build", "@calcom/googlecalendar#build", "@calcom/googlevideo#build",
+     "@calcom/gtm#build", "@calcom/hitpay#build", "@calcom/horizon-workrooms#build", "@calcom/hubspot#build",
+     "@calcom/huddle01video#build", "@calcom/i18n#build", "@calcom/ics-feed#build", "@calcom/insihts#build",
+     "@calcom/intercom#build", "@calcom/jelly#build", "@calcom/jitsivideo#build", "@calcom/kysely#build",
+     "@calcom/larkcalendar#build", "@calcom/lib#build", "@calcom/linear#build", "@calcom/lyra#build",
+     "@calcom/make#build", "@calcom/matomo#build", "@calcom/metapixel#build", "@calcom/mirotalk#build",
+     "@calcom/mock-payment-app#build", "@calcom/nextcloudtalk#build", "@calcom/office365calendar#build", "@calcom/office365video#build",
+     "@calcom/paypal#build", "@calcom/ping#build", "@calcom/pipedrive-crm#build", "@calcom/platform-constants#build",
+     "@calcom/platform-enums#build", "@calcom/platform-libraries#build", "@calcom/platform-types#build", "@calcom/platform-utils#build",
+     "@calcom/plausible#build", "@calcom/posthog#build", "@calcom/prisma#build", "@calcom/prisma#post-install",
+     "@calcom/qr_code#build", "@calcom/riverside#build", "@calcom/roam#build", "@calcom/salesforce#build",
+     "@calcom/salesroom#build", "@calcom/sendgrid#build", "@calcom/shimmer-video#build", "@calcom/signal#build",
+     "@calcom/sirius_video#build", "@calcom/skype#build", "@calcom/stripepayment#build", "@calcom/sylapsvideo#build",
+     "@calcom/tandemvideo#build", "@calcom/telegram#build", "@calcom/testing#build", "@calcom/trpc#build",
+     "@calcom/tsconfig#build", "@calcom/twipla#build", "@calcom/types#build", "@calcom/ui#build",
+     "@calcom/umami#build", "@calcom/vital#build", "@calcom/weather_in_your_calendar#build", "@calcom/web#build",
+     "@calcom/web#copy-app-store-static", "@calcom/webex#build", "@calcom/whatsapp#build", "@calcom/whereby#build",
+     "@calcom/zapier#build", "@calcom/zoho-bigin#build", "@calcom/zohocalendar#build", "@calcom/zohocrm#build",
+     "@calcom/zoomvideo#build", "@coss/ui#build", "WipeMyCal#build"
+    ]
+}
+
+fn demo_public_summary() -> DrySummary {
+    let tasks = Vec.new<DryTask>()
+    for id in demo_public_tasks() {
+        let deps = Vec.new<str>()
+        let inputs = Vec.new<str>()
+        inputs.push("package.json")
+        inputs.push("turbo.json")
+        tasks.push(DryTask { id: id.clone(), inputs, deps })
+    }
+    DrySummary { ok: true, error: "", version: DEMO_TURBO_VERSION, packages: DEMO_PUBLIC_PACKAGES, tasks }
+}
+
+fn demo_public_dry(turbo_ms: u64, systo_ms: u64) -> DryView {
+    let d = diff_dry(demo_public_summary(), demo_public_summary())
+    DryView {
+        turbo_ok: true, systo_ok: true, turbo_ms, systo_ms, turbo_exit: 0, systo_exit: 0,
+        turbo_err: "", systo_err: "", turbo_raw: demo_raw("turbo"), systo_raw: demo_raw("systo"), diff: d,
+    }
+}
+
+fn demo_public_base() -> CompareState {
+    let c = initial_compare()
+    c.home = DEMO_HOME
+    c.path = DEMO_PUBLIC_REPO_PATH
+    c.repo = DEMO_PUBLIC_REPO_PATH
+    c.repo_name = DEMO_PUBLIC_REPO_NAME
+    c.repo_packages = DEMO_PUBLIC_PACKAGES
+    c.tasks = demo_tasks()
+    c.task = "build"
+    c.turbo_sys_bin = "turbo"
+    c.turbo_bin = "turbo"
+    c.turbo_version = DEMO_TURBO_VERSION
+    c.systo_bin = "systo"
+    c
+}
+
 fn demo_base() -> CompareState {
     let c = initial_compare()
     c.home = DEMO_HOME
@@ -229,6 +306,11 @@ pub fn demo_compare(name: str) -> CompareState {
         "running" => {
             let c = demo_base()
             c.busy = "dry"
+            c
+        },
+        "result-public" => {
+            let c = demo_public_base()
+            c.dry = .Some(demo_public_dry(DEMO_PUBLIC_TURBO_MS, DEMO_PUBLIC_SYSTO_MS))
             c
         },
         "result-faster" => {

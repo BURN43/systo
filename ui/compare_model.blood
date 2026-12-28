@@ -268,9 +268,9 @@ pub fn speed_label(systo_ms: u64, turbo_ms: u64) -> str {
     else { "${ratio_tenths(systo_ms, turbo_ms)}× slower" }
 }
 
-/// The calm one-line summary: "systo 800ms · Turborepo 2.1s · 2.6× faster".
+/// The calm one-line summary: "Dry-run planning: systo 800ms · Turborepo 2.1s · 2.6× faster".
 pub fn speed_headline(systo_ms: u64, turbo_ms: u64) -> str {
-    let out = "${APP_NAME} ${duration_label(systo_ms)} · Turborepo ${duration_label(turbo_ms)}"
+    let out = "Dry-run planning: ${APP_NAME} ${duration_label(systo_ms)} · Turborepo ${duration_label(turbo_ms)}"
     let speed = speed_label(systo_ms, turbo_ms)
     if !speed.is_empty() { out.push(" · ${speed}") }
     out
