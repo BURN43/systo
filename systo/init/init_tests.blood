@@ -165,6 +165,27 @@ test "is_recursive_script recognises package-manager recursive forms" {
     for s in no { assert !is_recursive_script(s.clone()) }
 }
 
+@timeout(ms: 120000)
+test "init notes nested task runners and wireit cache" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-nested")?
+        let root = t.path()
+        let r = try pnpm_repo(root)
+        let r1 = try put("$root/packages/lib/package.json", "{ \"name\": \"@x/lib\", \"scripts\": { \"build\": \"wireit\" }, \"wireit\": { \"build\": { \"command\": \"tsup\" } }, \"devDependencies\": { \"tsup\": \"8.0.0\" } }")
+        let r2 = try put("$root/nx.json", "{}")
+        let code = systo.run.execute(["init", "--print"], root)
+        let err = stderr_text()
+        t.close()?
+        r?
+        r1?
+        r2?
+        assert code == 0
+        assert err.contains("packages use wireit")
+        assert err.contains("WIREIT_CACHE=none")
+        assert err.contains("nx.json")
+    }
+}
+
 priv fn file(path: str, size: u64, mtime: i64) -> Fingerprint {
     Fingerprint { path: path.clone(), size, mtime }
 }
@@ -200,12 +221,73 @@ test "diff_outputs finds build output dirs, ignores caches, and detects deletion
 }
 
 @timeout(ms: 120000)
+test "files created by the baseline build become outputs and are excluded from inputs" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-created")?
+        let root = t.path()
+        let r = try pnpm_repo(root)
+        let r1 = try put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"pnpm@10.4.1\", \"scripts\": { \"build\": \"node scripts/build.js\" } }")
+        let r2 = try put("$root/.gitignore", "dist/\n.next/\n")
+        let cmd = std.sys.command("git")
+        cmd.args.push("init"); cmd.args.push("-q"); cmd.cwd = root.clone()
+        let _ = try { let _ = std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
+        let git_add = std.sys.command("git")
+        git_add.args.push("add"); git_add.args.push("-A"); git_add.cwd = root.clone()
+        let _ = try { let _ = std.sys.Process.run_status(git_add)?; true } catch { std.sys.IoError { .. } => false }
+        let before = "$root/.systo/before.json"
+        let after = "$root/.systo/after.json"
+        let code_b = systo.run.execute(["init", "--snapshot", before.clone()], root)
+        let r3 = try put("$root/playground/x.tsbuildinfo", "r")
+        let r4 = try put("$root/packages/lib/tsconfig.tsbuildinfo", "p")
+        let r5 = try put("$root/packages/lib/dist/index.js", "ignored")
+        let r6 = try put("$root/apps/web/.next/static/a.js", "ignored")
+        let code_a = systo.run.execute(["init", "--snapshot", after.clone()], root)
+        let base = stdout_text().len()
+        let code = systo.run.execute(["init", "--print", "--before", before.clone(), "--after", after.clone()], root)
+        let all = stdout_text()
+        let out = all[base..all.len()]
+        t.close()?
+        r?
+        r1?
+        r2?
+        r3?
+        r4?
+        r5?
+        r6?
+        assert code_b == 0 && code_a == 0 && code == 0
+        let _ = systo.config.parse_turbo(out.clone(), "generated turbo.json")?
+        let doc = std.json.Value.parse(out)?
+        let tasks = doc.get("tasks")?
+        let root_outs = tasks.get("//#build")?.get("outputs")?
+        let has_root_out = false
+        for i in 0..root_outs.len() {
+            if root_outs.at(i)?.as_str() == .Some("playground/x.tsbuildinfo") { has_root_out = true }
+        }
+        assert has_root_out
+        let root_ins = tasks.get("//#build")?.get("inputs")?
+        assert root_ins.len() == 2
+        assert root_ins.at(0)?.as_str() == .Some("$$TURBO_DEFAULT$$")
+        assert root_ins.at(1)?.as_str() == .Some("!playground/x.tsbuildinfo")
+        let lib_outs = tasks.get("@x/lib#build")?.get("outputs")?
+        let has_lib_out = false
+        for i in 0..lib_outs.len() {
+            if lib_outs.at(i)?.as_str() == .Some("tsconfig.tsbuildinfo") { has_lib_out = true }
+        }
+        assert has_lib_out
+        let lib_ins = tasks.get("@x/lib#build")?.get("inputs")?
+        assert lib_ins.len() == 2
+        assert lib_ins.at(1)?.as_str() == .Some("!tsconfig.tsbuildinfo")
+    }
+}
+
+@timeout(ms: 120000)
 test "observed build decides outputs: differing packages get overrides, empty packages []" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("systo-init")?
         let root = t.path()
         let r = try pnpm_repo(root)
         let r2 = try put("$root/packages/empty/package.json", "{ \"name\": \"@x/empty\", \"scripts\": { \"build\": \"true\" } }")
+        let r0 = try put("$root/.gitignore", "dist/\n.next/\n")
         let before = "$root/before.json"
         let after = "$root/after.json"
         let code_b = systo.run.execute(["init", "--snapshot", before.clone()], root)
@@ -218,6 +300,7 @@ test "observed build decides outputs: differing packages get overrides, empty pa
         t.close()?
         r?
         r2?
+        r0?
         r3?
         r4?
         r5?
