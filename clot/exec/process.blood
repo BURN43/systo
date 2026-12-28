@@ -1,0 +1,106 @@
+namespace clot.exec
+
+/// Grace period after the task's own process exited while something it started (a
+/// grandchild) still holds the output pipe: keep reading this long, then kill the group.
+priv const GRACE_NS: u64 = 200_000_000
+priv const READ_SLICE_NS: u64 = 20_000_000
+
+/// Runs `argv` in `cwd` with stdin closed and stderr merged into stdout, writing each output
+/// line to clot's stdout as `prefix + line`. The child gets its own process group; when the
+/// child exits but its group keeps the pipe open, the group is killed after a short grace
+/// period (the task is done when its process is, as in Turborepo). Returns the exit status.
+pub fn run_prefixed(argv: Vec<str>, cwd: str, env: Option<Vec<str>>, prefix: str) -> std.sys.Exit needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let cmd = std.sys.command(argv[0])
+    for i in 1..argv.len() {
+        cmd.args.push(argv[i].clone())
+    }
+    cmd.cwd = cwd.clone()
+    cmd.env = env.clone()
+    let opts = std.sys.SpawnOptions.piped()
+    opts.stdin = .Null
+    opts.stderr = .MergeStdout
+    let child = std.sys.spawn_io(cmd, opts)?
+    pump(prefix, move child)?
+}
+
+priv fn pump(prefix: str, move c: std.sys.IoChild) -> std.sys.Exit needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let buf = std.bytes.Bytes.new()
+    let open = true
+    let leader: Option<std.sys.Exit> = .None
+    let leader_done_at: u64 = 0
+    let r: Option<std.sys.IoError> = try {
+        while open {
+            if leader is .None {
+                leader = c.try_wait()?
+                if leader is .Some(_) { leader_done_at = std.sys.Clock.now() }
+            } else if std.sys.Clock.now() - leader_done_at > GRACE_NS {
+                break
+            }
+            if read_slice(mut c, mut buf)? is .Some(n) {
+                if n == 0 { open = false }
+                write_lines(prefix, mut buf, !open)?
+            }
+        }
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    if r is .Some(e) {
+        c.abort()
+        fail e
+    }
+    if open {
+        // the leader is gone but its group still holds the pipe
+        c.abort()
+        write_lines(prefix, mut buf, true)?
+        return leader ?? .Unknown
+    }
+    c.close_exit()?
+}
+
+/// One bounded read: `.Some(n)` (0 = end of output) or `.None` when nothing arrived in time.
+priv fn read_slice(mut c: std.sys.IoChild, mut into: std.bytes.Bytes) -> Option<u64> fails { std.sys.IoError } {
+    try {
+        .Some(c.read_stdout_within(mut into, READ_SLICE_NS)?)
+    } catch {
+        std.sys.IoError { kind, path } => if kind is .TimedOut { .None } else { fail std.sys.io(kind, path) },
+    }
+}
+
+/// Writes every complete line in `buf` as `prefix + line` (one write per line) and keeps the
+/// incomplete tail; with `last`, the tail is written too, with a newline added.
+priv fn write_lines(prefix: str, mut buf: std.bytes.Bytes, last: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let v = buf.view_of()
+    let start: u64 = 0
+    for i in 0..v.len() {
+        if v[i] == '\n' {
+            let line = std.bytes.Bytes.new()
+            line.push_str(prefix)
+            line.push_bytes(v[start..i + 1])
+            std.sys.Stdio.write_out(line.view_of())?
+            start = i + 1
+        }
+    }
+    if last && start < v.len() {
+        let line = std.bytes.Bytes.new()
+        line.push_str(prefix)
+        line.push_bytes(v[start..v.len()])
+        line.push_str("\n")
+        std.sys.Stdio.write_out(line.view_of())?
+        start = v.len()
+    }
+    if start > 0 {
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(v[start..v.len()])
+        buf = rest
+    }
+}
+
+/// The shell-style exit code of `e`: the code, `128 + signal`, or 1 when unknown.
+pub fn exit_code(e: std.sys.Exit) -> u8 {
+    match e {
+        .Code { code } => code,
+        .Signal { number } => if number < 128 { 128 + number } else { 255 },
+        .Unknown => 1,
+    }
+}

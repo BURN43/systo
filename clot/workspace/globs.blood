@@ -1,0 +1,129 @@
+namespace clot.workspace
+
+/// Package directories (relative to `root`, `/`-separated, sorted) matched by the workspace
+/// globs. `!`-prefixed globs exclude. A match counts only if it holds a `package.json`.
+/// Directories named `node_modules` or `bower_components` are never entered (Turborepo's
+/// default exclusions), and wildcards don't match dot-directories unless the glob segment
+/// starts with a dot. Symlinked directories are not followed.
+pub fn package_dirs(root: str, globs: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { clot.Error } {
+    let includes: Vec<str> = []
+    let excludes: Vec<str> = []
+    for g in globs {
+        let clean = trim_glob(g)
+        if clean.starts_with("!") {
+            excludes.push(trim_glob(clean[1..clean.len()].clone()))
+        } else {
+            includes.push(clean)
+        }
+    }
+    let found: Set<str> = Set.new()
+    for g in includes {
+        for dir in expand(root, g)? {
+            if excluded(dir, excludes) { continue }
+            if is_file(join_rel(root, join_rel(dir, "package.json")))? {
+                found.insert(dir.clone())
+            }
+        }
+    }
+    let out: Vec<str> = []
+    for d in found.items_view() { out.push(d.clone()) }
+    out.sort()
+    out
+}
+
+/// Strips `./` prefixes and trailing slashes.
+priv fn trim_glob(g: str) -> str {
+    let s = g.trim()
+    while s.starts_with("./") { s = s[2..s.len()].clone() }
+    while s.len() > 1 && s.ends_with("/") { s = s[0..s.len() - 1].clone() }
+    s
+}
+
+priv fn excluded(dir: str, excludes: Vec<str>) -> bool {
+    for e in excludes {
+        if walk.glob_at_bytes(e, std.bytes.of_str(dir), .Sensitive) { return true }
+    }
+    false
+}
+
+/// `base/name` with `""` as the root.
+pub fn join_rel(base: str, name: str) -> str {
+    if base == "" || base == "." { name.clone() } else if name == "" { base.clone() } else { "$base/$name" }
+}
+
+priv fn has_wildcard(seg: str) -> bool {
+    seg.contains("*") || seg.contains("?") || seg.contains("[") || seg.contains("{")
+}
+
+priv fn skipped_dir(name: str) -> bool {
+    name == "node_modules" || name == "bower_components" || name == ".git"
+}
+
+/// Directories matching `glob`, segment by segment.
+priv fn expand(root: str, glob: str) -> Vec<str> needs { std.sys.Fs } fails { clot.Error } {
+    let current: Vec<str> = [""]
+    for seg in glob.split("/") {
+        if seg == "" || seg == "." { continue }
+        let next: Vec<str> = []
+        for base in current {
+            if seg == "**" {
+                collect_tree(root, base, mut next)?
+            } else if has_wildcard(seg) {
+                for name in subdirs(root, base)? {
+                    if name.starts_with(".") && !seg.starts_with(".") { continue }
+                    if walk.glob_at_bytes(seg, std.bytes.of_str(name), .Sensitive) {
+                        next.push(join_rel(base, name))
+                    }
+                }
+            } else if !skipped_dir(seg) {
+                let d = join_rel(base, seg)
+                if is_dir(join_rel(root, d))? { next.push(d) }
+            }
+        }
+        current = next
+    }
+    current
+}
+
+/// `base` and every directory below it.
+priv fn collect_tree(root: str, base: str, mut out: Vec<str>) needs { std.sys.Fs } fails { clot.Error } {
+    out.push(base.clone())
+    for name in subdirs(root, base)? {
+        if name.starts_with(".") { continue }
+        collect_tree(root, join_rel(base, name), mut out)?
+    }
+}
+
+/// Names of the real (non-symlink) subdirectories of `root/base`, minus skipped ones.
+priv fn subdirs(root: str, base: str) -> Vec<str> needs { std.sys.Fs } fails { clot.Error } {
+    let path = join_rel(root, base)
+    let entries = std.sys.Fs.list(path) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot list $path: $kind" },
+    }
+    let out: Vec<str> = []
+    for e in entries {
+        if e.kind == std.sys.FileKind.Dir && !skipped_dir(e.name) { out.push(e.name.clone()) }
+    }
+    out.sort()
+    out
+}
+
+priv fn is_dir(path: str) -> bool needs { std.sys.Fs } fails { clot.Error } {
+    kind_of(path)? == .Some(std.sys.FileKind.Dir)
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } fails { clot.Error } {
+    kind_of(path)? == .Some(std.sys.FileKind.File)
+}
+
+/// The kind of `path`, `.None` when it doesn't exist.
+priv fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { clot.Error } {
+    let exists = std.sys.Fs.exists(path) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read $path: $kind" },
+    }
+    if !exists { return .None }
+    let st = std.sys.Fs.stat(path) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read $path: $kind" },
+    }
+    .Some(st.kind)
+}

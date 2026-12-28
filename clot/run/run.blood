@@ -1,0 +1,103 @@
+namespace clot.run
+
+/// Runs clot with `args` (without the program name) from directory `cwd` and answers the exit
+/// status: 0 on success, 1 when a task failed or clot refused the input (the reason is printed
+/// as `clot: ...` on stderr).
+pub fn execute(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let r = try dispatch(args, cwd)
+    match r {
+        .Ok(code) => code,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("clot: ${e.message}")
+            1
+        },
+    }
+}
+
+priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { clot.Error } {
+    match clot.cli.parse(args)? {
+        .Help => {
+            say(clot.cli.HELP)?
+            0
+        },
+        .Version => {
+            say("${clot.VERSION}\n")?
+            0
+        },
+        .Run(opts) => run_tasks(opts, args, cwd)?,
+    }
+}
+
+priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { clot.Error } {
+    let root = clot.workspace.find_root(cwd)?
+    let ws = clot.workspace.load(root)?
+    let turbo = load_turbo(root)?
+    warn_package_turbo_json(ws)?
+    let g = clot.graph.build(ws, turbo, opts.tasks)?
+    let info = clot.summary.RunInfo {
+        id: run_id(),
+        command: "clot ${std.text.join(args, " ")}",
+        package_manager: ws.package_manager.command(),
+        exit_code: 0,
+    }
+    if opts.dry == clot.cli.DryMode.Json {
+        say(clot.summary.encode(clot.summary.of_dry(g, info)))?
+        return 0
+    }
+    let exec_opts = clot.exec.Options {
+        root: root.clone(),
+        command: clot.exec.script_command(ws.package_manager),
+        continue_on_error: opts.continue_on_error,
+    }
+    let results = clot.exec.run(g, exec_opts)
+    let code: u8 = 0
+    for r in results {
+        if r.outcome == clot.exec.Outcome.Failed { code = 1 }
+    }
+    if opts.summarize {
+        info.exit_code = code
+        let path = clot.summary.write(root, clot.summary.of_run(g, results, info))?
+        std.sys.Stdio.eprintln("clot: run summary: $path")
+    }
+    code
+}
+
+/// The root `turbo.json`.
+priv fn load_turbo(root: str) -> clot.config.TurboJson needs { std.sys.Fs } fails { clot.Error } {
+    let path = clot.workspace.join_rel(root, "turbo.json")
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound {
+            fail clot.Error { message: "no turbo.json in $root" }
+        } else {
+            fail clot.Error { message: "cannot read $path: $kind" }
+        },
+        std.Malformed { .. } => fail clot.Error { message: "$path: not valid UTF-8" },
+    }
+    clot.config.parse_turbo(text, path)?
+}
+
+/// Package `turbo.json` files (`extends: ["//"]`) are not merged yet: say so instead of
+/// silently ignoring them.
+priv fn warn_package_turbo_json(ws: clot.workspace.Workspace) needs { std.sys.Fs, std.sys.Stdio } fails { clot.Error } {
+    for p in ws.packages {
+        let rel = clot.workspace.join_rel(p.dir, "turbo.json")
+        let path = clot.workspace.join_rel(ws.root, rel)
+        let exists = std.sys.Fs.exists(path) catch {
+            std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read $path: $kind" },
+        }
+        if exists {
+            std.sys.Stdio.eprintln("clot: warning: $rel is not read yet (package turbo.json files are not supported); the root turbo.json applies to ${p.name}")
+        }
+    }
+}
+
+/// Unique enough for one repo: wall-clock nanoseconds.
+priv fn run_id() -> str needs { std.sys.Clock } {
+    "${std.sys.Clock.wall().ns}"
+}
+
+priv fn say(s: str) needs { std.sys.Stdio } fails { clot.Error } {
+    std.sys.Stdio.write_out(s) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot write to stdout: $kind" },
+    }
+}

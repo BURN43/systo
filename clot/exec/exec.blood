@@ -1,0 +1,99 @@
+namespace clot.exec
+
+/// How one task of a run ended.
+@derive(std.Eq, std.Show, Copy)
+pub enum Outcome {
+    /// its script ran and exited 0
+    Succeeded,
+    /// its script exited non-zero, was killed, or could not be started
+    Failed,
+    /// the package has no such script; nothing ran
+    NoScript,
+    /// never started: a dependency failed, or the run stopped at the first failure
+    Skipped,
+}
+
+/// The result for `TaskGraph.nodes[i]` at index `i` of `run`'s answer.
+@derive(std.Show, Copy)
+pub struct TaskResult {
+    pub outcome: Outcome,
+    /// exit code of the script, when it ran
+    pub exit_code: Option<u8>,
+    /// clock readings (ns) around the script; 0 when it didn't run
+    pub started_at: u64,
+    pub ended_at: u64,
+}
+
+/// What an executor needs besides the graph.
+pub struct Options {
+    /// workspace root; task directories are relative to it
+    pub root: str,
+    /// argv prefix that runs a package script; the script name is appended (`pnpm run`)
+    pub command: Vec<str>,
+    /// `--continue`: keep running after a failure, dependents included (Turborepo 2.x)
+    pub continue_on_error: bool,
+}
+
+/// The argv prefix that runs a script with `pm` (`pnpm run`).
+pub fn script_command(pm: clot.workspace.PackageManager) -> Vec<str> {
+    [pm.command(), "run"]
+}
+
+/// Runs the graph. This is the executor seam: today it runs one task at a time in graph order;
+/// a parallel executor replaces this function and keeps its contract:
+/// - a task starts only after all its dependencies finished without failing;
+/// - after a failure no new task starts, unless `continue_on_error`;
+/// - output lines are prefixed `package:task: `;
+/// - the answer has one `TaskResult` per node, in node order.
+pub fn run(g: clot.graph.TaskGraph, opts: Options) -> Vec<TaskResult> needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    run_sequential(g, opts)
+}
+
+priv fn run_sequential(g: clot.graph.TaskGraph, opts: Options) -> Vec<TaskResult> needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let results: Vec<TaskResult> = []
+    let stopped = false
+    for i in 0..g.nodes.len() {
+        let node = g.nodes[i].clone()
+        let blocked = false
+        for d in node.deps {
+            let o = results[d].outcome
+            if o == Outcome.Failed || o == Outcome.Skipped { blocked = true }
+        }
+        if (stopped || blocked) && !opts.continue_on_error {
+            results.push(TaskResult { outcome: .Skipped, exit_code: .None, started_at: 0, ended_at: 0 })
+            continue
+        }
+        let r = run_one(node, opts)
+        if r.outcome == Outcome.Failed { stopped = true }
+        results.push(r)
+    }
+    results
+}
+
+/// Runs one node's script (or nothing, for a no-op node).
+pub fn run_one(node: clot.graph.TaskNode, opts: Options) -> TaskResult needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+    let .Some(_) = node.script else {
+        return TaskResult { outcome: .NoScript, exit_code: .None, started_at: 0, ended_at: 0 }
+    }
+    let argv = opts.command.clone()
+    argv.push(node.task.clone())
+    let cwd = clot.workspace.join_rel(opts.root, node.dir)
+    let started = std.sys.Clock.now()
+    let exit = run_prefixed(argv, cwd, .None, "${node.package}:${node.task}: ") catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("clot: ${node.id}: could not run `${std.text.join(argv, " ")}` in $cwd: $kind")
+            std.sys.Exit.Unknown
+        },
+    }
+    let ended = std.sys.Clock.now()
+    let code = exit_code(exit)
+    if code != 0 {
+        std.sys.Stdio.eprintln("clot: ${node.id}: `${std.text.join(argv, " ")}` exited with $code")
+    }
+    TaskResult {
+        outcome: if code == 0 { .Succeeded } else { .Failed },
+        exit_code: .Some(code),
+        started_at: started,
+        ended_at: ended,
+    }
+}
