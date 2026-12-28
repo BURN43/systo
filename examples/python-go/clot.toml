@@ -1,0 +1,40 @@
+[tasks.build]
+depends_on = ["^build"]
+inputs = ["src/**", "scripts/**", "go.mod", "package.json"]
+outputs = ["dist/**", "bin/**"]
+cache = true
+
+[tasks.test]
+depends_on = ["build"]
+inputs = ["src/**", "scripts/**", "tests/**", "go.mod", "package.json"]
+outputs = []
+cache = true
+
+[packages."shared"]
+dir = "packages/shared"
+
+[packages."pyapp"]
+dir = "packages/pyapp"
+deps = ["shared"]
+
+[packages."goapp"]
+dir = "packages/goapp"
+deps = ["shared"]
+
+[packages."shared".tasks.build]
+command = "python3 scripts/build.py"
+
+[packages."shared".tasks.test]
+command = "python3 -m unittest discover -s tests -v"
+
+[packages."pyapp".tasks.build]
+command = "python3 scripts/build.py"
+
+[packages."pyapp".tasks.test]
+command = "python3 scripts/test.py"
+
+[packages."goapp".tasks.build]
+command = "sh scripts/build.sh"
+
+[packages."goapp".tasks.test]
+command = "sh scripts/test.sh"

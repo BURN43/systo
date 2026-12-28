@@ -1,0 +1,9 @@
+{
+  "name": "@acme/cli",
+  "version": "1.0.0",
+  "dependencies": { "@acme/core": "workspace:*" },
+  "scripts": {
+    "build": "mkdir -p dist && { cat src/main.txt; cat ../core/dist/index.txt; } > dist/bundle.txt",
+    "test": "node test/check.js"
+  }
+}

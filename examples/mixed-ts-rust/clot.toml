@@ -1,0 +1,23 @@
+[tasks.build]
+depends_on = ["^build"]
+inputs = ["src/**", "scripts/**", "package.json", "Cargo.toml"]
+outputs = ["dist/**", "target/**"]
+cache = true
+
+[tasks.test]
+depends_on = ["build"]
+inputs = ["src/**", "scripts/**", "package.json", "Cargo.toml"]
+outputs = []
+cache = true
+
+[packages."rust-core"]
+dir = "packages/rust-core"
+
+[packages."web"]
+deps = ["rust-core"]
+
+[packages."rust-core".tasks.build]
+command = "sh scripts/build.sh"
+
+[packages."rust-core".tasks.test]
+command = "sh scripts/test.sh"
