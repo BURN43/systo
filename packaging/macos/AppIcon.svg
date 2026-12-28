@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- systo mark: task-runner waterfall in the blood-theme pill language. -->
+  <rect x="100" y="100" width="824" height="824" rx="184.6" ry="184.6" fill="#0a0a0a"/>
+  <rect x="101" y="101" width="822" height="822" rx="183.6" ry="183.6" fill="none" stroke="#262626" stroke-width="1.5"/>
+  <g>
+    <rect x="280" y="363" width="400" height="42" rx="21" ry="21" fill="#dc1f3a"/>
+    <rect x="320" y="427" width="230" height="42" rx="21" ry="21" fill="#dc1f3a"/>
+    <rect x="566" y="427" width="180" height="42" rx="21" ry="21" fill="#e3e1dd"/>
+    <rect x="360" y="491" width="330" height="42" rx="21" ry="21" fill="#dc1f3a"/>
+    <rect x="400" y="555" width="160" height="42" rx="21" ry="21" fill="#d1bc8c"/>
+    <rect x="576" y="555" width="170" height="42" rx="21" ry="21" fill="#dc1f3a"/>
+    <rect x="440" y="619" width="180" height="42" rx="21" ry="21" fill="#dc1f3a"/>
+    <rect x="636" y="619" width="108" height="42" rx="21" ry="21" fill="#a8a195"/>
+  </g>
+</svg>
