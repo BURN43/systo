@@ -359,11 +359,13 @@ pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: sy
     let out: Vec<TaskHash> = []
     for i in 0..g.nodes.len() {
         let n = g.nodes[i].clone()
+        let nested_dirs = if has_blood_ws && !n.id.starts_with("//#") { nested_member_dirs(ws, n.dir.clone()) } else { [] }
         // tasks of one package with the same `inputs` and `outputs` share their listing
-        let key = "${n.dir}\u{0}${std.text.join(n.definition.inputs ?? [], "\u{0}")}\u{0}${n.definition.inputs.is_some()}\u{0}${std.text.join(n.definition.outputs ?? [], "\u{0}")}"
+        let nested_key = std.text.join(nested_dirs.clone(), "\u{0}")
+        let key = "${n.dir}\u{0}${std.text.join(n.definition.inputs ?? [], "\u{0}")}\u{0}${n.definition.inputs.is_some()}\u{0}${std.text.join(n.definition.outputs ?? [], "\u{0}")}\u{0}${nested_key}"
         if !by_dir.contains(key) {
             let src: str = if n.dir == "" { cfg } else { "" }
-            by_dir.insert(key.clone(), task_files_cached(ws, n.dir, n.definition.inputs, n.definition.outputs, mut cache, mut icache, mut scache, src, output_sets)?)
+            by_dir.insert(key.clone(), task_files_cached(ws, n.dir, n.definition.inputs, n.definition.outputs, mut cache, mut icache, mut scache, src, output_sets, nested_dirs)?)
         }
         if !external.contains(n.dir) {
             let local_part = local_deps_part(ws.root, n.dir.clone())?
@@ -819,7 +821,18 @@ priv fn package_files_cached(ws: systo.workspace.Workspace, dir: str, mut cache:
     task_files_cached(ws, dir, .None, .None, mut cache, mut icache, mut scache)?
 }
 
-priv fn task_files_cached(ws: systo.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, mut cache: Map<str, str>, mut icache: systo.inputs.Cache, mut scache: StatCache, config_file: str = "", output_sets: Vec<(str, Vec<str>)> = []) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
+/// Directories (absolute) of workspace members strictly below the package in `dir`.
+priv fn nested_member_dirs(ws: systo.workspace.Workspace, dir: str) -> Vec<str> {
+    let own = std.path.normalize(systo.workspace.join_rel(ws.root, dir.clone()))
+    let out: Vec<str> = []
+    for p in ws.packages {
+        let d = std.path.normalize(systo.workspace.join_rel(ws.root.clone(), p.dir.clone()))
+        if d.starts_with("$own/") { out.push(d.clone()) }
+    }
+    out
+}
+
+priv fn task_files_cached(ws: systo.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, mut cache: Map<str, str>, mut icache: systo.inputs.Cache, mut scache: StatCache, config_file: str = "", output_sets: Vec<(str, Vec<str>)> = [], nested_dirs: Vec<str> = []) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
     let skip: Vec<str> = [".systo"]
     let abs = systo.workspace.join_rel(ws.root, dir)
     let mut_entries = systo.inputs.select_cached(ws.root, abs, inputs, skip, mut icache, config_file)?
@@ -829,7 +842,8 @@ priv fn task_files_cached(ws: systo.workspace.Workspace, dir: str, inputs: Optio
     }
     let entries = if default_inputs {
         let own = if outputs is .Some(outs) { systo.inputs.without_outputs(ws.root, abs, outs, mut_entries)? } else { mut_entries }
-        systo.inputs.without_all_outputs(ws.root, abs, own, output_sets)?
+        let clean = systo.inputs.without_all_outputs(ws.root, abs, own, output_sets)?
+        systo.inputs.without_nested_members(abs, clean, nested_dirs)
     } else {
         if outputs is .Some(outs) { systo.inputs.add_tracked_outputs_cached(ws.root, abs, outs, mut_entries, mut icache)? } else { mut_entries }
     }

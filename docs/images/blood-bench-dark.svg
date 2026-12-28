@@ -18,9 +18,9 @@
 <rect x="32" y="197" width="2.0" height="16" rx="2" fill="#dc1f3a"/>
 <text x="42.0" y="210" font-size="12" fill="#f2f2f2"><tspan fill="#dc1f3a" font-weight="700">systo cached</tspan> 8.8 ms</text>
 <rect x="32" y="222" width="740" height="16" rx="2" fill="#1a1a1a"/>
-<rect x="32" y="222" width="76.9" height="16" rx="2" fill="#d1bc8c"/>
-<text x="116.9" y="235" font-size="12" fill="#f2f2f2"><tspan fill="#d1bc8c" font-weight="700">systo one-file change</tspan> 4.43 s</text>
-<text x="1168" y="158" fill="#a2a2a2" font-size="13" text-anchor="end">one-file: about the same</text>
+<rect x="32" y="222" width="8.0" height="16" rx="2" fill="#d1bc8c"/>
+<text x="48.0" y="235" font-size="12" fill="#f2f2f2"><tspan fill="#d1bc8c" font-weight="700">systo one-file change</tspan> 461 ms</text>
+<text x="1168" y="158" fill="#f2f2f2" font-size="13" text-anchor="end">one-file: systo 9.2× faster</text>
 <text x="32" y="293" fill="#f2f2f2" font-size="15" font-weight="700">blood-web  (12 members, 77 tests)</text>
 <line x1="32" y1="301" x2="1168" y2="301" stroke="#1d1d1d" stroke-width="1"/>
 <rect x="32" y="307" width="740" height="16" rx="2" fill="#1a1a1a"/>
