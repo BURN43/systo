@@ -206,13 +206,22 @@ pub fn cache_plans(g: systo.graph.TaskGraph, hashes: Vec<systo.hash.TaskHash>, o
 pub fn load_turbo(root: str, ws: systo.workspace.Workspace, verbosity: u64, config_file: Option<str> = .None) -> systo.config.TurboJson needs { std.sys.Fs, std.sys.Stdio } fails { systo.Error } {
     let path = match config_file {
         .Some(f) => f,
-        .None => systo.workspace.join_rel(root, "turbo.json"),
+        .None => {
+            let json = systo.workspace.join_rel(root, "turbo.json")
+            let jsonc = systo.workspace.join_rel(root, "turbo.jsonc")
+            let has_json = file_exists(json.clone())?
+            let has_jsonc = file_exists(jsonc.clone())?
+            if has_json && has_jsonc {
+                fail systo.Error { message: "Found both turbo.json and turbo.jsonc in the same directory: $root. Remove either turbo.json or turbo.jsonc so there is only one." }
+            }
+            if has_json { json } else if has_jsonc { jsonc } else { "" }
+        },
     }
     let .Some(text) = read_optional(path)? else {
         if config_file is .Some(_) {
             fail systo.Error { message: "config file $path not found" }
         }
-        fail systo.Error { message: "no turbo.json in $root (pass --config FILE or set SYSTO_CONFIG to use another file)" }
+        fail systo.Error { message: "no turbo.json or turbo.jsonc in $root (pass --config FILE or set SYSTO_CONFIG to use another file)" }
     }
     let notes: Vec<str> = []
     let turbo = if verbosity > 0 {
@@ -234,6 +243,12 @@ pub fn load_turbo(root: str, ws: systo.workspace.Workspace, verbosity: u64, conf
         for n in notes { std.sys.Stdio.eprintln("systo: note: $n") }
     }
     systo.config.resolve(turbo, packages)?
+}
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } fails { systo.Error } {
+    std.sys.Fs.exists(path) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
+    }
 }
 
 /// The text of `path`, or `.None` when there is no such file.

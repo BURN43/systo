@@ -12,7 +12,8 @@ pub enum Loader {
 pub fn detect(start: str) -> Loader needs { std.sys.Fs } fails { systo.Error } {
     let dir = std.path.normalize(start)
     loop {
-        let turbo = file_exists(systo.workspace.join_rel(dir, "turbo.json"))?
+        let turbo_json = file_exists(systo.workspace.join_rel(dir, "turbo.json"))?
+        let turbo_jsonc = file_exists(systo.workspace.join_rel(dir, "turbo.jsonc"))?
         let toml = file_exists(systo.workspace.join_rel(dir, "systo.toml"))?
         let blood = file_exists(systo.workspace.join_rel(dir, "workspace.blood"))?
         let pnpm = file_exists(systo.workspace.join_rel(dir, "pnpm-workspace.yaml"))?
@@ -20,6 +21,10 @@ pub fn detect(start: str) -> Loader needs { std.sys.Fs } fails { systo.Error } {
         let js_ws = if file_exists(manifest)? {
             (systo.workspace.read_manifest(manifest)?.workspaces is .Some(_))
         } else { false }
+        if turbo_json && turbo_jsonc {
+            fail systo.Error { message: "Found both turbo.json and turbo.jsonc in the same directory: $dir. Remove either turbo.json or turbo.jsonc so there is only one." }
+        }
+        let turbo = turbo_json || turbo_jsonc
         if turbo && toml {
             fail systo.Error { message: "$dir has both turbo.json and systo.toml; keep one (turbo.json uses the Turborepo-compatible v1 loader, systo.toml the v2 loader)" }
         }

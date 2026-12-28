@@ -1,0 +1,83 @@
+{
+  "scenario": "jsonc-config",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "a#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "b#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "a#build"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "a#build",
+        "b#build"
+      ],
+      "artifacts": {
+        "packages/a/dist/env.txt": "3d55138f979c",
+        "packages/a/dist/index.txt": "6484cd2db906",
+        "packages/b/dist/env.txt": "3d55138f979c",
+        "packages/b/dist/index.txt": "7f3bba1ee2cd"
+      }
+    },
+    {
+      "step": 2,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "a#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "b#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "a#build"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "packages/a/dist/env.txt": "3d55138f979c",
+        "packages/a/dist/index.txt": "6484cd2db906",
+        "packages/b/dist/env.txt": "3d55138f979c",
+        "packages/b/dist/index.txt": "7f3bba1ee2cd"
+      }
+    }
+  ]
+}

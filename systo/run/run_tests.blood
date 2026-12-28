@@ -526,3 +526,30 @@ test "-vv traces hash, cache lookup, outputs, prune count, timing and env summar
         assert colored_out.contains("lib:build: ")
     }
 }
+
+@timeout(ms: 120000)
+test "turbo.jsonc is loaded and both turbo.json and turbo.jsonc are refused" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-jsonc")?
+        let root = t.path()
+        let r = try three_packages(root, "echo built lib")
+        let r1 = try std.sys.Fs.remove("$root/turbo.json")
+        let r2 = try put("$root/turbo.jsonc", "{\n  // comment\n  \"tasks\": { \"build\": { \"dependsOn\": [\"^build\",], \"outputs\": [\"dist/**\",], }, },\n}\n")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["run", "build", "--dry=json"], root)
+        let out = stdout_text()
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let r3 = try put("$root/turbo.json", "{}")
+        let code2 = systo.run.execute(["run", "build", "--dry=json"], root)
+        let err = stderr_text()
+        t.close()?
+        r?
+        r1?
+        r2?
+        r3?
+        assert code == 0 && out.contains("lib#build")
+        assert code2 != 0 && err.contains("Found both turbo.json and turbo.jsonc")
+    }
+}

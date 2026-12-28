@@ -572,8 +572,8 @@ pub fn check_generated(ws: systo.workspace.Workspace, json: str, extra_tasks: Ve
 /// Runs `systo init`.
 pub fn run(opts: systo.cli.InitOptions, cwd: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { systo.Error } {
     let root = systo.workspace.find_root(cwd)?
-    if exists(systo.workspace.join_rel(root, "turbo.json"))? || exists(systo.workspace.join_rel(root, "systo.toml"))? {
-        fail systo.Error { message: "already configured: $root has a turbo.json or systo.toml; remove it before running `systo init`" }
+    if exists(systo.workspace.join_rel(root, "turbo.json"))? || exists(systo.workspace.join_rel(root, "turbo.jsonc"))? || exists(systo.workspace.join_rel(root, "systo.toml"))? {
+        fail systo.Error { message: "already configured: $root has a turbo.json, turbo.jsonc or systo.toml; remove it before running `systo init`" }
     }
     let ws = systo.workspace.load(root)?
     if opts.snapshot is .Some(out_path) {

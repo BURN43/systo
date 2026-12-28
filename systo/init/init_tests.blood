@@ -85,13 +85,20 @@ test "init refuses repos with turbo.json or systo.toml" {
         let r4 = try put("$root/systo.toml", "")
         let code2 = systo.run.execute(["init", "--print"], root)
         let err2 = stderr_text()
+        let r5 = try std.sys.Fs.remove("$root/systo.toml")
+        let r6 = try put("$root/turbo.jsonc", "{ // c\n \"tasks\": {},\n}\n")
+        let code3 = systo.run.execute(["init", "--print"], root)
+        let err3 = stderr_text()
         t.close()?
         r?
         r2?
         r3?
         r4?
+        r5?
+        r6?
         assert code != 0 && err.contains("already configured")
         assert code2 != 0 && err2.contains("already configured")
+        assert code3 != 0 && err3.contains("already configured")
     }
 }
 

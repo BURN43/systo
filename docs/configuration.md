@@ -6,16 +6,18 @@ model as `turbo.json`: same graph, hashing, cache and executor.
 
 ## Which config is used
 
-- Only `turbo.json` at the repo root: the v1 Turborepo-compatible loader,
-  unchanged (including package `turbo.json` files).
+- Only `turbo.json` or `turbo.jsonc` at the repo root: the v1
+  Turborepo-compatible loader, unchanged (including package `turbo.json`
+  files). `turbo.jsonc` accepts comments and trailing commas. Having both
+  `turbo.json` and `turbo.jsonc` is an error, as in Turborepo 2.11.17.
 - Only `systo.toml` at the repo root: the v2 loader. It may be combined with
   `workspace.blood` / `package.blood` and JS workspace packages (`package.json`
   workspaces or `pnpm-workspace.yaml`).
-- No `systo.toml` and no `turbo.json`, but `workspace.blood`: the v2 loader with
-  Blood workspace defaults (see below).
-- Both `turbo.json` and `systo.toml` in the same directory: **error**. systo
-  refuses to guess; keep one (remove `systo.toml` to use v1, remove `turbo.json`
-  to use v2).
+- No `systo.toml` and no `turbo.json`/`turbo.jsonc`, but `workspace.blood`: the
+  v2 loader with Blood workspace defaults (see below).
+- Both a turbo config and `systo.toml` in the same directory: **error**. systo
+  refuses to guess; keep one (remove `systo.toml` to use v1, remove the turbo
+  config to use v2).
 
 ### Using another config file
 

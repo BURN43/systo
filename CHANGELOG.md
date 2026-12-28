@@ -33,6 +33,10 @@ pre-release.
 
 ### Fixed
 
+- **`turbo.jsonc` is supported by the v1 loader.** Comments and trailing
+  commas work like Turborepo 2.11.17; having both `turbo.json` and
+  `turbo.jsonc` is refused with turbo's message; `systo init` treats
+  `turbo.jsonc` as already configured. Parity scenario `jsonc-config`.
 - **pnpm `workspace:@scope/name@version` no longer adds a graph edge.**
   Turborepo 2.11.17 parses a scoped exact-version workspace specifier as a
   relative path; only `*`, `^` and `~` suffixes are aliases. Matches prisma's

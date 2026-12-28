@@ -16,6 +16,10 @@ Status legend:
 
 ## `turbo.json` keys
 
+The root config may be `turbo.json` or `turbo.jsonc` (comments and trailing
+commas); having both is an error, as in Turborepo 2.11.17. `init` refuses either
+as "already configured". Scenario `jsonc-config`.
+
 | Key | Status | Note |
 |---|---|---|
 | `tasks` | Supported | Turborepo 2.x format. The 1.x `pipeline` key is refused with a rename hint (`systo/config/turbo.blood`). |
