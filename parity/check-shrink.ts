@@ -41,7 +41,13 @@ if (baseText === null) {
   process.exit(0);
 }
 const base = parseExpectedFailures(baseText, `${ref}:${LIST}`);
-const baseScenarios = (git(["ls-tree", "--name-only", `${ref}:parity/scenarios`]) ?? "")
+// --full-tree: without it ls-tree filters by the cwd (parity/) and lists nothing.
+const tree = git(["ls-tree", "--full-tree", "--name-only", `${ref}:parity/scenarios`]);
+if (!tree) {
+  process.stderr.write(`parity: cannot list parity/scenarios in ${ref}\n`);
+  process.exit(2);
+}
+const baseScenarios = tree
   .split("\n")
   .filter((f) => f.endsWith(".json"))
   .map((f) => f.slice(0, -".json".length));
