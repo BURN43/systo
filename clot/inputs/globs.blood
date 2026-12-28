@@ -1,0 +1,198 @@
+namespace clot.inputs
+
+/// The input files of a task of the package in `dir` (absolute) of the repository at `root`
+/// (absolute), selected by the task's `inputs` as Turborepo 2.11 does:
+/// - none or `[]`: the default files ([[list]]) plus `package.json` and `turbo.json`;
+/// - with `$TURBO_DEFAULT$`: the default files plus the files the other globs match, minus every
+///   path an `!` glob matches (even `package.json`);
+/// - otherwise a plain walk (git ignore rules don't apply, hidden files and directory symlinks
+///   are followed) of the globs minus the `!` globs, plus `package.json` and `turbo.json`.
+///
+/// Globs are relative to `dir`; `$TURBO_ROOT$/` stands for the repository root, `../` leaves the
+/// package. A glob naming a directory takes everything below it. Paths outside `dir` are answered
+/// with `../`. `skip` are directories relative to `dir` the default listing leaves out.
+pub fn select(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    let globs = inputs ?? []
+    if globs.is_empty() {
+        return with_config_files(dir, list(dir, skip)?)?
+    }
+    let includes: Vec<str> = []
+    let excludes: Vec<str> = []
+    let with_default = false
+    for g in globs {
+        if g == "$$TURBO_DEFAULT$$" {
+            with_default = true
+        } else if g.starts_with("!") {
+            excludes.push(pattern(root, dir, g[1..g.len()].clone(), "inputs")?)
+        } else {
+            includes.push(pattern(root, dir, g, "inputs")?)
+        }
+    }
+    let never = std.path.join(root, ".clot")
+    if !with_default {
+        return with_config_files(dir, walk_globs(dir, includes, excludes, never, true)?)?
+    }
+    let found = with_config_files(dir, list(dir, skip)?)?
+    for e in walk_globs(dir, includes, [], never, true)? {
+        found.push(e.clone())
+    }
+    let out: Vec<Entry> = []
+    let seen: Set<str> = Set.new()
+    for e in found {
+        if matches_any(excludes, e.path, false) { continue }
+        if seen.insert(e.path.clone()) { out.push(e.clone()) }
+    }
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
+/// A task's output glob turned into a glob relative to `dir`: `./` and trailing `/` dropped,
+/// `..` folded, `$TURBO_ROOT$/` replaced by the way up to `root`. Absolute paths are refused, as
+/// Turborepo refuses them. `field` names the key for messages (`inputs`, `outputs`).
+priv fn pattern(root: str, dir: str, raw: str, field: str) -> str fails { clot.Error } {
+    let g = raw.clone()
+    if g.starts_with("$$TURBO_ROOT$$") {
+        let rest = g[12..g.len()].clone()
+        if !rest.starts_with("/") {
+            fail clot.Error { message: "\"$$TURBO_ROOT$$\" must be followed by a '/' (in `$field`: $raw)" }
+        }
+        g = "${std.path.relative(dir, root)}$rest"
+    } else if g.contains("$$TURBO_ROOT$$") {
+        fail clot.Error { message: "\"$$TURBO_ROOT$$\" must be at the start of the glob (in `$field`: $raw)" }
+    }
+    if std.path.is_abs(g) {
+        fail clot.Error { message: "`$field` cannot contain an absolute path: $raw" }
+    }
+    std.path.relative(dir, std.path.normalize(std.path.join(dir, g)))
+}
+
+/// Whether `path` (relative to the package) matches one of `globs`. With `below`, also when it
+/// lies under a directory a glob matches; with `literal_below`, only for globs without wildcards
+/// (an include `src` takes `src/**`, an include `sr*` matches files named so only).
+priv fn matches_any(globs: Vec<str>, path: str, below: bool) -> bool {
+    matching(globs, path, below, false)
+}
+
+priv fn matching(globs: Vec<str>, path: str, below: bool, literal_below: bool) -> bool {
+    let p = std.bytes.of_str(path)
+    for g in globs {
+        if walk.glob_at_bytes(g, p, .Sensitive) { return true }
+        if below || (literal_below && literal_base(g) == g) {
+            let under = if g == "." { "**" } else { "$g/**" }
+            if walk.glob_at_bytes(under, p, .Sensitive) { return true }
+        }
+    }
+    false
+}
+
+/// The leading segments of `glob` without wildcards (`.` when the first one has one).
+priv fn literal_base(glob: str) -> str {
+    let segs: Vec<str> = []
+    for seg in std.text.split(glob, "/") {
+        if seg.contains("*") || seg.contains("?") || seg.contains("[") || seg.contains("{") || seg.contains("\\") { break }
+        segs.push(seg.clone())
+    }
+    if segs.is_empty() { "." } else { std.text.join(segs, "/") }
+}
+
+/// `rel` joined below `base`, both relative to the package (`.` is the package itself).
+priv fn under(base: str, rel: str) -> str {
+    if base == "." { rel.clone() } else if rel == "" { base.clone() } else { "$base/$rel" }
+}
+
+/// The files `includes` match below `dir`, minus what `excludes` match (a matched directory
+/// counts with everything below it), never anything under `never` (absolute). No ignore rules,
+/// hidden files and `.git` included. With `follow`, symlinks are followed: a link to a file is
+/// answered as that file (`.File`, hashed by content), a link to a directory is walked, a
+/// dangling link is left out (Turborepo's input walk). Without, links are answered as links and
+/// directories are answered too (Turborepo's output walk). Sorted by path.
+priv fn walk_globs(dir: str, includes: Vec<str>, excludes: Vec<str>, never: str, follow: bool) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
+    let found: Vec<Entry> = []
+    let seen: Set<str> = Set.new()
+    let bases: Set<str> = Set.new()
+    for g in includes { bases.insert(literal_base(g)) }
+    for base in bases.items_view() {
+        collect(dir, base, includes, excludes, never, follow, [], mut found, mut seen)?
+    }
+    found.sort_by { a, b => a.path.cmp(b.path) }
+    found
+}
+
+/// Adds what lies at `rel` (relative to `dir`) and below it to `found` when it is selected.
+/// `chain` are the resolved directories of the symlinks followed to get here (loop guard).
+priv fn collect(dir: str, rel: str, includes: Vec<str>, excludes: Vec<str>, never: str, follow: bool, chain: Vec<str>, mut found: Vec<Entry>, mut seen: Set<str>) needs { std.sys.Fs } fails { clot.Error } {
+    let abs = std.path.normalize(std.path.join(dir, rel))
+    if abs == never || abs.starts_with("$never/") { return }
+    let .Some(kind) = kind_on_disk(abs)? else { return }
+    if rel != "." && matches_any(excludes, rel, true) { return }
+    let picked = rel != "." && matching(includes, rel, false, true)
+    match kind {
+        .Dir => {
+            if picked && !follow { add(mut found, mut seen, rel, kind) }
+            walk_dir(dir, rel, abs, includes, excludes, never, follow, chain, mut found, mut seen)?
+        },
+        .Symlink => {
+            if !follow {
+                if picked { add(mut found, mut seen, rel, kind) }
+                return
+            }
+            let .Some((real, target)) = resolved(abs)? else { return }
+            if target == std.sys.FileKind.Dir {
+                if chain.contains(real) { return }
+                let next = chain.clone()
+                next.push(real.clone())
+                walk_dir(dir, rel, real, includes, excludes, never, follow, next, mut found, mut seen)?
+            } else if picked {
+                add(mut found, mut seen, rel, std.sys.FileKind.File)
+            }
+        },
+        _ => if picked { add(mut found, mut seen, rel, kind) },
+    }
+}
+
+priv fn add(mut found: Vec<Entry>, mut seen: Set<str>, path: str, kind: std.sys.FileKind) {
+    if seen.insert(path.clone()) { found.push(Entry { path: path.clone(), kind }) }
+}
+
+/// Walks the directory `real` (absolute) that is `rel` in the package, without ignore rules.
+priv fn walk_dir(dir: str, rel: str, real: str, includes: Vec<str>, excludes: Vec<str>, never: str, follow: bool, chain: Vec<str>, mut found: Vec<Entry>, mut seen: Set<str>) needs { std.sys.Fs } fails { clot.Error } {
+    let entries = std.sys.Fs.list(real) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot list $real: $kind" },
+    }
+    for e in entries {
+        collect(dir, under(rel, e.name), includes, excludes, never, follow, chain, mut found, mut seen)?
+    }
+}
+
+/// The real path of the symlink `path` and what it points to; `.None` when it dangles.
+priv fn resolved(path: str) -> Option<(str, std.sys.FileKind)> needs { std.sys.Fs } fails { clot.Error } {
+    let real = std.path.resolve(path) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound {
+            return .None
+        } else {
+            fail clot.Error { message: "cannot follow the symlink $path: $kind" }
+        },
+    }
+    let .Some(kind) = kind_on_disk(real)? else { return .None }
+    .Some((real, kind))
+}
+
+/// The output files and directories of a task of the package in `dir` (absolute) of the
+/// repository at `root`, as Turborepo 2.11 selects them for its cache: everything below `dir`
+/// the `outputs` globs match (a matched directory with everything below it), minus what the `!`
+/// globs match, no ignore rules, hidden files included. Symlinks are answered as symlinks (also
+/// dangling ones) and not followed; matched directories are answered too, so empty ones can be
+/// restored. Paths are relative to `dir`, `../` outside it; sorted.
+/// Private until the cache (T5) calls it: `blood lint` refuses public functions nothing reaches.
+priv fn outputs(root: str, dir: str, globs: Vec<str>) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
+    let includes: Vec<str> = []
+    let excludes: Vec<str> = []
+    for g in globs {
+        if g.starts_with("!") {
+            excludes.push(pattern(root, dir, g[1..g.len()].clone(), "outputs")?)
+        } else {
+            includes.push(pattern(root, dir, g, "outputs")?)
+        }
+    }
+    walk_globs(dir, includes, excludes, std.path.join(root, ".clot"), false)?
+}
