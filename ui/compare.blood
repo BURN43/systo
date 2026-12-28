@@ -16,6 +16,18 @@ pub struct DryView {
     pub diff: DryDiff
 }
 
+pub struct MeasureView {
+    pub ok: bool
+    pub stopped: bool
+    pub failed_stage: str
+    pub baseline: ToolRun
+    pub cold: ToolRun
+    pub warm: ToolRun
+    pub config_json: str
+    pub config_path: str
+    pub tasks: u64
+}
+
 pub struct CompareState {
     pub path: str
     pub repo: str
@@ -78,6 +90,25 @@ pub struct CompareState {
     pub mid_progress: f32
     /// Registered bundled font faces; mono fallbacks until startup registers the files.
     pub fonts: UiFonts
+    /// JS workspace without turbo.json/systo.toml: measure flow instead of dry compare.
+    pub no_runner: bool
+    pub package_manager: str
+    pub baseline_cmd: str
+    pub baseline_program: str
+    pub baseline_args: Vec<str>
+    pub install_cmd: str
+    pub has_node_modules: bool
+    pub measure_consent_repo: str
+    pub measure_consent_task: str
+    pub measure_consent_open: bool
+    /// Measurement sequence progress: completed steps 0..6.
+    pub measure_steps: u8
+    pub measure_base_ms: u64
+    pub measure_cold_ms: u64
+    pub measure_warm_ms: u64
+    pub measure_result: Option<MeasureView>
+    pub measure_failed: bool
+    pub save_confirm: bool
 }
 
 pub fn initial_compare() -> CompareState {
@@ -131,6 +162,23 @@ pub fn initial_compare() -> CompareState {
         press_primary: false,
         mid_progress: 0.0,
         fonts: default_fonts(),
+        no_runner: false,
+        package_manager: "",
+        baseline_cmd: "",
+        baseline_program: "",
+        baseline_args: Vec.new<str>(),
+        install_cmd: "",
+        has_node_modules: false,
+        measure_consent_repo: "",
+        measure_consent_task: "",
+        measure_consent_open: false,
+        measure_steps: 0u8,
+        measure_base_ms: 0u64,
+        measure_cold_ms: 0u64,
+        measure_warm_ms: 0u64,
+        measure_result: .None,
+        measure_failed: false,
+        save_confirm: false,
     }
 }
 
@@ -220,9 +268,155 @@ fn raw_text(out: str, err: str) -> str {
     if out.is_empty() { err.clone() } else if err.is_empty() { out.clone() } else { "${out}\n${err}" }
 }
 
+fn reset_measure(mut c: CompareState) {
+    c.measure_consent_repo = ""
+    c.measure_consent_task = ""
+    c.measure_consent_open = false
+    c.measure_steps = 0u8
+    c.measure_base_ms = 0u64
+    c.measure_cold_ms = 0u64
+    c.measure_warm_ms = 0u64
+    c.measure_result = .None
+    c.measure_failed = false
+    c.save_confirm = false
+}
+
+fn refresh_baseline(mut c: CompareState) needs { std.sys.Fs } {
+    if !c.no_runner || c.repo.is_empty() { return }
+    let b = detect_baseline(c.repo.clone(), c.package_manager.clone(), c.task.clone())
+    c.baseline_program = b.program
+    c.baseline_args = b.args
+    c.baseline_cmd = b.cmd
+}
+
+fn measure_precheck(c: CompareState) -> str {
+    if c.repo.is_empty() { return "Choose a repository first." }
+    if !c.no_runner { return "" }
+    if !c.has_node_modules { return "Install dependencies first: ${c.install_cmd}" }
+    if c.systo_bin.is_empty() { return "${APP_NAME}’s engine binary was not found." }
+    if c.task.trim().is_empty() { return "Pick a task first." }
+    ""
+}
+
+pub fn measure_consent_valid(c: CompareState) -> bool {
+    !c.measure_consent_repo.is_empty() && c.measure_consent_repo == c.repo && c.measure_consent_task == c.task.trim()
+}
+
+/// First press of Measure: opens the warning panel; never runs anything.
+pub fn request_measure(mut c: CompareState) -> bool {
+    let err = measure_precheck(c)
+    if !err.is_empty() {
+        c.measure_consent_repo = ""
+        c.measure_consent_task = ""
+        c.measure_consent_open = false
+        c.note = err
+        return false
+    }
+    c.task = c.task.trim().clone()
+    c.measure_consent_repo = c.repo.clone()
+    c.measure_consent_task = c.task.clone()
+    c.measure_consent_open = true
+    c.note = ""
+    true
+}
+
+fn take_measure_consent(mut c: CompareState) -> bool {
+    if !measure_consent_valid(c) { return false }
+    c.measure_consent_repo = ""
+    c.measure_consent_task = ""
+    c.measure_consent_open = false
+    true
+}
+
+fn measure_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+fn write_config_opt(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.write_text(path, text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+/// Starts the three-run measurement only after explicit consent for this repo and task.
+fn start_measure(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if !take_measure_consent(mut s.compare) {
+        s.compare.note = "Measuring needs confirmation: press Measure, then Run anyway."
+        return false
+    }
+    let err = measure_precheck(s.compare)
+    if !err.is_empty() {
+        s.compare.note = err
+        return false
+    }
+    let task = s.compare.task.trim().clone()
+    s.compare.task = task.clone();
+    s.compare.measure_steps = 0u8;
+    s.compare.measure_base_ms = 0u64;
+    s.compare.measure_cold_ms = 0u64;
+    s.compare.measure_warm_ms = 0u64;
+    s.compare.measure_result = .None;
+    s.compare.measure_failed = false;
+    s.compare.save_confirm = false;
+    s.compare.details_open = false;
+    s.compare.copied = ""
+    s.compare.busy = "measure"
+    s.compare.phase = "Measuring task ${task}…"
+    s.compare.note = ""
+    reset_stop(s)
+    let work_dir = fresh_dir("systo-measure")
+    let sent = send_compare_job(s, CompareJob { kind: .Measure {
+        repo: s.compare.repo.clone(), task, baseline_program: s.compare.baseline_program.clone(),
+        baseline_args: s.compare.baseline_args.clone(), systo_bin: s.compare.systo_bin.clone(), work_dir,
+    } })
+    if !sent {
+        s.compare.busy = ""
+        s.compare.note = "The background worker is not available."
+        return false
+    }
+    true
+}
+
+fn save_config_request(mut c: CompareState) needs { std.sys.Fs } {
+    if c.repo.is_empty() || c.measure_result is .None { return }
+    if measure_exists(std.path.join(c.repo.clone(), "turbo.json")) {
+        c.save_confirm = false
+        c.note = "turbo.json already exists — not overwritten."
+        return
+    }
+    c.save_confirm = true
+    c.note = ""
+}
+
+fn save_config_confirm(mut c: CompareState) needs { std.sys.Fs } {
+    let m = match c.measure_result { .Some(m) => m, .None => { c.save_confirm = false; return } }
+    let target = std.path.join(c.repo.clone(), "turbo.json")
+    if measure_exists(target.clone()) {
+        c.save_confirm = false
+        c.note = "turbo.json already exists — not overwritten."
+        return
+    }
+    if m.config_json.is_empty() {
+        c.save_confirm = false
+        c.note = "There is no suggested config to save."
+        return
+    }
+    if write_config_opt(target, m.config_json.clone()) {
+        c.save_confirm = false
+        c.note = "Saved turbo.json into the repository."
+    } else {
+        c.save_confirm = false
+        c.note = "Couldn’t write turbo.json."
+    }
+}
+
 /// Opens whatever is in the path field as a local repo and remembers it.
 pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
     reset_consent(mut s.compare)
+    reset_measure(mut s.compare)
     s.compare.turbo_consent_repo = ""
     s.compare.turbo_repo_bin = ""
     refresh_turbo(mut s.compare)
@@ -235,6 +429,7 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
         s.compare.repo_info = ""
         s.compare.repo_packages = 0u64
         s.compare.tasks = Vec.new<str>()
+        s.compare.no_runner = false
         s.compare.repo_error = "A Git URL is cloned first — press Clone to fetch it."
         s.compare.note = ""
         return
@@ -246,6 +441,7 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
         s.compare.repo_info = ""
         s.compare.repo_packages = 0u64
         s.compare.tasks = Vec.new<str>()
+        s.compare.no_runner = false
         s.compare.repo_error = info.error
         s.compare.note = ""
         return
@@ -255,6 +451,13 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
     s.compare.repo_info = info.info
     s.compare.repo_packages = info.packages
     s.compare.tasks = info.tasks
+    s.compare.no_runner = info.no_runner
+    s.compare.package_manager = info.pm
+    s.compare.baseline_program = info.baseline_program
+    s.compare.baseline_args = info.baseline_args
+    s.compare.baseline_cmd = info.baseline_cmd
+    s.compare.install_cmd = info.install_cmd
+    s.compare.has_node_modules = info.has_node_modules
     s.compare.task = default_task(s.compare.tasks)
     s.compare.repo_error = ""
     s.compare.turbo_repo_bin = repo_turbo_bin(p)
@@ -436,11 +639,13 @@ fn grant_repo_turbo(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Cl
     }
 }
 
-fn pick_task(mut s: AppState, text: str) {
+fn pick_task(mut s: AppState, text: str) needs { std.sys.Fs } {
     let next = text.trim().clone()
     if next == s.compare.task { return }
     reset_consent(mut s.compare)
+    reset_measure(mut s.compare)
     s.compare.task = next
+    refresh_baseline(mut s.compare)
     clear_results(mut s.compare)
     s.compare.details_open = false
     s.compare.note = ""
@@ -610,6 +815,53 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
                 else { s.compare.note = "Real run finished: both tools failed — see the outputs above." }
             }
         },
+        .MeasureStart => { let _ = request_measure(mut s.compare) },
+        .MeasureConfirm => { let _ = start_measure(mut s) },
+        .MeasureCancel => {
+            reset_measure(mut s.compare)
+            s.compare.note = "Measurement cancelled; nothing was run."
+        },
+        .MeasureAgain => {
+            reset_measure(mut s.compare)
+            s.compare.details_open = false
+            let _ = request_measure(mut s.compare)
+        },
+        .MeasureStep { which, ok, ms } => {
+            let _ = ok
+            let done = which + 1u8
+            if done > s.compare.measure_steps { s.compare.measure_steps = done }
+            if which == 1u8 { s.compare.measure_base_ms = ms }
+            if which == 4u8 { s.compare.measure_cold_ms = ms }
+            if which == 5u8 { s.compare.measure_warm_ms = ms }
+        },
+        .MeasureDone { baseline, cold, warm, config_json, config_path, failed_stage, stopped } => {
+            s.compare.busy = ""
+            s.compare.phase = ""
+            s.compare.measure_steps = 6u8
+            s.compare.measure_consent_repo = ""
+            s.compare.measure_consent_task = ""
+            s.compare.measure_consent_open = false
+            if stopped {
+                reset_measure(mut s.compare)
+                s.compare.note = "Measurement stopped."
+            } else {
+                s.compare.measure_base_ms = baseline.ms
+                s.compare.measure_cold_ms = cold.ms
+                s.compare.measure_warm_ms = warm.ms
+                let ok = failed_stage.is_empty()
+                let tasks = config_task_count(config_json.clone())
+                s.compare.measure_result = .Some(MeasureView {
+                    ok, stopped: false, failed_stage: failed_stage.clone(),
+                    baseline, cold, warm, config_json, config_path, tasks,
+                })
+                s.compare.measure_failed = !failed_stage.is_empty()
+                s.compare.note = ""
+            }
+            s.compare.press_primary = false
+        },
+        .SaveConfigRequest => { save_config_request(mut s.compare) },
+        .SaveConfigConfirm => { save_config_confirm(mut s.compare) },
+        .SaveConfigCancel => { s.compare.save_confirm = false; s.compare.note = "" },
         .Poll => {},
         _ => { return false },
     }
@@ -836,7 +1088,7 @@ fn draw_tool_row(mut v: ui.View<Msg>, fs: UiFonts, key: str, label: str, done: b
                 })
                 v.space()
                 v.row("resolved-right", ui.Box { w: .Hug, align: .Center, gap: S8, style: done_st }, |mut v| {
-                    if ok { v.text("mark", "✓", ok_st) } else { v.text("mark", "STOPPED", warn_st) }
+                    if ok { v.text("mark", "OK", ok_st) } else { v.text("mark", "STOPPED", warn_st) }
                     v.row("time-box", ui.Box { w: .Fixed(68.0), justify: .End }, |mut v| {
                         v.text("time", duration_label(ms), time_st)
                     })
@@ -1058,7 +1310,7 @@ fn draw_result(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
                     }
                     let item_st = v.style(ui.Style { opacity: alpha })
                     v.row("check-${i}", ui.Box { w: .Hug, gap: S8, align: .Center, style: item_st }, |mut v| {
-                        v.text("check-mark-${i}", "✓", mark_st)
+                        v.text("check-mark-${i}", "OK", mark_st)
                         v.text("checks-${i}", parts[i], check_st)
                     })
                 }
@@ -1178,7 +1430,7 @@ fn draw_details(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
         if consent_valid(c) && !c.real_started {
             let warn_compact = v.style(ui.Style { font: f_line(f_regular(fs, 12.5), 12.5), color: .Some(warn_c) })
             v.col("consent", ui.Box {
-                w: .Fill, gap: 6.0, style: v.style(ui.Style {
+                w: .Fill, gap: 5.0, style: v.style(ui.Style {
                     bg: .Some(ui.Color.over_srgb(raised(), warn_c, 0.06)),
                     border: .Some(ui.Color.over_srgb(raised(), warn_c, 0.42)),
                     border_w: 1.0, radius: 0.0, pad: ui.Insets.all(12.0),
@@ -1398,6 +1650,315 @@ fn draw_error_card(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme, compact: b
     })
 }
 
+
+// ---------------------------------------------------------------------------
+// No-runner flow: measure today's build, systo cold, systo cached
+
+fn draw_no_runner(mut v: ui.View<Msg>, c: CompareState, t: ui.Theme) {
+    let fs = c.fonts
+    let reduce = c.reduce_motion
+    let eyebrow_st = v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(t.subtle) })
+    let title_st = v.style(ui.Style { font: f_head(fs, 20.0), color: .Some(t.text) })
+    let body_st = v.style(ui.Style { font: f_line(f_regular(fs, 14.0), 14.0), color: .Some(t.muted) })
+    let cmd_st = v.style(ui.Style { font: f_regular(fs, 14.5), color: .Some(t.text) })
+    let rule_st = v.style(ui.Style { bg: .Some(border_subtle()) })
+    let can_measure = c.has_node_modules && !c.systo_bin.is_empty()
+    let consent_open = c.measure_consent_open && measure_consent_valid(c)
+    v.col("norunner", ui.Box { w: .Fill, gap: 8.0 }, |mut v| {
+        if !consent_open {
+            v.text("norunner-eyebrow", "NO TASK RUNNER", eyebrow_st)
+        }
+        v.text("norunner-title", NO_RUNNER_NOTICE, title_st)
+        if !consent_open {
+            v.text("norunner-desc", "Measure today’s build, then systo’s first run and cached run. Nothing is saved into the repo unless you save the config.", body_st)
+        }
+        v.rect("norunner-rule-0", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+        v.row("baseline-row", ui.Box { w: .Fill, align: .Center, gap: 16.0, pad: ui.Insets.xy(0.0, 4.0) }, |mut v| {
+            v.text("baseline-label", "TODAY’S BUILD", eyebrow_st)
+            v.text("baseline-cmd", c.baseline_cmd, cmd_st)
+        })
+        if !c.has_node_modules {
+            v.rect("norunner-rule-deps", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+            v.col("deps-notice", ui.Box { w: .Fill, gap: 6.0 }, |mut v| {
+                v.text("deps-eyebrow", "DEPENDENCIES", v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(warning()) }))
+                v.row("deps-line", ui.Box { w: .Fill, align: .Center, gap: 16.0 }, |mut v| {
+                    v.text("deps-text", "Install dependencies first: ${c.install_cmd}", cmd_st)
+                    v.space()
+                    blood_copy_button(mut v, fs, "copy-dep-install", if c.copied == "depinstall" { "COPIED" } else { "COPY" }, Msg.CopyDepInstall, reduce)
+                })
+            })
+        }
+        v.rect("norunner-rule-1", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+        if consent_open {
+            let warn_c = warning()
+            let compact_warn = v.style(ui.Style { font: f_line(f_regular(fs, 12.5), 12.5), color: .Some(warn_c) })
+            let cmd_line = v.style(ui.Style { font: f_regular(fs, 12.5), color: .Some(t.text) })
+            let hint_st = v.style(ui.Style { font: f_regular(fs, 12.0), color: .Some(t.subtle) })
+            v.col("measure-consent", ui.Box {
+                w: .Fill, gap: 5.0, style: v.style(ui.Style {
+                    bg: .Some(ui.Color.over_srgb(raised(), warn_c, 0.06)),
+                    border: .Some(ui.Color.over_srgb(raised(), warn_c, 0.42)),
+                    border_w: 1.0, radius: 0.0, pad: ui.Insets.all(10.0),
+                }),
+            }, |mut v| {
+                v.row("measure-consent-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, |mut v| {
+                    v.text("measure-consent-title", "CONFIRM MEASUREMENT · TASK ${std.text.upper(c.task)}", eyebrow_st)
+                    v.space()
+                    v.text("measure-consent-hint", "Nothing runs until you press Run anyway.", hint_st)
+                })
+                v.text("measure-consent-warning", "This runs the repository’s own build three times on this machine with your user permissions. Only continue for repositories you trust.", compact_warn)
+                v.text("measure-consent-1", "(1) today’s build: ${c.baseline_cmd}", cmd_line)
+                v.text("measure-consent-2", "(2) systo first run: ${measure_temp_config_label(c.task)}", cmd_line)
+                v.text("measure-consent-3", "(3) systo second run: same command with the warm cache", cmd_line)
+                v.text("measure-consent-note", measure_consent_note(), hint_st)
+                v.row("measure-consent-actions", ui.Box { gap: 12.0, align: .Center }, |mut v| {
+                    blood_button(mut v, fs, "measure-confirm", "Run anyway", BtnKind.Primary, false, Msg.MeasureConfirm, reduce, c.press_primary)
+                    blood_button(mut v, fs, "measure-cancel", "Cancel", BtnKind.Secondary, false, Msg.MeasureCancel, reduce, false)
+                })
+            })
+        } else {
+            v.row("norunner-actions", ui.Box { w: .Fill, align: .Center, gap: 16.0 }, |mut v| {
+                blood_button(mut v, fs, "measure-start", "Measure", BtnKind.Primary, !can_measure, Msg.MeasureStart, reduce, c.press_primary)
+                v.text("norunner-hint", "Runs your build three times — asks for confirmation first.", body_st)
+                v.space()
+                if !c.note.is_empty() { v.text("note", c.note, body_st) }
+            })
+        }
+    })
+}
+
+fn draw_measure_row(mut v: ui.View<Msg>, fs: UiFonts, which: u8, done: bool, active: bool, ms: u64, timed: bool, t: ui.Theme, reduce: bool) {
+    let label_st = v.style(ui.Style { font: f_track(f_medium(fs, 13.0), 13.0), color: .Some(if active || done { t.text } else { t.subtle }) })
+    let ok_st = v.style(ui.Style { font: f_bold(fs, 12.5), color: .Some(success()) })
+    let time_st = v.style(ui.Style { font: f_tabular(f_medium(fs, 13.0)), color: .Some(t.text) })
+    let wait_st = v.style(ui.Style { font: f_regular(fs, 12.5), color: .Some(t.subtle) })
+    let rail_st = v.style(ui.Style { bg: .Some(border_subtle()), radius: 0.0 })
+    let key = "mstep-${which}"
+    let label = measure_step_label(which)
+    v.col(key, ui.Box { w: .Fill, gap: 6.0 }, |mut v| {
+        v.row("top", ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center, gap: 8.0 }, |mut v| {
+            v.text("label", label, label_st)
+            v.space()
+            if done {
+                v.text("mark", "OK", ok_st)
+                if timed { v.text("time", duration_label(ms), time_st) }
+            } else if active {
+                v.text("state", if reduce { "WORKING…" } else { "…" }, wait_st)
+            }
+        })
+        if active && !reduce {
+            v.stack("track", ui.Box { w: .Fill, h: .Fixed(2.0) }, |mut v| {
+                v.rect("rail", ui.Box { w: .Fill, h: .Fixed(2.0), style: rail_st })
+                v.canvas("line", ui.Size { w: 760.0, h: 2.0 }, |mut c, _| { paint_progress_line(mut c) })
+            })
+        }
+    })
+}
+
+fn draw_measuring(mut v: ui.View<Msg>, c: CompareState, t: ui.Theme) {
+    let fs = c.fonts
+    let reduce = c.reduce_motion
+    let rule_st = v.style(ui.Style { bg: .Some(border_subtle()) })
+    let sub_st = v.style(ui.Style { font: f_regular(fs, 12.5), color: .Some(t.subtle) })
+    let steps = c.measure_steps
+    v.col("measuring", ui.Box { w: .Fill, gap: 12.0 }, |mut v| {
+        v.col("measure-rows", ui.Box { w: .Fill, gap: 8.0 }, |mut v| {
+            v.rect("mrule-top", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+            for i in 0..6u8 {
+                let done = i < steps
+                let active = i == steps && c.busy == "measure"
+                let timed = i == 1u8 || i == 4u8 || i == 5u8
+                let ms = if i == 1u8 { c.measure_base_ms } else if i == 4u8 { c.measure_cold_ms } else if i == 5u8 { c.measure_warm_ms } else { 0u64 }
+                draw_measure_row(mut v, fs, i, done, active, ms, timed, t, reduce)
+                if i < 5u8 { v.rect("mrule-${i}", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st }) }
+            }
+            v.rect("mrule-bottom", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+        })
+        v.row("measure-actions", ui.Box { w: .Fill, align: .Center, gap: 16.0 }, |mut v| {
+            blood_button(mut v, fs, "measure-stop", "Stop", BtnKind.Secondary, false, Msg.StopCompare, reduce, c.press_primary)
+            v.text("measure-hint", "Temp config and cache; nothing is saved into the repo.", sub_st)
+            v.space()
+            if !c.note.is_empty() { v.text("note", c.note, sub_st) }
+        })
+    })
+}
+
+fn draw_measure_bars(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: ui.Theme) {
+    let fs = c.fonts
+    let max_ms = std.num.max<u64>(std.num.max<u64>(m.baseline.ms, m.cold.ms), m.warm.ms)
+    if max_ms == 0u64 { return }
+    let max_f = max_ms.to_f32()
+    let base_t = std.num.max<f32>(m.baseline.ms.to_f32() / max_f, 0.03)
+    let cold_t = std.num.max<f32>(m.cold.ms.to_f32() / max_f, 0.03)
+    let warm_t = std.num.max<f32>(m.warm.ms.to_f32() / max_f, 0.03)
+    let label_st = v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(t.subtle) })
+    let label_hi = v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(t.text) })
+    let time_st = v.style(ui.Style { font: f_tabular(f_medium(fs, 13.5)), color: .Some(t.text) })
+    let track_st = v.style(ui.Style { bg: .Some(border_subtle()), radius: 2.0, clip_children: true })
+    let today_fill = v.style(ui.Style { bg: .Some(text_disabled()), radius: 2.0 })
+    let cold_fill = v.style(ui.Style { bg: .Some(accent_base()), radius: 2.0 })
+    let warm_fill = v.style(ui.Style { bg: .Some(success()), radius: 2.0 })
+    let cols: [ui.GridTrack; 3] = [.Fixed { pt: 92.0 }, .Fr { n: 1.0 }, .Fixed { pt: 64.0 }]
+    let rows: [str; 3] = ["TODAY", "SYSTO", "CACHED"]
+    let weights: [f32; 3] = [base_t, cold_t, warm_t]
+    let times: [u64; 3] = [m.baseline.ms, m.cold.ms, m.warm.ms]
+    let fills: [ui.StyleId; 3] = [today_fill, cold_fill, warm_fill]
+    let keys: [str; 3] = ["bar-today", "bar-systo-measure", "bar-cached"]
+    v.col("measure-bars", ui.Box { w: .Fill, gap: 12.0 }, |mut v| {
+        for r in 0..3u64 {
+            v.grid(keys[r], ui.Box { w: .Fill, gap: 16.0, align: .Center }, cols, |mut v| {
+                v.text("bar-label", rows[r], if r == 1u64 { label_hi } else { label_st })
+                v.col("bar-track", ui.Box { w: .Fill, h: .Fixed(8.0), style: track_st }, |mut v| {
+                    let w = weights[r]
+                    let rest = if 1.0 - w < 0.0005 { 0.0005 } else { 1.0 - w }
+                    let gcols: [ui.GridTrack; 2] = [.Fr { n: w }, .Fr { n: rest }]
+                    v.grid("g", ui.Box { w: .Fill, h: .Fixed(8.0) }, gcols, |mut v| {
+                        v.col("fill", ui.Box { w: .Fill, h: .Fixed(8.0), style: fills[r] }, |mut _v| {})
+                        v.rect("rest", ui.Box { w: .Fill, h: .Fixed(8.0) })
+                    })
+                })
+                v.row("bar-time-box", ui.Box { w: .Fill, justify: .End }, |mut v| {
+                    v.text("bar-time", duration_label(times[r]), time_st)
+                })
+            })
+        }
+    })
+}
+
+fn draw_measure_raw(mut v: ui.View<Msg>, fs: UiFonts, key: str, title: str, text: str, t: ui.Theme) {
+    if text.trim().is_empty() { return }
+    let title_st = v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(t.subtle) })
+    let out_st = v.style(ui.Style { font: f_regular(fs, 11.5), color: .Some(t.text) })
+    let lines = text.lines()
+    let total = lines.len()
+    let start = if total > 40u64 { total - 40u64 } else { 0u64 }
+    v.col(key, ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
+        v.text("title", std.text.upper(title), title_st)
+        for k in start..total {
+            v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", lines[k], out_st) })
+        }
+    })
+}
+
+fn measure_raw_text(r: ToolRun) -> str {
+    if r.out.trim().is_empty() { r.err.clone() } else if r.err.trim().is_empty() { r.out.clone() } else { "${r.out}\n${r.err}" }
+}
+
+fn draw_measure_details(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: ui.Theme) {
+    let fs = c.fonts
+    let eyebrow_st = v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(t.subtle) })
+    let json_st = v.style(ui.Style { font: f_regular(fs, 11.5), color: .Some(t.text) })
+    let panel_st = v.style(ui.Style { bg: .Some(ground()), border: .Some(border_subtle()), border_w: 1.0, radius: 2.0, pad: ui.Insets.all(12.0) })
+    let lines = m.config_json.lines()
+    let total = lines.len()
+    let start = if total > 18u64 { total - 18u64 } else { 0u64 }
+    v.col("measure-details", ui.Box { w: .Fill, gap: 10.0 }, |mut v| {
+        v.text("config-label", "SUGGESTED TURBO.JSON", eyebrow_st)
+        v.col("config-panel", ui.Box { w: .Fill, gap: 1.0, style: panel_st }, |mut v| {
+            for k in start..total {
+                v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", lines[k], json_st) })
+            }
+        })
+        draw_measure_raw(mut v, fs, "raw-baseline", "Today’s build output", measure_raw_text(m.baseline), t)
+        draw_measure_raw(mut v, fs, "raw-cold", "Systo first run output", measure_raw_text(m.cold), t)
+        draw_measure_raw(mut v, fs, "raw-warm", "Systo cached run output", measure_raw_text(m.warm), t)
+    })
+}
+
+fn draw_measure_result(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: ui.Theme) {
+    let fs = c.fonts
+    let reduce = c.reduce_motion
+    let eyebrow_st = v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(t.subtle) })
+    let hero_st = v.style(ui.Style { font: f_tabular(f_medium(fs, 28.0)), color: .Some(t.text) })
+    let verdict = measure_verdict(m.baseline.ms, m.cold.ms, m.warm.ms)
+    let faster = m.cold.ms > 0u64 && m.baseline.ms > 0u64 && m.cold.ms < m.baseline.ms && !about_same(m.cold.ms, m.baseline.ms)
+    let verdict_st = v.style(ui.Style { font: f_regular(fs, 14.5), color: .Some(if faster { success() } else { t.text }) })
+    let info_st = v.style(ui.Style { font: f_regular(fs, 12.5), color: .Some(t.subtle) })
+    let rule_st = v.style(ui.Style { bg: .Some(border_subtle()) })
+    let details_open = c.details_open
+    v.col("measure-result", ui.Box { w: .Fill, gap: 16.0 }, |mut v| {
+        v.col("measure-hero", ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
+            v.text("measure-eyebrow", "MEASURED", eyebrow_st)
+            v.text("measure-headline", measure_hero(m.baseline.ms, m.cold.ms, m.warm.ms), hero_st)
+            if !verdict.is_empty() { v.text("measure-verdict", verdict, verdict_st) }
+            if m.tasks > 0u64 { v.text("measure-tasks", "Tasks: ${m.tasks}", info_st) }
+        })
+        draw_measure_bars(mut v, m, c, t)
+        v.row("measure-actions", ui.Box { w: .Fill, gap: 12.0, align: .Center }, |mut v| {
+            blood_button(mut v, fs, "save-config", "Save config", BtnKind.Primary, false, Msg.SaveConfigRequest, reduce, c.press_primary)
+            blood_button(mut v, fs, "copy-config", if c.copied == "config" { "Copied" } else { "Copy config" }, BtnKind.Secondary, false, Msg.CopyConfig, reduce, false)
+            blood_button(mut v, fs, "measure-details-toggle", if details_open { "Hide details" } else { "Details ›" }, BtnKind.Link, false, Msg.ToggleDetails, reduce, false)
+            blood_button(mut v, fs, "measure-again", "Measure again", BtnKind.Secondary, false, Msg.MeasureAgain, reduce, false)
+            v.space()
+            if !c.note.is_empty() { v.text("note", c.note, info_st) }
+        })
+        if details_open {
+            v.rect("measure-details-rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+            v.scroll("measure-details-scroll", ui.Box { w: .Fill, h: .Fixed(150.0), gap: 8.0 }, |mut v| {
+                draw_measure_details(mut v, m, c, t)
+            })
+        }
+    })
+}
+
+fn draw_measure_failed(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: ui.Theme) {
+    let fs = c.fonts
+    let reduce = c.reduce_motion
+    let eyebrow_st = v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(error()) })
+    let title_st = v.style(ui.Style { font: f_line(f_head(fs, 24.0), 24.0), color: .Some(t.text) })
+    let hint_st = v.style(ui.Style { font: f_line(f_regular(fs, 14.5), 14.5), color: .Some(t.muted) })
+    v.col("measure-failed", ui.Box { w: .Fill, gap: 16.0 }, |mut v| {
+        v.text("measure-failed-eyebrow", "MEASURE FAILED", eyebrow_st)
+        v.text("measure-failed-title", measure_failed_title(m.failed_stage), title_st)
+        v.text("measure-failed-hint", measure_failed_hint(m.failed_stage), hint_st)
+        v.row("measure-failed-actions", ui.Box { w: .Fill, gap: 12.0, align: .Center }, |mut v| {
+            blood_button(mut v, fs, "measure-again", "Measure again", BtnKind.Primary, false, Msg.MeasureAgain, reduce, c.press_primary)
+            if !m.config_json.is_empty() || !m.baseline.out.is_empty() || !m.baseline.err.is_empty() || !m.cold.out.is_empty() || !m.cold.err.is_empty() {
+                blood_button(mut v, fs, "measure-details-toggle", if c.details_open { "Hide details" } else { "Details ›" }, BtnKind.Link, false, Msg.ToggleDetails, reduce, false)
+            }
+            blood_button(mut v, fs, "measure-change", "Change…", BtnKind.Secondary, false, Msg.ChooseFolder, reduce, false)
+            v.space()
+            if !c.note.is_empty() { v.text("note", c.note, hint_st) }
+        })
+        if c.details_open {
+            if m.failed_stage == "baseline" {
+                draw_measure_raw(mut v, fs, "raw-baseline", "Today’s build output", measure_raw_text(m.baseline), t)
+            } else if !m.cold.out.is_empty() || !m.cold.err.is_empty() {
+                draw_measure_raw(mut v, fs, "raw-cold", "Systo output", measure_raw_text(m.cold), t)
+            } else if !m.baseline.out.is_empty() || !m.baseline.err.is_empty() {
+                draw_measure_raw(mut v, fs, "raw-baseline", "Today’s build output", measure_raw_text(m.baseline), t)
+            }
+        }
+    })
+}
+
+fn draw_save_confirm(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: ui.Theme) {
+    let fs = c.fonts
+    let reduce = c.reduce_motion
+    let eyebrow_st = v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(t.subtle) })
+    let title_st = v.style(ui.Style { font: f_head(fs, 24.0), color: .Some(t.text) })
+    let hint_st = v.style(ui.Style { font: f_regular(fs, 13.0), color: .Some(t.muted) })
+    let json_st = v.style(ui.Style { font: f_regular(fs, 11.5), color: .Some(t.text) })
+    let panel_st = v.style(ui.Style { bg: .Some(ground()), border: .Some(border_subtle()), border_w: 1.0, radius: 2.0, pad: ui.Insets.all(12.0) })
+    let lines = m.config_json.lines()
+    v.col("save-confirm", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }, |mut v| {
+        v.text("save-eyebrow", "SAVE CONFIG", eyebrow_st)
+        v.text("save-title", "Save turbo.json into this repo?", title_st)
+        v.text("save-hint", "This creates turbo.json next to package.json. Nothing else is written; an existing turbo.json is never overwritten.", hint_st)
+        v.scroll("save-json-scroll", ui.Box { w: .Fill, h: .Fill, gap: 1.0, style: panel_st }, |mut v| {
+            for k in 0..lines.len() {
+                v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", lines[k], json_st) })
+            }
+        })
+        v.row("save-actions", ui.Box { w: .Fill, gap: 12.0, align: .Center }, |mut v| {
+            blood_button(mut v, fs, "save-config-confirm", "Save turbo.json", BtnKind.Primary, false, Msg.SaveConfigConfirm, reduce, c.press_primary)
+            blood_button(mut v, fs, "save-config-cancel", "Cancel", BtnKind.Secondary, false, Msg.SaveConfigCancel, reduce, false)
+            v.space()
+            if !c.note.is_empty() { v.text("note", c.note, hint_st) }
+        })
+    })
+}
+
 pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
     let t = blood_theme()
     let reduce = s.reduce_motion
@@ -1459,6 +2020,42 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
                             if s.dry is .Some(d) {
                                 draw_details(s, d, mut v, t)
                             }
+                        })
+                    } else if !s.repo.is_empty() && s.no_runner && s.busy == "measure" {
+                        v.col("stage-measuring", ui.Box { w: .Fill, h: .Fill, gap: S16, style: st }, |mut v| {
+                            draw_repo_header(s, mut v, t)
+                            v.rect("repo-rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+                            draw_task_picker(s, mut v, t, false)
+                            draw_measuring(mut v, s, t)
+                        })
+                    } else if !s.repo.is_empty() && s.no_runner && s.measure_failed && s.busy.is_empty() {
+                        if s.measure_result is .Some(m) {
+                            v.col("stage-measure-failed", ui.Box { w: .Fill, h: .Fill, gap: S8, style: st }, |mut v| {
+                                draw_repo_header(s, mut v, t)
+                                v.rect("repo-rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+                                draw_measure_failed(mut v, m, s, t)
+                            })
+                        }
+                    } else if !s.repo.is_empty() && s.no_runner && s.measure_result is .Some(m) && s.busy.is_empty() {
+                        if s.save_confirm {
+                            v.col("stage-save-config", ui.Box { w: .Fill, h: .Fill, gap: S8, style: st }, |mut v| {
+                                draw_repo_header(s, mut v, t)
+                                v.rect("repo-rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+                                draw_save_confirm(mut v, m, s, t)
+                            })
+                        } else {
+                            v.col("stage-measure-result", ui.Box { w: .Fill, h: .Fill, gap: S8, style: st }, |mut v| {
+                                draw_repo_header(s, mut v, t)
+                                v.rect("repo-rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+                                draw_measure_result(mut v, m, s, t)
+                            })
+                        }
+                    } else if !s.repo.is_empty() && s.no_runner && s.busy.is_empty() {
+                        v.col("stage-norunner", ui.Box { w: .Fill, h: .Fill, gap: S8, style: st }, |mut v| {
+                            draw_repo_header(s, mut v, t)
+                            v.rect("repo-rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+                            draw_task_picker(s, mut v, t, true)
+                            draw_no_runner(mut v, s, t)
                         })
                     } else if !s.repo.is_empty() && s.dry is .Some(d) {
                         if !is_dry_error(s) {

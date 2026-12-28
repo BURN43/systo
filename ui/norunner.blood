@@ -1,0 +1,197 @@
+/// Model for repositories without a task runner: package-manager detection, baseline
+/// command choice, measurement wording and failure text. Pure functions only.
+namespace checkui
+
+pub const NO_RUNNER_NOTICE: str = "No task runner found. systo can set one up for this repo."
+
+pub fn pick_pm(package_manager: str, has_pnpm: bool, has_yarn: bool, has_bun: bool) -> str {
+    if has_pnpm { return "pnpm" }
+    if has_yarn { return "yarn" }
+    if has_bun { return "bun" }
+    if package_manager.starts_with("pnpm") { return "pnpm" }
+    if package_manager.starts_with("yarn") { return "yarn" }
+    if package_manager.starts_with("bun") { return "bun" }
+    "npm"
+}
+
+pub fn install_command(pm: str) -> str {
+    if pm.is_empty() { return "npm install" }
+    "${pm} install"
+}
+
+/// Command parts for today's build: [program, args...].
+/// Root package.json script wins; otherwise the workspace-wide form for the manager.
+pub fn baseline_parts(pm: str, task: str, root_script: bool) -> Vec<str> {
+    let out = Vec.new<str>()
+    out.push(if pm.is_empty() { "npm" } else { pm.clone() })
+    if root_script {
+        out.push("run")
+        out.push(task.clone())
+        return out
+    }
+    if pm == "npm" {
+        out.push("run")
+        out.push(task.clone())
+        out.push("--workspaces")
+        out.push("--if-present")
+    } else {
+        out.push("-r")
+        out.push("run")
+        out.push(task.clone())
+    }
+    out
+}
+
+pub fn join_command(parts: Vec<str>) -> str {
+    std.text.join(parts, " ")
+}
+
+/// Keys of the root package.json `scripts` object, in file order.
+pub fn package_scripts(pkg_text: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    let parsed: Option<bool> = try {
+        let c = std.json.Cursor.new(pkg_text)
+        match c.get_field("scripts")? {
+            .Some(v) => {
+                let it = v
+                loop {
+                    match it.next_field()? {
+                        .Some(f) => {
+                            let key = std.text.from_utf8_lossy(f.key_raw)
+                            if !key.is_empty() { out.push(key) }
+                        },
+                        .None => break,
+                    }
+                }
+                .Some(true)
+            },
+            .None => .Some(false),
+        }
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    let _ = parsed
+    out
+}
+
+pub fn has_root_script(pkg_text: str, task: str) -> bool {
+    for name in package_scripts(pkg_text) {
+        if name == task { return true }
+    }
+    false
+}
+
+/// Task choices for a repo without turbo.json: root scripts, else "build".
+pub fn no_runner_tasks(pkg_text: str) -> Vec<str> {
+    let scripts = package_scripts(pkg_text)
+    if scripts.is_empty() {
+        let out = Vec.new<str>()
+        out.push("build")
+        return out
+    }
+    let out = Vec.new<str>()
+    let has_build = has_root_script(pkg_text, "build")
+    if has_build { out.push("build") }
+    for s in scripts {
+        if !has_build || s != "build" { out.push(s.clone()) }
+    }
+    out
+}
+
+fn ratio_short(slow_ms: u64, fast_ms: u64) -> str {
+    if slow_ms == 0u64 || fast_ms == 0u64 { return "" }
+    let tenths = (slow_ms * 10u64 + fast_ms / 2u64) / fast_ms
+    if tenths == 0u64 { return "0" }
+    if tenths % 10u64 == 0u64 { return "${tenths / 10u64}" }
+    "${tenths / 10u64}.${tenths % 10u64}"
+}
+
+/// "2× faster on the first run, 55× with cache", honest about ties and slowdowns.
+pub fn measure_verdict(baseline_ms: u64, systo_ms: u64, cache_ms: u64) -> str {
+    if baseline_ms == 0u64 || systo_ms == 0u64 { return "" }
+    let first = if about_same(systo_ms, baseline_ms) {
+        "about the same on the first run"
+    } else if systo_ms < baseline_ms {
+        "${ratio_short(baseline_ms, systo_ms)}× faster on the first run"
+    } else {
+        "${ratio_short(systo_ms, baseline_ms)}× slower on the first run"
+    }
+    if cache_ms == 0u64 { return first }
+    let cached = if about_same(cache_ms, baseline_ms) {
+        "about the same with cache"
+    } else if cache_ms < baseline_ms {
+        "${ratio_short(baseline_ms, cache_ms)}× with cache"
+    } else {
+        "${ratio_short(cache_ms, baseline_ms)}× slower with cache"
+    }
+    "${first}, ${cached}"
+}
+
+pub fn measure_hero(baseline_ms: u64, systo_ms: u64, cache_ms: u64) -> str {
+    "today ${duration_label(baseline_ms)} · ${APP_NAME} ${duration_label(systo_ms)} · cached ${duration_label(cache_ms)}"
+}
+
+/// Number of tasks in a suggested turbo.json, or 0 when it cannot be read.
+pub fn config_task_count(config_json: str) -> u64 {
+    let count = 0u64
+    let parsed: Option<u64> = try {
+        let c = std.json.Cursor.new(config_json)
+        let t = c.get_field("tasks")?
+        match t {
+            .Some(v) => {
+                let it = v
+                let n = 0u64
+                loop {
+                    match it.next_field()? {
+                        .Some(_) => n += 1u64,
+                        .None => break,
+                    }
+                }
+                .Some(n)
+            },
+            .None => .Some(0u64),
+        }
+    } catch {
+        std.json.Bad { .. } => .None,
+    }
+    match parsed {
+        .Some(n) => n,
+        .None => count,
+    }
+}
+
+pub fn measure_failed_title(stage: str) -> str {
+    if stage == "baseline" { return "Today’s build failed." }
+    if stage == "systo" { return "${APP_NAME}’s first run failed." }
+    if stage == "cache" { return "${APP_NAME}’s cached run failed." }
+    if stage == "snapshot" { return "Couldn’t take a repository snapshot." }
+    if stage == "init" { return "${APP_NAME} couldn’t prepare a config." }
+    "The measurement didn’t finish."
+}
+
+pub fn measure_failed_hint(stage: str) -> str {
+    if stage == "baseline" {
+        return "Fix the build, then measure again. Nothing was saved into the repo."
+    }
+    "The raw output is under Details. Check the repository, then measure again."
+}
+
+pub fn measure_step_label(which: u8) -> str {
+    match which {
+        0u8 => "SNAPSHOT BEFORE",
+        1u8 => "TODAY’S BUILD",
+        2u8 => "SNAPSHOT AFTER",
+        3u8 => "SUGGEST CONFIG",
+        4u8 => "SYSTO FIRST RUN",
+        5u8 => "SYSTO WITH CACHE",
+        _ => "",
+    }
+}
+
+pub fn measure_temp_config_label(task: str) -> str {
+    "${APP_NAME} run ${task} --config <temp>/turbo.json --cache-dir <temp>/cache"
+}
+
+pub fn measure_consent_note() -> str {
+    "Build outputs (dist, .next, …) are written in the repo like any normal build; systo’s cache and config live in a temp folder; nothing else is changed."
+}

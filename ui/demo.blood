@@ -106,6 +106,57 @@ fn demo_error() -> CompareState {
     c
 }
 
+
+fn demo_turbo_config() -> str {
+    "{\n  \"$$schema\": \"https://turbo.build/schema.json\",\n  \"tasks\": {\n    \"build\": {\n      \"dependsOn\": [\"^build\"],\n      \"outputs\": [\"dist/**\", \".next/**\"]\n    },\n    \"lint\": {\n      \"dependsOn\": [\"^lint\"]\n    },\n    \"test\": {\n      \"dependsOn\": [\"build\"],\n      \"outputs\": [\"coverage/**\"]\n    },\n    \"typecheck\": {},\n    \"dev\": {\n      \"cache\": false\n    },\n    \"docs\": {},\n    \"format\": {\n      \"cache\": false\n    },\n    \"clean\": {\n      \"cache\": false\n    }\n  }\n}"
+}
+
+fn demo_empty_run() -> ToolRun {
+    ToolRun { ok: false, exit_code: -1, ms: 0u64, out: "", err: "" }
+}
+
+fn demo_no_runner() -> CompareState {
+    let c = initial_compare()
+    c.home = DEMO_HOME
+    c.path = DEMO_REPO_PATH
+    c.repo = DEMO_REPO_PATH
+    c.repo_name = "acme-monorepo"
+    c.repo_info = "pnpm workspace · 14 packages · no task runner"
+    c.repo_packages = 14u64
+    c.tasks = ["build", "lint", "test", "typecheck", "dev"]
+    c.task = "build"
+    c.no_runner = true
+    c.package_manager = "pnpm"
+    c.baseline_cmd = "pnpm -r run build"
+    c.baseline_program = "pnpm"
+    let args = Vec.new<str>()
+    args.push("-r")
+    args.push("run")
+    args.push("build")
+    c.baseline_args = args
+    c.install_cmd = "pnpm install"
+    c.has_node_modules = true
+    c.turbo_sys_bin = "turbo"
+    c.turbo_bin = "turbo"
+    c.turbo_version = DEMO_TURBO_VERSION
+    c.systo_bin = "systo"
+    c
+}
+
+fn demo_measure_view(ok: bool, move stage: str) -> MeasureView {
+    MeasureView {
+        ok,
+        stopped: false,
+        failed_stage: stage,
+        baseline: ToolRun { ok: ok, exit_code: 0, ms: 220000u64, out: "Scope: 14 workspaces, 21 packages\nTasks: build, lint, test, typecheck …\n", err: "" },
+        cold: ToolRun { ok: ok, exit_code: 0, ms: 112000u64, out: "Cached: no\nTime: 1m52s\n", err: "" },
+        warm: ToolRun { ok: ok, exit_code: 0, ms: 4000u64, out: "Cached: yes\nTime: 4.0s\n", err: "" },
+        config_json: if ok { demo_turbo_config() } else { "" },
+        config_path: "/tmp/systo-measure/turbo.json",
+        tasks: if ok { 8u64 } else { 0u64 },
+    }
+}
+
 /// Builds the seeded state for a `--demo` name; unknown names fall back to empty.
 pub fn demo_compare(name: str) -> CompareState {
     match name {
@@ -147,6 +198,57 @@ pub fn demo_compare(name: str) -> CompareState {
             c
         },
         "error" => demo_error(),
+        "no-runner" => demo_no_runner(),
+        "no-deps" => {
+            let c = demo_no_runner()
+            c.has_node_modules = false
+            c
+        },
+        "measuring" => {
+            let c = demo_no_runner()
+            c.busy = "measure"
+            c.measure_steps = 4u8
+            c.measure_base_ms = 220000u64
+            c
+        },
+        "measure-result" => {
+            let c = demo_no_runner()
+            c.measure_steps = 6u8
+            c.measure_result = .Some(demo_measure_view(true, ""))
+            c.measure_base_ms = 220000u64
+            c.measure_cold_ms = 112000u64
+            c.measure_warm_ms = 4000u64
+            c
+        },
+        "measure-failed" => {
+            let c = demo_no_runner()
+            c.measure_steps = 2u8
+            c.measure_base_ms = 1200u64
+            let failed = demo_measure_view(false, "baseline")
+            failed.baseline = ToolRun { ok: false, exit_code: 1, ms: 1200u64, out: "", err: "src/index.ts(12,7): error TS2304: Cannot find name 'bootstrap'.\nELIFECYCLE Command failed with exit code 1.\n" }
+            failed.cold = demo_empty_run()
+            failed.warm = demo_empty_run()
+            c.measure_result = .Some(failed)
+            c.measure_failed = true
+            c
+        },
+        "save-config-confirm" => {
+            let c = demo_compare("measure-result")
+            c.save_confirm = true
+            c
+        },
+        "measure-details" => {
+            let c = demo_compare("measure-result")
+            c.details_open = true
+            c
+        },
+        "measure-consent" => {
+            let c = demo_no_runner()
+            c.measure_consent_open = true
+            c.measure_consent_repo = c.repo.clone()
+            c.measure_consent_task = c.task.clone()
+            c
+        },
         _ => {
             let c = initial_compare()
             c.home = DEMO_HOME
