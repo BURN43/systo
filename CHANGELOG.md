@@ -27,6 +27,9 @@ pre-release.
   compact Blood workspaces section. [docs/blood.md](docs/blood.md) covers
   prerequisites, a 30-second quick start, a GitHub Actions cache example,
   `.gitignore` (`.systo/`) and a cheat sheet.
+- **Single-package Blood repos.** A root `package.blood` without
+  `workspace.blood` is treated as a one-member workspace with the default
+  `test`, `check`, `lint` and `build` (where valid) tasks.
 
 ### Fixed
 
@@ -58,6 +61,18 @@ pre-release.
 - **Blood environment.** Default Blood tasks pass `BLOOD_*` through and hash its
   values, so `BLOOD_TOOLCHAIN` and cache/package overrides reach Blood and changing
   them misses the cache.
+- **`package.blood` field parsing.** `name`, `entry`, `deps` and `test_deps` are
+  read only from the top-level `Package { ... }` block, skipping comments,
+  strings and nested blocks; `workspace.blood` members come from the `Workspace`
+  block. A doc comment or `Dep` before `Package` no longer renames a member or
+  causes a collision (for example `git` with `walk`).
+- **Root Blood member inputs.** The root member `.` leaves files under nested
+  workspace members (transitively) and their outputs out of default inputs;
+  dependency edges still invalidate it when it depends on a member. BloodUI's
+  one-file change now re-runs only the edited member (4.43 s → 461 ms;
+  `check lint test` 4.59 s → 643 ms).
+- **CI parity timeout.** Raised the parity job's `timeout-minutes` to 45 so the
+  macOS parity run is not cancelled at 15 minutes.
 
 ## 0.1.0-beta.1 — 2026-12-29
 
