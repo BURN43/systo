@@ -1,4 +1,4 @@
 namespace systo
 
 /// systo's version, printed by `systo --version` and recorded in run summaries.
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.0-beta.1"

@@ -4,7 +4,7 @@ namespace checkui
 
 /// The product name shown everywhere in the UI. Renaming is this one line.
 pub const APP_NAME: str = "systo"
-pub const APP_VERSION: str = "0.1.0"
+pub const APP_VERSION: str = "0.1.0-beta.1"
 
 pub struct DryTask {
     pub id: str

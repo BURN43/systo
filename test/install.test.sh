@@ -118,5 +118,66 @@ else
   ok "unknown option is an error"
 fi
 
+# --- default install resolves the newest release from the list API, prereleases included ---
+FAKEBIN="$WORK/fakebin"
+mkdir -p "$FAKEBIN"
+cat > "$FAKEBIN/curl" <<'EOF'
+#!/bin/sh
+out=""; url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift 2 ;;
+    file://* | https://*) url="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+printf '%s\n' "$url" >> "$CURL_LOG"
+case "$url" in
+  *"/releases?per_page=1") printf '%s\n' "$FAKE_RELEASES" > "$out" ;;
+  https://github.com/BURN43/systo/releases/download/*)
+    case "$url" in
+      */SHA256SUMS) cp "$FAKE_REL/SHA256SUMS" "$out" ;;
+      */systo-*) cp "$FAKE_REL/${url##*/}" "$out" ;;
+      *) exit 22 ;;
+    esac ;;
+  *) exit 22 ;;
+esac
+EOF
+chmod +x "$FAKEBIN/curl"
+
+run_default() { # name releases [args...]
+  name="$1"; releases="$2"; shift 2
+  : > "$WORK/$name.log"
+  env -u SYSTO_INSTALL_BASE_URL PATH="$FAKEBIN:$PATH" CURL_LOG="$WORK/$name.log" FAKE_RELEASES="$releases" FAKE_REL="$REL" \
+    SYSTO_UNAME_S=Linux SYSTO_UNAME_M=x86_64 HOME="$WORK/home-$name" \
+    $SH "$INSTALL" "$@" > "$WORK/$name.out" 2>&1
+}
+
+if run_default latest '[{"tag_name":"v0.1.0-beta.1"}]' \
+   && [ "$("$WORK/home-latest/.local/bin/systo")" = "fake systo linux-x64" ] \
+   && grep -q 'api.github.com/repos/BURN43/systo/releases?per_page=1' "$WORK/latest.log" \
+   && grep -q 'https://github.com/BURN43/systo/releases/download/v0.1.0-beta.1/systo-linux-x64' "$WORK/latest.log"; then
+  ok "default version resolves the first listed release, including prereleases"
+else
+  not_ok "default version resolves the first listed release" "$(cat "$WORK/latest.out"; cat "$WORK/latest.log")"
+fi
+
+if run_default prerelease '' --version v0.1.0-beta.1 \
+   && [ "$("$WORK/home-prerelease/.local/bin/systo")" = "fake systo linux-x64" ] \
+   && grep -q 'https://github.com/BURN43/systo/releases/download/v0.1.0-beta.1/systo-linux-x64' "$WORK/prerelease.log" \
+   && ! grep -q 'releases?per_page=1' "$WORK/prerelease.log"; then
+  ok "--version v0.1.0-beta.1 installs that prerelease tag"
+else
+  not_ok "--version v0.1.0-beta.1 installs that prerelease tag" "$(cat "$WORK/prerelease.out"; cat "$WORK/prerelease.log")"
+fi
+
+if run_default norel ''; then
+  not_ok "an empty releases list is refused" "exit 0"
+elif [ -e "$WORK/home-norel/.local/bin/systo" ] || ! grep -q 'no release tag found' "$WORK/norel.out"; then
+  not_ok "an empty releases list is refused" "$(cat "$WORK/norel.out")"
+else
+  ok "an empty releases list is refused"
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

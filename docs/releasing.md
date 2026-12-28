@@ -42,7 +42,9 @@ uploads everything as workflow artifacts (`release`, `npm-stage`,
 5. **publish** (tag, not dry run, `release` environment): checks
    `SHA256SUMS` again, `gh release create` with the 3 binaries, the macOS
    DMG and `SHA256SUMS`, then `npm publish --provenance` for the three platform
-   packages and then `systo`.
+   packages and then `systo`. A version with a prerelease suffix
+   (`v0.1.0-beta.1`) is marked `--prerelease` on GitHub and published to the
+   npm `beta` dist-tag, so `latest` stays free for the first stable release.
 
 ## Homebrew formula and tap
 
@@ -124,7 +126,7 @@ for public repositories, so the repository has to be public first.
       `sh npm/test/e2e.sh dist/systo-<target> --version` and
       `sh scripts/check-local.sh --quick` (or the full check).
 - [ ] Confirm the binary version (`systo --version`) matches the tag
-      (`0.1.0` today, so `v0.1.0`).
+      (`0.1.0-beta.1` today, so `v0.1.0-beta.1`).
 - [ ] Run a dry run on the release branch (Actions → release → Run
       workflow, `dry-run` ticked) and check the three `build` logs
       (static check, `file` output, sizes) and the `verify` jobs.
@@ -142,7 +144,7 @@ for public repositories, so the repository has to be public first.
 
 `SYSTO_ENTRY` at the top of `release.yml` is the `blood build` entry,
 `systo.main` (the `entry` in `systo/package.blood`). Change it there if the
-entry moves. `SYSTO_SMOKE_ARGS` is `--version` (prints `0.1.0` today).
+entry moves. `SYSTO_SMOKE_ARGS` is `--version` (prints `0.1.0-beta.1` today).
 
 ## What Blood 0.0.25 can build
 
@@ -153,7 +155,7 @@ macOS, all on 2026-12-28.
 
 | Platform | Choice | Evidence |
 |---|---|---|
-| macOS arm64 | `aarch64-apple-darwin`, needs only `libSystem` | systo and hello world built and ran on macOS; systo: 1.07 MB, `systo --version` prints `0.1.0`. `otool -L`: only `/usr/lib/libSystem.B.dylib`. Default floor is macOS 15.0 (`minos 15.0`); with `MACOSX_DEPLOYMENT_TARGET=14.4`, `minos 14.4` (Blood refuses lower). `codesign --identifier dev.systo.systo` gives `Signature=adhoc`, `Identifier=dev.systo.systo`; the signed binary ran after `npm pack` + install. |
+| macOS arm64 | `aarch64-apple-darwin`, needs only `libSystem` | systo and hello world built and ran on macOS; systo: 1.07 MB, `systo --version` printed `0.1.0`. `otool -L`: only `/usr/lib/libSystem.B.dylib`. Default floor is macOS 15.0 (`minos 15.0`); with `MACOSX_DEPLOYMENT_TARGET=14.4`, `minos 14.4` (Blood refuses lower). `codesign --identifier dev.systo.systo` gives `Signature=adhoc`, `Identifier=dev.systo.systo`; the signed binary ran after `npm pack` + install. |
 | Linux arm64 | `aarch64-unknown-linux-musl`, static | Built and ran in an `ubuntu:24.04` arm64 container on Apple silicon (native arch, with `musl-dev`, `clang`; no runner yet): `ELF 64-bit LSB executable, ARM aarch64, statically linked`, no `NEEDED`, 198 KB, ran. |
 | Linux x86-64 | `x86_64-unknown-linux-musl`, static | **Unverified**: same target class in Blood's docs ("needs `musl-dev` or `BLOOD_MUSL_SYSROOT`"); first real check is the release workflow's `build` job on ubuntu-24.04. |
 

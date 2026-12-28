@@ -971,7 +971,7 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
 // ---------------------------------------------------------------------------
 // Derived labels (pure, testable)
 
-/// The quiet footer line: "Turborepo 2.11.17 · systo 0.1.0" for whichever versions are known.
+/// The quiet footer line: "Turborepo 2.11.17 · systo 0.1.0-beta.1" for whichever versions are known.
 pub fn footer_versions(c: CompareState) -> str {
     let out = ""
     if !c.turbo_version.is_empty() {
