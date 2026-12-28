@@ -260,7 +260,7 @@ priv fn npm_resolve(packages: Map<str, NpmEntry>, loc: str, name: str) -> Option
 }
 
 /// The lockfile of the workspace at `root` (absolute) for package manager `pm`: pnpm
-/// (`pnpm-lock.yaml`, version 9) and npm (`package-lock.json`, versions 2 and 3) are parsed into
+/// (`pnpm-lock.yaml`, version 9) and npm (`npm-shrinkwrap.json`, else `package-lock.json`; versions 2 and 3) are parsed into
 /// per-package closures; yarn (`yarn.lock`), bun (`bun.lock`, `bun.lockb`) and older pnpm and npm
 /// formats are hashed as whole files, so any change to them misses every task. No lockfile gives `path == ""`. A lockfile that can't be read or
 /// parsed fails.
@@ -271,6 +271,10 @@ pub fn load(root: str, pm: clot.workspace.PackageManager) -> Lockfile needs { st
             parse_pnpm(text, "pnpm-lock.yaml")?
         },
         .Npm => {
+            // npm ignores package-lock.json when there is a shrinkwrap
+            if read_optional(root, "npm-shrinkwrap.json")? is .Some(text) {
+                return parse_npm(text, "npm-shrinkwrap.json")?
+            }
             let .Some(text) = read_optional(root, "package-lock.json")? else { return no_lockfile() }
             parse_npm(text, "package-lock.json")?
         },

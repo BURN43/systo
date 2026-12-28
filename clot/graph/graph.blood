@@ -309,13 +309,17 @@ priv fn find_cycle(ids: Vec<str>, deps: Vec<Vec<u64>>) -> Option<Vec<str>> {
     .None
 }
 
-/// Directory of `package` and its script for `task`.
+/// Directory of `package` and its script for `task`; an empty script counts as none, as in Turborepo.
 priv fn dir_and_script(ws: clot.workspace.Workspace, package: str, task: str) -> (str, Option<str>) {
     if package == clot.workspace.ROOT_NAME {
-        return (ws.root_package.dir.clone(), ws.root_package.scripts.lookup(task))
+        return (ws.root_package.dir.clone(), non_empty(ws.root_package.scripts.lookup(task)))
     }
     for p in ws.packages {
-        if p.name == package { return (p.dir.clone(), p.scripts.lookup(task)) }
+        if p.name == package { return (p.dir.clone(), non_empty(p.scripts.lookup(task))) }
     }
     ("", .None)
+}
+
+priv fn non_empty(script: Option<str>) -> Option<str> {
+    if script == .Some("") { .None } else { script }
 }

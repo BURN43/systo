@@ -63,7 +63,12 @@ priv fn pattern(root: str, dir: str, raw: str, field: str) -> str fails { clot.E
     if std.path.is_abs(g) {
         fail clot.Error { message: "`$field` cannot contain an absolute path: $raw" }
     }
-    std.path.relative(dir, std.path.normalize(std.path.join(dir, g)))
+    let abs = std.path.normalize(std.path.join(dir, g))
+    // outputs are copied into the cache and written back, so they must stay in the repository
+    if field == "outputs" && abs != root && !abs.starts_with("$root/") {
+        fail clot.Error { message: "`outputs` glob leaves the repository: $raw" }
+    }
+    std.path.relative(dir, abs)
 }
 
 /// Whether `path` (relative to the package) matches one of `globs`. With `below`, also when it

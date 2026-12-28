@@ -102,6 +102,15 @@ else
   ok "asset without a checksum is refused"
 fi
 
+# --- truncated download (no final main call): defines functions only, installs nothing ---
+sed '$d' "$INSTALL" > "$WORK/truncated.sh"
+if CLOT_INSTALL_BASE_URL="$BASE" CLOT_UNAME_S=Linux CLOT_UNAME_M=x86_64 HOME="$WORK/home-trunc" \
+     $SH "$WORK/truncated.sh" > "$WORK/trunc.out" 2>&1 && [ ! -e "$WORK/home-trunc/.local/bin/clot" ]; then
+  ok "a truncated script installs nothing"
+else
+  not_ok "a truncated script installs nothing" "$(cat "$WORK/trunc.out")"
+fi
+
 # --- unknown option: usage error ---
 if run_install badopt Linux x86_64 --bogus; then
   not_ok "unknown option is an error" "exit 0"

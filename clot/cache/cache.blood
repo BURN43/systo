@@ -95,6 +95,9 @@ pub fn restore(p: Plan) -> Option<Vec<u8>> needs { std.sys.Fs } fails { clot.Err
     for i in 0..m.entries.len() {
         let it = m.entries[i].clone()
         let to = std.path.normalize(std.path.join(p.package_dir, it.path))
+        if !to.starts_with("${p.root}/") {
+            fail clot.Error { message: "$mpath: output `${it.path}` leaves the repository" }
+        }
         if it.kind == "dir" {
             if kind_of(to)? != .Some(std.sys.FileKind.Dir) {
                 clear(to)?
