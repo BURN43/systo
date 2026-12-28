@@ -248,6 +248,7 @@ priv fn run_one(node: clot.graph.TaskNode, opts: Options, env: Option<Vec<str>>,
     argv.push(node.task.clone())
     let cwd = clot.workspace.join_rel(opts.root, node.dir)
     let out = Output { live: mode == .Full || mode == .NewOnly, capture: write || mode == .ErrorsOnly }
+    // shortcut: the whole log is held in memory, stream it into the entry when huge logs show up
     let log = std.bytes.Bytes.new()
     let ended = run_logged(argv, cwd, env, prefix, out, stop, lock, mut log) catch {
         std.sys.IoError { kind, .. } => {

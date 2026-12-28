@@ -43,6 +43,9 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
     } else {
         clot.graph.build_scoped(ws, turbo, opts.tasks, clot.filter.select(ws, opts.filters)?)?
     }
+    let concurrency = if opts.concurrency_given { opts.concurrency } else { clot.config.concurrency(turbo)? ?? opts.concurrency }
+    // as Turborepo: a dry run checks the dependencies on persistent tasks, not the concurrency
+    clot.graph.check_persistent(g, if opts.dry == clot.cli.DryMode.Off { .Some(concurrency) } else { .None })?
     let info = clot.summary.RunInfo {
         id: run_id(),
         command: "clot ${std.text.join(args, " ")}",
@@ -65,7 +68,7 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         root: root.clone(),
         command: clot.exec.script_command(ws.package_manager),
         continue_on_error: opts.continue_on_error,
-        concurrency: opts.concurrency,
+        concurrency,
         env: child_envs(envs, hashes),
         cache: plans,
     }
@@ -117,6 +120,7 @@ priv fn cache_status(plan: Option<clot.cache.Plan>) -> str needs { std.sys.Fs } 
 /// Each task's cache plan, by node index, as Turborepo 2.11 decides: `cache: false` neither
 /// reads nor writes; `--force` doesn't read but writes; `--cache=local:…` limits both; the log
 /// mode is `--output-logs`, else the task's `outputLogs`, else `full`. `cache_dir` is absolute.
+/// Persistent tasks are not special-cased: Turborepo stores and replays one that exits 0.
 priv fn cache_plans(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, opts: clot.cli.RunOptions, root: str, cache_dir: str) -> Vec<Option<clot.cache.Plan>> fails { clot.Error } {
     let out: Vec<Option<clot.cache.Plan>> = []
     for i in 0..g.nodes.len() {

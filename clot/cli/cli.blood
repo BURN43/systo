@@ -30,6 +30,8 @@ pub struct RunOptions {
     pub filters: Vec<str>,
     /// `--concurrency`: most tasks running at once
     pub concurrency: u64,
+    /// `--concurrency` was given: it overrides the root turbo.json's `concurrency`
+    pub concurrency_given: bool = false,
     /// `--env-mode`: overrides the root turbo.json's `envMode`
     pub env_mode: Option<clot.env.Mode> = .None,
     /// `--framework-inference`: hash and pass the variables of a package's framework
@@ -61,7 +63,8 @@ Options:
                        dependencies), `...lib` (with its dependents), `^` (without the
                        package itself), `!docs` (exclude), `./apps/*` (by directory);
                        repeatable. Git ranges like `[main...HEAD]` are not supported yet
-  --concurrency=<n>    run at most n tasks at once (default 10)
+  --concurrency=<n>    run at most n tasks at once (default: turbo.json's
+                       "concurrency", else 10)
   --env-mode=<mode>    `strict` (default): tasks see only Turborepo's built-in variables and
                        the ones turbo.json declares; `loose`: tasks see every variable
   --framework-inference[=false]
@@ -110,6 +113,7 @@ pub fn parse(args: Vec<str>) -> Command fails { clot.Error } {
         } else if flag == "--continue" {
             o.continue_on_error = continue_value(value)?
         } else if flag == "--concurrency" {
+            o.concurrency_given = true
             if value is .Some(v) {
                 o.concurrency = concurrency_value(v)?
             } else if i + 1 < rest.len() {

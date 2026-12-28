@@ -91,6 +91,8 @@ step "blood check" blood check
 step "blood test" blood test
 step "blood lint" blood lint
 step "build clot (out/clot)" blood build clot.main -o out/clot
+step "executor: real signals (stop-check.sh)" sh clot/exec/stop-check.sh out/clot
+step "executor: dev servers (dev-check.sh)" sh clot/exec/dev-check.sh out/clot
 step "parity: pnpm install" sh -c 'cd parity && pnpm install --frozen-lockfile'
 step "parity: harness unit tests" sh -c 'cd parity && node --test test/*.test.ts'
 if [ "$quick" = 1 ]; then
