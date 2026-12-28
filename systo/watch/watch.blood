@@ -139,7 +139,11 @@ struct Plan {
 
 priv fn build_plan(root: str, wroot: str, opts: systo.cli.RunOptions) -> Plan needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { systo.Error } {
     let ws = systo.workspace.load(root)?
-    let turbo = systo.run.load_turbo(root, ws, opts.verbosity)?
+    let cfg: Option<str> = match systo.run.effective_config(opts.config_file) {
+        .Some(p) => .Some(std.sys.Fs.resolve(p.clone()) ?? p.clone()),
+        .None => .None,
+    }
+    let turbo = systo.run.load_turbo(root, ws, opts.verbosity, cfg)?
     let g = if opts.filters.is_empty() {
         systo.graph.build(ws, turbo, opts.tasks)?
     } else {

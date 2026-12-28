@@ -17,6 +17,70 @@ model as `turbo.json`: same graph, hashing, cache and executor.
   refuses to guess; keep one (remove `systo.toml` to use v1, remove `turbo.json`
   to use v2).
 
+### Using another config file
+
+`systo run --config FILE` (also `SYSTO_CONFIG=FILE`) reads the root config from
+`FILE` instead of `<root>/turbo.json`. The repository root is still discovered
+from the workspace, not from `FILE`. Precedence: an explicit `--config` wins
+over `SYSTO_CONFIG`; without either, `<root>/turbo.json` (and then
+`systo.toml`) is used as above. `FILE` works when `<root>/turbo.json` does not
+exist, and its contents are hashed as the root `turbo.json` would be: moving the
+same file to `<root>/turbo.json` gives the same task hashes.
+
+## Repos without a task runner
+
+For a plain pnpm, npm, yarn or bun workspace (for example one that only runs
+`pnpm -r build`), `systo init` suggests a Turborepo-compatible `turbo.json`
+without touching the repo:
+
+```sh
+systo init                 # writes <root>/turbo.json only if none exists
+systo init --print         # prints the JSON suggestion to stdout
+systo init --out FILE      # writes the suggestion elsewhere
+systo init --task format   # also include a non-common script name (repeatable)
+systo run build --config FILE
+```
+
+It refuses repos that already have `turbo.json` or `systo.toml` ("already
+configured"). It collects scripts from the root and every package. `build`,
+`test`, `lint`, `typecheck`, `check-types`, `dev` and `start` become tasks when
+present (`dev`/`start` are `cache: false, persistent: true`); other scripts are
+ignored unless named with `--task`. `build` depends on `^build`; `test`,
+`lint` and `typecheck` depend on `^build` (and `test` also on same-package
+`build` when a package has both). `build` outputs are guessed from the
+frameworks in each package's dependencies: Next.js `.next/**` +
+`!.next/cache/**`, Vite/tsup/tsc/Nest `dist/**`, Remix/React Router `build/**`,
+Astro `dist/**`, SvelteKit `.svelte-kit/**` + `build/**`, Nuxt `.output/**`,
+Expo/React Native none. Mixed repos get the union as the default and
+`pkg#build` overrides where a package differs. A repo with no matching scripts
+is an error.
+
+### Learning outputs from a real build
+
+The action itself stays outside systo; `init` can read what a build changed:
+
+```sh
+systo init --snapshot before.json     # fingerprint every package tree
+pnpm -r build                         # your normal baseline build (with consent)
+systo init --snapshot after.json
+systo init --print --observe before.json,after.json
+# or: systo init --print --before before.json --after after.json
+# or a report file: { "before": <snapshot>, "after": <snapshot> }
+```
+
+A snapshot records, per package (including `//`), path, size and mtime of the
+files listed by the same gitignore-aware walk used for inputs, skipping
+`node_modules`, `.git`, `.turbo` and `.systo`, capped at 20 000 files per
+package (`truncated: true`). The diff infers which top-level build directories
+were created or changed (`dist`, `.next`, `build`, `out`, `.output`,
+`.svelte-kit`, `storybook-static`, `.nuxt`), ignores cache paths
+(`.next/cache`, `.turbo`, `node_modules/.cache`), and collapses them to
+`dir/**` globs (`.next` also gets `!.next/cache/**`). Those become `build`
+outputs: the most common set is the default and packages that differ get
+`pkg#build` overrides; packages that produced nothing get `outputs: []`.
+Packages without a `build` script are ignored. Without `--observe`, framework
+detection remains the fallback.
+
 ## Schema
 
 ```toml

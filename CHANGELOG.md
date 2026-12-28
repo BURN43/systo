@@ -7,6 +7,18 @@ pre-release.
 
 ## Unreleased
 
+### Added
+
+- **`systo init`** suggests a Turborepo-compatible `turbo.json` for pnpm, npm,
+  yarn and bun workspaces that have no task runner yet (`--print`, `--out`,
+  `--task`), with framework-inferred `build` outputs and package overrides.
+  `--snapshot` records cheap package-tree fingerprints and `--observe` /
+  `--before`/`--after` infer `build` outputs from a baseline build that ran
+  outside systo.
+- **`--config FILE`** (and `SYSTO_CONFIG`) for `systo run`, `--dry` and
+  `--dry=json`: load the root config from another file while keeping the repo
+  root; the file is hashed like `turbo.json`.
+
 ## 0.1.0-beta.1 — unreleased
 
 First public beta. Previously named clot, then hemo (pre-release).

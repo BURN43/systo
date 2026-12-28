@@ -75,7 +75,12 @@ systo reads your existing `turbo.json`, so trying it means swapping one command:
 ```sh
 npx systo build          # or: systo run build
 systo run lint test --filter=web...
+systo run build --config other.json   # use another config file (also SYSTO_CONFIG)
 ```
+
+No task runner yet (plain pnpm/npm/yarn/bun workspaces)? `npx systo init`
+suggests a `turbo.json` (`--print` shows it, `--observe` learns outputs from a
+baseline build); see [docs/configuration.md](docs/configuration.md).
 
 The cache lives in `.systo/cache` inside the monorepo. `systo --dry=json` shows
 the task graph, inputs and hashes without running anything; `systo build --force`

@@ -64,6 +64,7 @@ Status legend:
 | `--framework-inference[=true\|false]` | Supported | On by default. |
 | `--output-logs=<mode>` | Supported | `full`, `hash-only`, `new-only`, `errors-only`, `none`; overrides task `outputLogs`. |
 | `--watch` (and `systo watch`) | Supported with difference | Reruns affected tasks on input changes, v1 (`turbo.json`) repos only. Refused for `systo.toml`/Blood workspaces. |
+| `--config=<file>` (and `SYSTO_CONFIG`) | systo extension | Reads the root config from `<file>` instead of `<root>/turbo.json`; repo root unchanged; `--config` wins over `SYSTO_CONFIG`; file hashed like `turbo.json`. |
 | `--color`, `--no-color` | Supported | Auto honors `NO_COLOR`, `FORCE_COLOR` and non-TTY stdout. |
 | `-v`, `-vv`, `--verbosity` | Supported | systo-specific: `-v` notes, `-vv` trace to stderr. |
 | `-h`/`--help`, `--version`/`-V` | Supported | |
@@ -107,6 +108,7 @@ Status legend:
 | Platforms | Supported with difference | Prebuilt binaries: macOS arm64 (macOS 14.4+), Linux x86-64 and arm64 (static). No Intel Mac. Windows: experimental — not covered by CI parity runs; please report issues (Blood's Windows support is experimental). |
 | Blood workspaces (`workspace.blood`, `package.blood`) | Supported | systo extension (v2), no Turborepo equivalent. See `docs/configuration.md`. |
 | `systo.toml` (v2 config) | Supported | systo extension for any language. Same graph, hashing, cache and executor; no watch mode. See `docs/configuration.md`. |
+| `systo init` | systo extension | No Turborepo equivalent here: suggests a Turborepo-compatible `turbo.json` for plain JS workspaces, and can learn `build` outputs from a baseline build via `--snapshot` / `--observe`. Refuses repos already configured. See `docs/configuration.md`. |
 
 ## Known differences from Turborepo
 

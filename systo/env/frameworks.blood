@@ -65,6 +65,16 @@ priv fn framework_in(table: Vec<Framework>, deps: Vec<str>) -> Option<Framework>
     .None
 }
 
+/// The slug of the framework Turborepo infers for a package with external dependency names
+/// `deps`, or `.None` when no framework matches.
+pub fn detect_slug(deps: Vec<str>) -> Option<str> {
+    let table = frameworks()
+    match framework_in(table, deps) {
+        .Some(f) => .Some(f.slug.clone()),
+        .None => .None,
+    }
+}
+
 /// The variable patterns `f` hashes, given the variables systo was started with.
 priv fn framework_env(f: Framework, vars: Map<str, str>) -> Vec<str> {
     let out = f.wildcards.clone()
