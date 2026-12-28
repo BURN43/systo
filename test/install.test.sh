@@ -1,0 +1,113 @@
+#!/bin/sh
+# Tests for install.sh, run as a command against a local file:// "release".
+# Usage: sh test/install.test.sh
+set -u
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+INSTALL="$ROOT/install.sh"
+SH="${CLOT_TEST_SH:-sh}" # shell that runs install.sh, e.g. CLOT_TEST_SH=dash
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/clot-install-test.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+pass=0
+fail=0
+
+ok() { pass=$((pass + 1)); printf 'ok   %s\n' "$1"; }
+not_ok() { fail=$((fail + 1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && printf '     %s\n' "$2"; }
+
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+# A fake release: one tiny shell "binary" per target, each printing its target.
+REL="$WORK/release"
+mkdir -p "$REL"
+for t in macos-arm64 linux-x64 linux-arm64; do
+  printf '#!/bin/sh\necho "fake clot %s"\n' "$t" > "$REL/clot-$t"
+  chmod +x "$REL/clot-$t"
+done
+(cd "$REL" && for f in clot-*; do printf '%s  %s\n' "$(sha256 "$f")" "$f"; done > SHA256SUMS)
+BASE="file://$REL"
+
+# run_install NAME UNAME_S UNAME_M [args...]: runs install.sh with a faked platform.
+run_install() {
+  name="$1"; s="$2"; m="$3"; shift 3
+  CLOT_INSTALL_BASE_URL="$BASE" CLOT_UNAME_S="$s" CLOT_UNAME_M="$m" HOME="$WORK/home-$name" \
+    $SH "$INSTALL" "$@" > "$WORK/$name.out" 2>&1
+}
+
+# --- platform detection picks the matching asset ---
+for case in "Darwin arm64 macos-arm64" "Linux x86_64 linux-x64" "Linux amd64 linux-x64" \
+            "Linux aarch64 linux-arm64" "Linux arm64 linux-arm64"; do
+  set -- $case
+  name="detect-$3-$2"
+  if run_install "$name" "$1" "$2" && out="$("$WORK/home-$name/.local/bin/clot")" && [ "$out" = "fake clot $3" ]; then
+    ok "$1/$2 installs clot-$3 to ~/.local/bin"
+  else
+    not_ok "$1/$2 installs clot-$3 to ~/.local/bin" "$(cat "$WORK/$name.out")"
+  fi
+done
+
+# --- unsupported platforms are refused, nothing installed ---
+for case in "Darwin x86_64" "Linux i686" "MINGW64_NT x86_64" "FreeBSD amd64"; do
+  set -- $case
+  name="unsupported-$1-$2"
+  if run_install "$name" "$1" "$2"; then
+    not_ok "$1/$2 is refused" "exit 0"
+  elif [ -e "$WORK/home-$name/.local/bin/clot" ]; then
+    not_ok "$1/$2 is refused" "a binary was installed"
+  elif grep -q "unsupported platform" "$WORK/$name.out"; then
+    ok "$1/$2 is refused"
+  else
+    not_ok "$1/$2 is refused" "$(cat "$WORK/$name.out")"
+  fi
+done
+
+# --- --prefix installs to PREFIX/bin ---
+if run_install prefix Linux x86_64 --prefix "$WORK/pfx" && [ -x "$WORK/pfx/bin/clot" ] \
+   && [ ! -e "$WORK/home-prefix/.local/bin/clot" ]; then
+  ok "--prefix DIR installs to DIR/bin/clot"
+else
+  not_ok "--prefix DIR installs to DIR/bin/clot" "$(cat "$WORK/prefix.out")"
+fi
+
+# --- checksum mismatch: refuse, install nothing, keep an existing clot ---
+BAD="$WORK/bad"
+cp -R "$REL" "$BAD"
+printf '#!/bin/sh\necho tampered\n' > "$BAD/clot-linux-x64"
+mkdir -p "$WORK/home-bad/.local/bin"
+printf '#!/bin/sh\necho previous\n' > "$WORK/home-bad/.local/bin/clot"
+chmod +x "$WORK/home-bad/.local/bin/clot"
+if CLOT_INSTALL_BASE_URL="file://$BAD" CLOT_UNAME_S=Linux CLOT_UNAME_M=x86_64 HOME="$WORK/home-bad" \
+     $SH "$INSTALL" > "$WORK/bad.out" 2>&1; then
+  not_ok "checksum mismatch is refused" "exit 0"
+elif [ "$("$WORK/home-bad/.local/bin/clot")" != previous ]; then
+  not_ok "checksum mismatch is refused" "existing clot was replaced"
+elif grep -q "checksum mismatch" "$WORK/bad.out"; then
+  ok "checksum mismatch is refused, existing clot kept"
+else
+  not_ok "checksum mismatch is refused" "$(cat "$WORK/bad.out")"
+fi
+
+# --- asset missing from SHA256SUMS: refuse ---
+NOSUM="$WORK/nosum"
+cp -R "$REL" "$NOSUM"
+grep -v 'clot-linux-arm64$' "$REL/SHA256SUMS" > "$NOSUM/SHA256SUMS"
+if CLOT_INSTALL_BASE_URL="file://$NOSUM" CLOT_UNAME_S=Linux CLOT_UNAME_M=aarch64 HOME="$WORK/home-nosum" \
+     $SH "$INSTALL" > "$WORK/nosum.out" 2>&1; then
+  not_ok "asset without a checksum is refused" "exit 0"
+elif [ -e "$WORK/home-nosum/.local/bin/clot" ]; then
+  not_ok "asset without a checksum is refused" "a binary was installed"
+else
+  ok "asset without a checksum is refused"
+fi
+
+# --- unknown option: usage error ---
+if run_install badopt Linux x86_64 --bogus; then
+  not_ok "unknown option is an error" "exit 0"
+else
+  ok "unknown option is an error"
+fi
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

@@ -207,3 +207,23 @@ test "--dry=text prints the tasks without running them" {
         assert out.contains("  Hash                     = ")
     }
 }
+
+test "--filter scopes the run; a git range filter is refused as not supported yet" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib")
+        let code = execute(["run", "build", "--filter=ui", "--dry=json"], root)
+        let out = stdout_text()
+        let code2 = execute(["run", "build", "--filter=[main...HEAD]"], root)
+        let err = stderr_text()
+        t.close()?
+        r?
+        assert code == 0
+        let doc = std.json.Value.parse(out)?
+        assert doc.get("tasks")?.len() == 2
+        assert doc.get("tasks")?.at(1)?.get("taskId")?.as_str() == .Some("ui#build")
+        assert code2 == 1
+        assert err.contains("clot: --filter=[main...HEAD]: git range filters (`[main...HEAD]`) are not supported yet")
+    }
+}
