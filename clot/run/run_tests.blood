@@ -461,6 +461,35 @@ test "a second run is a cache hit: outputs restored, log replayed, script not ru
 }
 
 @timeout(ms: 120000)
+test "zstd cache entries are transparent and cacheMaxSize prunes entries after storing" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try {
+            cache_repo(root)?
+            let first = execute(["build", "--cache-compression=zstd"], root)
+            std.sys.Fs.remove_tree("$root/packages/lib/dist") ?? ()
+            let second = execute(["build", "--cache-compression=zstd"], root)
+            let restored = std.sys.Fs.read_text("$root/packages/lib/dist/o.txt") ?? ""
+            let out = stdout_text()
+            put("$root/turbo.json", "{ \"tasks\": { \"build\": { \"outputs\": [\"dist/**\"] } }, \"cacheMaxSize\": \"1B\" }")?
+            let forced = execute(["build", "--cache-compression=zstd", "--force"], root)
+            let left: u64 = 0
+            for e in std.sys.Fs.list("$root/.clot/cache") ?? [] {
+                if e.kind == std.sys.FileKind.Dir { left += 1 }
+            }
+            (first, second, forced, restored, out, left)
+        }
+        t.close()?
+        let (first, second, forced, restored, out, left) = r?
+        assert first == 0 && second == 0 && forced == 0
+        assert restored == "out\n"
+        assert out.contains("lib:build: cache hit, replaying logs ")
+        assert left == 0
+    }
+}
+
+@timeout(ms: 120000)
 test "-vv traces hash, cache lookup, outputs, prune count, timing and env summary" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-trace")?
