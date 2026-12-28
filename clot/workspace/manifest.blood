@@ -14,6 +14,9 @@ pub struct Manifest {
     pub dependencies: Vec<(str, str)>,
     /// `workspaces` as an array or as `{ "packages": [..] }`; `.None` when absent.
     pub workspaces: Option<Vec<str>>,
+    /// Dependency names from `dependencies`, `devDependencies` and `optionalDependencies`
+    /// (not `peerDependencies`) in file order, for framework inference.
+    pub framework_deps: Vec<str>,
 }
 
 pub fn read_manifest(path: str) -> Manifest needs { std.sys.Fs } fails { clot.Error } {
@@ -46,6 +49,14 @@ pub fn parse_manifest(text: str, path: str) -> Manifest fails { clot.Error } {
         let (name, cmd) = pair
         scripts.insert(name.clone(), cmd.clone())
     }
+    let framework_deps: Vec<str> = []
+    let seen_fw: Set<str> = Set.new()
+    for field in ["dependencies", "devDependencies", "optionalDependencies"] {
+        for pair in string_pairs(v, field) {
+            let (name, _spec) = pair
+            if seen_fw.insert(name.clone()) { framework_deps.push(name.clone()) }
+        }
+    }
     Manifest {
         name: string_field(v, "name"),
         version: string_field(v, "version") ?? "",
@@ -53,6 +64,7 @@ pub fn parse_manifest(text: str, path: str) -> Manifest fails { clot.Error } {
         scripts,
         dependencies: deps,
         workspaces: workspace_globs(v),
+        framework_deps,
     }
 }
 

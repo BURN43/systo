@@ -52,10 +52,9 @@ pub fn root_notes(src: str, path: str) -> Vec<str> fails { clot.Error } {
     parse_root(src, path)?.notes
 }
 
-/// Parses the root turbo.json and applies the key policy: keys that don't change what runs or
-/// what is hashed are ignored with a note, everything clot doesn't implement is an error that
-/// names the key.
-priv fn parse_root(src: str, path: str) -> Parsed fails { clot.Error } {
+/// Parses the root turbo.json once, returning both what it defines and the notes about keys
+/// clot ignores.
+pub fn parse_root(src: str, path: str) -> Parsed fails { clot.Error } {
     let (json, dom) = parse_dom(src, path)?
     let notes: Vec<str> = []
     let .Object { keys, values } = dom else { return Parsed { turbo: TurboJson {}, notes } }

@@ -55,7 +55,7 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         package_manager: ws.package_manager.command(),
         exit_code: 0,
     }
-    let envs = clot.env.graph(ws, g, clot.env.current()?, clot.env.settings(turbo, opts.env_mode, opts.framework_inference)?)?
+    let envs = clot.env.graph(ws, g, clot.env.current()?, clot.env.settings(turbo, opts.env_mode, opts.framework_inference)?)
     let hashes = clot.hash.graph(ws, turbo, g, envs)?
     let plans = cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)))?
     let facts = task_facts(g, hashes, plans)
@@ -158,8 +158,14 @@ priv fn load_turbo(root: str, ws: clot.workspace.Workspace, verbosity: u64) -> c
     let .Some(text) = read_optional(path)? else {
         fail clot.Error { message: "no turbo.json in $root" }
     }
-    let turbo = clot.config.parse_turbo(text, path)?
-    let notes = if verbosity > 0 { clot.config.root_notes(text, path)? } else { [] }
+    let notes: Vec<str> = []
+    let turbo = if verbosity > 0 {
+        let parsed = clot.config.parse_root(text, path)?
+        for n in parsed.notes.clone() { notes.push(n.clone()) }
+        parsed.turbo.clone()
+    } else {
+        clot.config.parse_turbo(text, path)?
+    }
     let packages: Vec<clot.config.PackageConfig> = []
     for p in ws.packages {
         let rel = clot.workspace.join_rel(p.dir, "turbo.json")

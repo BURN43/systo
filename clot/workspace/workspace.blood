@@ -21,6 +21,8 @@ pub struct Package {
     pub dir: str,
     pub scripts: Map<str, str>,
     pub deps: Vec<str>,
+    /// External dependency names (workspace packages left out), for framework inference.
+    pub external_deps: Vec<str>,
 }
 
 /// Name of the root package in task ids (`//#build`), as in Turborepo.
@@ -81,15 +83,20 @@ pub fn load(root: str) -> Workspace needs { std.sys.Fs } fails { clot.Error } {
     let packages: Vec<Package> = []
     for i in 0..members.len() {
         let me = members[i].clone()
+        let deps = internal_deps(manifests[i], me, members, link)
+        let external = external_dep_names(manifests[i], deps)
         packages.push(Package {
             name: me.name.clone(),
             dir: me.dir.clone(),
             scripts: manifests[i].scripts.clone(),
-            deps: internal_deps(manifests[i], me, members, link),
+            deps,
+            external_deps: external,
         })
     }
     packages.sort_by { a, b => a.name.cmp(b.name) }
     let root_member = Member { name: ROOT_NAME, dir: "", version: root_manifest.version.clone() }
+    let root_deps = internal_deps(root_manifest, root_member, members, link)
+    let root_external = external_dep_names(root_manifest, root_deps)
     Workspace {
         root: root.clone(),
         package_manager: pm,
@@ -97,10 +104,20 @@ pub fn load(root: str) -> Workspace needs { std.sys.Fs } fails { clot.Error } {
             name: ROOT_NAME,
             dir: "",
             scripts: root_manifest.scripts.clone(),
-            deps: internal_deps(root_manifest, root_member, members, link),
+            deps: root_deps,
+            external_deps: root_external,
         },
         packages,
     }
+}
+
+/// `m`'s dependency names that are not workspace packages, in file order.
+priv fn external_dep_names(m: Manifest, internal: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in m.framework_deps {
+        if !internal.contains(name) { out.push(name.clone()) }
+    }
+    out
 }
 
 priv fn internal_deps(m: Manifest, me: Member, members: Vec<Member>, link: bool) -> Vec<str> {
