@@ -685,3 +685,39 @@ test "root app observation uses build/**, ignores extensions and .react-router i
         assert !err.contains("no outputs")
     }
 }
+
+@timeout(ms: 120000)
+test "init orders package tasks after a non-recursive root build script (vue shape)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-init-rootfirst")?
+        let root = t.path()
+        let r = try {
+            put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"pnpm@10.4.1\", \"scripts\": { \"build\": \"mkdir -p packages/playground/dist && echo built > packages/playground/dist/built.txt\" } }")?
+            put("$root/pnpm-workspace.yaml", "packages:\n  - \"packages/*\"\n")?
+            put("$root/packages/playground/package.json", "{ \"name\": \"playground\", \"private\": true, \"scripts\": { \"build\": \"test -f dist/built.txt\" } }")?
+            put("$root/packages/playground/src/main.ts", "export const x = 1;\n")?
+        }
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["init"], root)
+        let note = stderr_text()
+        let cfg = std.sys.Fs.read_text("$root/turbo.json") ?? ""
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let run_code = systo.run.execute(["run", "build"], root)
+        let run_out = stdout_text()
+        let run_err = stderr_text()
+        t.close()?
+        r?
+        assert code == 0
+        assert note.contains("depend on `//#build`")
+        let doc = std.json.Value.parse(cfg)?
+        let deps = doc.get("tasks")?.get("build")?.get("dependsOn")?
+        assert deps.len() == 2
+        assert deps.at(0)?.as_str() == .Some("^build")
+        assert deps.at(1)?.as_str() == .Some("//#build")
+        assert doc.get("tasks")?.get("//#build")?.is_object()
+        assert run_code == 0
+        assert run_out.contains("playground:build") || run_err == ""
+    }
+}

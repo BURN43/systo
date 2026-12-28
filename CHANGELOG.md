@@ -33,6 +33,13 @@ pre-release.
 
 ### Fixed
 
+- **`systo init` orders package tasks after a custom root orchestrator.**
+  When the root script for a task is not a recursive runner and packages also
+  define that task (vuejs/core's `node scripts/build.js`), the generated
+  config makes every package `<task>` depend on `//#<task>` (turbo syntax
+  `"dependsOn": ["^build", "//#build"]`), drops the root task's own
+  dependencies to avoid a cycle, and prints a stderr note. Parity scenario
+  `root-first-build`.
 - **`turbo.jsonc` is supported by the v1 loader.** Comments and trailing
   commas work like Turborepo 2.11.17; having both `turbo.json` and
   `turbo.jsonc` is refused with turbo's message; `systo init` treats

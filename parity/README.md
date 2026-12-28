@@ -144,6 +144,7 @@ covered too, through `dry` steps.
 | `npm-workspace` | npm workspaces: packages from `workspaces`, internal `"*"` deps form the `^build` chain; dry, cached second run, edits, restored outputs, `--filter=npm-ui...` |
 | `workspace-protocol` | pnpm `workspace:` specifiers: `*`/`^`/`~` and scoped `@*` aliases form edges; scoped exact versions add none; `npm:` aliases stay external |
 | `jsonc-config` | `turbo.jsonc` with comments and trailing commas builds and caches like `turbo.json` |
+| `root-first-build` | a package `build` depends on `//#build`: turbo accepts `["^build", "//#build"]` and runs the root script before the package script |
 | `npm-lockfile-change` | `package-lock.json` is parsed: moving `npm-site`'s `is-number` misses only `npm-site`; a whitespace edit misses nothing; `globalDependencies` misses all |
 
 The recorded turbo results are in `baselines/turbo/<scenario>.json`; run any

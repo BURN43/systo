@@ -1,0 +1,8 @@
+{
+  "description": "a package build depends on //#build (turbo syntax dependsOn ^build and //#build) and runs after the root script wrote packages/playground/dist",
+  "fixture": "root-first-build",
+  "steps": [
+    { "run": ["build"] },
+    { "run": ["build"] }
+  ]
+}

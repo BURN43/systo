@@ -333,26 +333,27 @@ pub fn selected_task_names(ws: systo.workspace.Workspace, extra_tasks: Vec<str>)
 }
 
 /// The JSON fields of a task definition, as lines of `"key": value`.
-fn task_fields(name: str, single_package: bool, has_both: bool, build_outputs: Vec<str>) -> Vec<str> {
+fn task_fields(name: str, single_package: bool, has_both: bool, build_outputs: Vec<str>, root_dep: bool) -> Vec<str> {
     let lines: Vec<str> = []
+    let root_item = if root_dep { ", \"//#$name\"" } else { "" }
     if name == "build" {
-        if !single_package { lines.push("\"dependsOn\": [\"^build\"]") }
+        if !single_package { lines.push("\"dependsOn\": [\"^build\"$root_item]") }
         if !build_outputs.is_empty() { lines.push("\"outputs\": ${json_str_list(build_outputs)}") }
     } else if name == "test" {
         if single_package {
             if has_both { lines.push("\"dependsOn\": [\"build\"]") }
         } else if has_both {
-            lines.push("\"dependsOn\": [\"^build\", \"build\"]")
+            lines.push("\"dependsOn\": [\"^build\", \"build\"$root_item]")
         } else {
-            lines.push("\"dependsOn\": [\"^build\"]")
+            lines.push("\"dependsOn\": [\"^build\"$root_item]")
         }
     } else if name == "lint" || name == "typecheck" || name == "check-types" {
-        if !single_package { lines.push("\"dependsOn\": [\"^build\"]") }
+        if !single_package { lines.push("\"dependsOn\": [\"^build\"$root_item]") }
     } else if name == "dev" || name == "start" {
         lines.push("\"cache\": false")
         lines.push("\"persistent\": true")
     } else {
-        if !single_package { lines.push("\"dependsOn\": [\"^$name\"]") }
+        if !single_package { lines.push("\"dependsOn\": [\"^$name\"$root_item]") }
     }
     lines
 }
@@ -387,6 +388,22 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
             } else {
                 root_task_names.push(name.clone())
             }
+        }
+    }
+
+    // A non-recursive root script that builds workspace packages (vuejs/core's
+    // `node scripts/build.js`) must run before the package tasks of the same name.
+    let root_first: Vec<str> = []
+    for name in root_task_names {
+        if name == "dev" || name == "start" { continue }
+        let pkgs_have = false
+        for p in ws.packages {
+            if p.scripts.contains(name.clone()) { pkgs_have = true }
+        }
+        if pkgs_have {
+            root_first.push(name.clone())
+            let script = root_scripts.lookup(name.clone()) ?? ""
+            std.sys.Stdio.eprintln("systo: note: root script `$name` ($script) is not a recursive runner and packages also define `$name`; making every package `$name` depend on `//#$name`")
         }
     }
 
@@ -484,20 +501,33 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
     out.push("  \"tasks\": {\n")
     let entries: Vec<str> = []
     for name in tasks {
-        let lines = task_fields(name.clone(), ws.single_package, has_both, mut_default)
+        let lines = task_fields(name.clone(), ws.single_package, has_both, mut_default, root_first.contains(name.clone()))
         entries.push(task_entry(name.clone(), lines))
     }
     for o in overrides {
         // Turborepo's pkg#task entry replaces the generic task definition, so an override must
         // repeat every field the generic build has (at least dependsOn) and only change outputs.
         let o_lines: Vec<str> = []
-        if !ws.single_package { o_lines.push("\"dependsOn\": [\"^build\"]") }
+        if !ws.single_package {
+            let root_build = if root_first.contains("build") { ", \"//#build\"" } else { "" }
+            o_lines.push("\"dependsOn\": [\"^build\"$root_build]")
+        }
         o_lines.push("\"outputs\": ${json_str_list(o.1)}")
         entries.push("    \"${o.0}#build\": {\n      ${std.text.join(o_lines, ",\n      ")}\n    }")
     }
     for name in root_task_names {
-        let lines = task_fields(name.clone(), false, has_both, root_outputs.clone())
-        entries.push(task_entry("//#$name", lines))
+        let lines = task_fields(name.clone(), false, has_both, root_outputs.clone(), false)
+        if root_first.contains(name.clone()) {
+            // The root task orchestrates the package tasks, so it must not depend on them
+            // (that would be a cycle with package `<task>` -> `//#<task>`).
+            let kept: Vec<str> = []
+            for l in lines {
+                if !l.starts_with("\"dependsOn\"") { kept.push(l.clone()) }
+            }
+            entries.push(task_entry("//#$name", kept))
+        } else {
+            entries.push(task_entry("//#$name", lines))
+        }
     }
     out.push(std.text.join(entries, ",\n"))
     out.push("\n  }\n}\n")
@@ -529,8 +559,7 @@ pub fn check_generated(ws: systo.workspace.Workspace, json: str, extra_tasks: Ve
     let task_names: Vec<str> = []
     for k in turbo.tasks.keys_view() {
         if k.starts_with("//#") {
-            let base = k[3..k.len()].clone()
-            plain_tasks.insert(k.clone(), turbo.tasks.get_cloned(base) ?? systo.config.TaskDef {})
+            plain_tasks.insert(k.clone(), turbo.tasks.get_cloned(k.clone()) ?? systo.config.TaskDef {})
             continue
         }
         if k.contains("#") { continue }

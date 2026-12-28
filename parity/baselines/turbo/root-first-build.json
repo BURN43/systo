@@ -1,0 +1,91 @@
+{
+  "scenario": "root-first-build",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "//#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "package.json",
+            "packages/playground/package.json",
+            "packages/playground/src/index.ts",
+            "pnpm-workspace.yaml",
+            "tools/playground-build.mjs",
+            "tools/root-build.mjs",
+            "turbo.json"
+          ]
+        },
+        "playground#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "//#build"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "//#build",
+        "playground#build"
+      ],
+      "artifacts": {
+        "packages/playground/dist/built.txt": "56f6e6304d02",
+        "packages/playground/dist/playground.txt": "9dba7f116b73"
+      }
+    },
+    {
+      "step": 2,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "//#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "package.json",
+            "packages/playground/package.json",
+            "packages/playground/src/index.ts",
+            "pnpm-workspace.yaml",
+            "tools/playground-build.mjs",
+            "tools/root-build.mjs",
+            "turbo.json"
+          ]
+        },
+        "playground#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "//#build"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "packages/playground/dist/built.txt": "56f6e6304d02",
+        "packages/playground/dist/playground.txt": "9dba7f116b73"
+      }
+    }
+  ]
+}

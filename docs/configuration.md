@@ -121,8 +121,13 @@ such as `.react-router/` are not treated as root outputs. Root scripts that
 are recursive runners (`turbo`, `systo`, `pnpm -r`/`--recursive`/`--filter`,
 `npm run … --workspaces`/`-ws`, `yarn workspaces`, `lerna`, `nx`,
 `bun --filter`) are skipped with a stderr note, since they would run the
-packages a second time. `init` verifies that every selected non-recursive root
-script is covered by a `//#task` before writing the config.
+packages a second time. When a non-recursive root script exists and packages
+also define that task (e.g. vuejs/core's root `node scripts/build.js` and a
+playground `build`), every package `<task>` also depends on `//#<task>`
+(`"dependsOn": ["^build", "//#build"]`), the root task itself has no
+dependencies, and a stderr note explains the ordering. `init` verifies that
+every selected non-recursive root script is covered by a `//#task` before
+writing the config.
 
 ## Schema
 
