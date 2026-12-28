@@ -462,7 +462,7 @@ test "a second run is a cache hit: outputs restored, log replayed, script not ru
 
 @timeout(ms: 120000)
 test "zstd cache entries are transparent and cacheMaxSize prunes entries after storing" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
         let r = try {
