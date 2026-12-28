@@ -1,0 +1,71 @@
+/// Bundled Blood type: IBM Plex Mono (body) and Anton (wordmark), both SIL OFL 1.1.
+/// Files live in `ui/fonts/`; the macOS bundle copies them to `Contents/Resources/fonts/`.
+namespace checkui
+
+pub struct UiFonts {
+    pub body: u8
+    pub body_med: u8
+    pub body_bold: u8
+    pub wordmark: u8
+    pub wordmark_anton: bool
+}
+
+pub const FONT_BODY_FILE: str = "IBMPlexMono-Regular.ttf"
+pub const FONT_MED_FILE: str = "IBMPlexMono-Medium.ttf"
+pub const FONT_BOLD_FILE: str = "IBMPlexMono-Bold.ttf"
+pub const FONT_WORDMARK_FILE: str = "Anton-Regular.ttf"
+
+/// Fallback when no bundled font file is found: system mono, uppercase tracked wordmark.
+pub fn default_fonts() -> UiFonts {
+    UiFonts {
+        body: ui.FACE_MONO,
+        body_med: ui.FACE_MONO,
+        body_bold: ui.FACE_MONO,
+        wordmark: ui.FACE_MONO,
+        wordmark_anton: false,
+    }
+}
+
+/// Font directory candidates: next to the executable (`../Resources/fonts` in the .app,
+/// `../fonts` for a dev build in `ui/out/`), then `ui/fonts` under the repo root and cwd.
+pub fn font_candidates(app_dir: str, root: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    if !app_dir.is_empty() {
+        out.push(std.path.normalize(std.path.join(app_dir, "../Resources/fonts")))
+        out.push(std.path.normalize(std.path.join(app_dir, "../fonts")))
+    }
+    if !root.is_empty() { out.push(std.path.join(std.path.join(root, "ui"), "fonts")) }
+    out.push("ui/fonts")
+    out
+}
+
+fn font_file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+/// Registers the bundled faces on `sh`; leaves mono fallbacks when files are missing.
+pub fn register_fonts(mut sh: ui.Window, app_dir: str, root: str) -> UiFonts needs { std.sys.Fs, ui.WindowHost } {
+    let f = default_fonts()
+    let dirs = font_candidates(app_dir, root)
+    for i in 0..dirs.len() {
+        let d = dirs[i]
+        let p_body = std.path.join(d, FONT_BODY_FILE)
+        let p_med = std.path.join(d, FONT_MED_FILE)
+        let p_bold = std.path.join(d, FONT_BOLD_FILE)
+        if !font_file_exists(p_body) || !font_file_exists(p_med) || !font_file_exists(p_bold) { continue }
+        let ok = sh.font(ui.FACE_USER, p_body, 0u8)
+            && sh.font(ui.FACE_USER + 1u8, p_med, 1u8)
+            && sh.font(ui.FACE_USER + 2u8, p_bold, 3u8)
+        if !ok { continue }
+        f.body = ui.FACE_USER
+        f.body_med = ui.FACE_USER + 1u8
+        f.body_bold = ui.FACE_USER + 2u8
+        let p_word = std.path.join(d, FONT_WORDMARK_FILE)
+        if font_file_exists(p_word) && sh.font(ui.FACE_USER + 3u8, p_word, 0u8) {
+            f.wordmark = ui.FACE_USER + 3u8
+            f.wordmark_anton = true
+        }
+        return f
+    }
+    f
+}

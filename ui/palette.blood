@@ -4,7 +4,7 @@
 namespace checkui
 
 // Surface
-pub const HEX_GROUND: u32 = 0x000000u32
+pub const HEX_GROUND: u32 = 0x0a0a0au32
 pub const HEX_RAISED: u32 = 0x131211u32
 pub const HEX_INSET: u32 = 0x191816u32
 pub const HEX_SELECTED: u32 = 0x240d10u32
@@ -14,12 +14,12 @@ pub const HEX_TEXT_SECONDARY: u32 = 0xa2a2a2u32
 pub const HEX_TEXT_TERTIARY: u32 = 0x898989u32
 pub const HEX_TEXT_DISABLED: u32 = 0x686868u32
 // Borders
-pub const HEX_BORDER_SUBTLE: u32 = 0x262626u32
+pub const HEX_BORDER_SUBTLE: u32 = 0x1d1d1du32
 pub const HEX_BORDER_CONTROL: u32 = 0x343230u32
 pub const HEX_BORDER_HOVER: u32 = 0x5a5650u32
 // Accent
 pub const HEX_ACCENT_BASE: u32 = 0xdc1f3au32
-pub const HEX_ACCENT_ON: u32 = 0x000000u32
+pub const HEX_ACCENT_ON: u32 = 0x0a0a0au32
 pub const HEX_ACCENT_HOVER: u32 = 0xf23652u32
 pub const HEX_ACCENT_ACTIVE: u32 = 0xc0182fu32
 pub const HEX_ACCENT_BRIGHT: u32 = 0xff4258u32

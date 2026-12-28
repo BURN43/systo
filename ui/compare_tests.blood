@@ -1042,3 +1042,17 @@ test "clone error keeps the URL editable and offers Choose another folder" {
         }
     }
 }
+
+test "font fallback stays mono and candidates prefer the bundle Resources fonts" {
+    let f = default_fonts()
+    assert f.body == ui.FACE_MONO && f.body_med == ui.FACE_MONO && f.body_bold == ui.FACE_MONO
+    assert f.wordmark == ui.FACE_MONO && !f.wordmark_anton
+    let dirs = font_candidates("/Applications/systo Compare.app/Contents/MacOS", "/repo")
+    assert dirs.len() >= 4u64
+    assert dirs[0].ends_with("Contents/Resources/fonts")
+    assert dirs[1].ends_with("Contents/fonts")
+    assert dirs[2] == "/repo/ui/fonts"
+    assert dirs[dirs.len() - 1u64] == "ui/fonts"
+    let dev = font_candidates("/repo/ui/out", "/repo")
+    assert dev[1] == "/repo/ui/fonts"
+}
