@@ -1,0 +1,471 @@
+{
+  "scenario": "env-mode-loose",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "run",
+      "args": [
+        "build",
+        "--env-mode=loose"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "docs#build",
+        "lib-core#build",
+        "lib-ui#build",
+        "web#build"
+      ],
+      "artifacts": {
+        "apps/docs/out/env.txt": "3a3ccb44a3de",
+        "apps/docs/out/index.txt": "64c759c37461",
+        "apps/web/dist/env.txt": "3a3ccb44a3de",
+        "apps/web/dist/index.txt": "53bfbe0f82c4",
+        "packages/lib-core/dist/env.txt": "3a3ccb44a3de",
+        "packages/lib-core/dist/index.txt": "f77e2042c344",
+        "packages/lib-ui/dist/env.txt": "3a3ccb44a3de",
+        "packages/lib-ui/dist/index.txt": "c65de4f32cf6"
+      }
+    },
+    {
+      "step": 2,
+      "kind": "read",
+      "path": "packages/lib-core/dist/env.txt",
+      "content": "API_URL=one\nDOCS_VAR=<unset>\nUNDECLARED_VAR=first\n"
+    },
+    {
+      "step": 3,
+      "kind": "edit",
+      "description": "env UNDECLARED_VAR=second"
+    },
+    {
+      "step": 4,
+      "kind": "run",
+      "args": [
+        "build",
+        "--env-mode=loose"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "apps/docs/out/env.txt": "3a3ccb44a3de",
+        "apps/docs/out/index.txt": "64c759c37461",
+        "apps/web/dist/env.txt": "3a3ccb44a3de",
+        "apps/web/dist/index.txt": "53bfbe0f82c4",
+        "packages/lib-core/dist/env.txt": "3a3ccb44a3de",
+        "packages/lib-core/dist/index.txt": "f77e2042c344",
+        "packages/lib-ui/dist/env.txt": "3a3ccb44a3de",
+        "packages/lib-ui/dist/index.txt": "c65de4f32cf6"
+      }
+    },
+    {
+      "step": 5,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "docs#build",
+        "lib-core#build",
+        "lib-ui#build",
+        "web#build"
+      ],
+      "artifacts": {
+        "apps/docs/out/env.txt": "3d55138f979c",
+        "apps/docs/out/index.txt": "64c759c37461",
+        "apps/web/dist/env.txt": "6f05a865f959",
+        "apps/web/dist/index.txt": "53bfbe0f82c4",
+        "packages/lib-core/dist/env.txt": "6f05a865f959",
+        "packages/lib-core/dist/index.txt": "f77e2042c344",
+        "packages/lib-ui/dist/env.txt": "6f05a865f959",
+        "packages/lib-ui/dist/index.txt": "c65de4f32cf6"
+      }
+    },
+    {
+      "step": 6,
+      "kind": "read",
+      "path": "packages/lib-core/dist/env.txt",
+      "content": "API_URL=one\nDOCS_VAR=<unset>\nUNDECLARED_VAR=<unset>\n"
+    },
+    {
+      "step": 7,
+      "kind": "edit",
+      "description": "env API_URL=two"
+    },
+    {
+      "step": 8,
+      "kind": "run",
+      "args": [
+        "build",
+        "--env-mode=loose"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "docs#build",
+        "lib-core#build",
+        "lib-ui#build",
+        "web#build"
+      ],
+      "artifacts": {
+        "apps/docs/out/env.txt": "d7e489d2f59e",
+        "apps/docs/out/index.txt": "64c759c37461",
+        "apps/web/dist/env.txt": "d7e489d2f59e",
+        "apps/web/dist/index.txt": "53bfbe0f82c4",
+        "packages/lib-core/dist/env.txt": "d7e489d2f59e",
+        "packages/lib-core/dist/index.txt": "f77e2042c344",
+        "packages/lib-ui/dist/env.txt": "d7e489d2f59e",
+        "packages/lib-ui/dist/index.txt": "c65de4f32cf6"
+      }
+    },
+    {
+      "step": 9,
+      "kind": "edit",
+      "description": "write turbo.json"
+    },
+    {
+      "step": 10,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "apps/docs/out/env.txt": "d7e489d2f59e",
+        "apps/docs/out/index.txt": "64c759c37461",
+        "apps/web/dist/env.txt": "d7e489d2f59e",
+        "apps/web/dist/index.txt": "53bfbe0f82c4",
+        "packages/lib-core/dist/env.txt": "d7e489d2f59e",
+        "packages/lib-core/dist/index.txt": "f77e2042c344",
+        "packages/lib-ui/dist/env.txt": "d7e489d2f59e",
+        "packages/lib-ui/dist/index.txt": "c65de4f32cf6"
+      }
+    },
+    {
+      "step": 11,
+      "kind": "run",
+      "args": [
+        "build",
+        "--env-mode=strict"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "docs#build",
+        "lib-core#build",
+        "lib-ui#build",
+        "web#build"
+      ],
+      "artifacts": {
+        "apps/docs/out/env.txt": "3d55138f979c",
+        "apps/docs/out/index.txt": "64c759c37461",
+        "apps/web/dist/env.txt": "cd29b8b60b56",
+        "apps/web/dist/index.txt": "53bfbe0f82c4",
+        "packages/lib-core/dist/env.txt": "cd29b8b60b56",
+        "packages/lib-core/dist/index.txt": "f77e2042c344",
+        "packages/lib-ui/dist/env.txt": "cd29b8b60b56",
+        "packages/lib-ui/dist/index.txt": "c65de4f32cf6"
+      }
+    },
+    {
+      "step": 12,
+      "kind": "read",
+      "path": "packages/lib-core/dist/env.txt",
+      "content": "API_URL=two\nDOCS_VAR=<unset>\nUNDECLARED_VAR=<unset>\n"
+    }
+  ]
+}

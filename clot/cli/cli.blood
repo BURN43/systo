@@ -22,6 +22,11 @@ pub struct RunOptions {
     pub filters: Vec<str>,
     /// `--concurrency`: most tasks running at once
     pub concurrency: u64,
+    /// `--env-mode`: overrides the root turbo.json's `envMode`
+    pub env_mode: Option<clot.env.Mode> = .None,
+    /// `--framework-inference`: hash and pass the variables of a package's framework
+    /// (`NEXT_PUBLIC_*` for Next.js); default on
+    pub framework_inference: bool = true,
 }
 
 @derive(std.Eq, std.Show)
@@ -49,6 +54,11 @@ Options:
                        package itself), `!docs` (exclude), `./apps/*` (by directory);
                        repeatable. Git ranges like `[main...HEAD]` are not supported yet
   --concurrency=<n>    run at most n tasks at once (default 10)
+  --env-mode=<mode>    `strict` (default): tasks see only Turborepo's built-in variables and
+                       the ones turbo.json declares; `loose`: tasks see every variable
+  --framework-inference[=false]
+                       hash and pass a framework's variables (NEXT_PUBLIC_*, VITE_*, ...);
+                       on by default
   --cache-dir=<dir>    cache directory (accepted; there is no cache yet)
   -v, -vv              verbose: also print notes (e.g. ignored turbo.json keys)
   -h, --help           show this help
@@ -57,7 +67,7 @@ Options:
 
 /// Turborepo flags clot knows but does not implement yet: refused by name, never ignored.
 priv fn not_yet(flag: str) -> bool {
-    let known: Vec<str> = ["--force", "--parallel", "--output-logs", "--env-mode", "--cache", "--affected", "--graph", "--only", "--log-order", "--log-prefix", "--profile", "--remote-only", "--framework-inference", "--global-deps", "--single-package", "--ui", "--token", "--team", "--api", "--daemon", "--no-daemon", "--cwd", "--root-turbo-json", "--pkg-inference-root", "--anon-profile", "--summarize-format"]
+    let known: Vec<str> = ["--force", "--parallel", "--output-logs", "--cache", "--affected", "--graph", "--only", "--log-order", "--log-prefix", "--profile", "--remote-only", "--global-deps", "--single-package", "--ui", "--token", "--team", "--api", "--daemon", "--no-daemon", "--cwd", "--root-turbo-json", "--pkg-inference-root", "--anon-profile", "--summarize-format"]
     known.contains(flag)
 }
 
@@ -119,6 +129,27 @@ pub fn parse(args: Vec<str>) -> Command fails { clot.Error } {
             let v = value ?? ""
             o.verbosity = std.text.parse_u64(v) catch {
                 _ => fail clot.Error { message: "`--verbosity=$v`: expected a number" },
+            }
+        } else if flag == "--env-mode" {
+            // bare `--env-mode` is strict, as in Turborepo; a separate value is taken only when
+            // it is one
+            let v = if value is .Some(v) {
+                v
+            } else if i + 1 < rest.len() && (rest[i + 1] == "strict" || rest[i + 1] == "loose") {
+                i += 1
+                rest[i].clone()
+            } else {
+                "strict"
+            }
+            o.env_mode = .Some(clot.env.parse_mode(v, "`--env-mode`")?)
+        } else if flag == "--framework-inference" {
+            if value is .Some(_) {
+                o.framework_inference = bool_value(flag, value)?
+            } else if i + 1 < rest.len() && (rest[i + 1] == "true" || rest[i + 1] == "false") {
+                i += 1
+                o.framework_inference = rest[i] == "true"
+            } else {
+                o.framework_inference = true
             }
         } else if flag == "--filter" || flag == "-F" {
             if value is .Some(v) {

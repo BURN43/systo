@@ -16,9 +16,10 @@ folder; each has its tests next to it in `*_tests.blood`.
 | `clot.exec` | `exec/` | the executor seam `exec.run(graph, options) -> Report`: bounded parallel scheduler (`--concurrency`, fail-fast, `--continue`, Ctrl-C/SIGTERM), process runner (own process group, stdin null, separate prefixed stdout/stderr, SIGTERM then SIGKILL); `stop-check.sh` checks real signals with `pgrep` |
 | `clot.summary` | `summary/` | run summary / dry-run JSON (`.clot/runs/<id>.json`), `with_facts` (hash, inputs, cache status per task), `--dry=text` |
 | `clot.inputs` | `inputs/` | a package's default input files: git-ignore-aware walk (hidden files on, `.ignore` off, global excludes on) ∪ index-tracked files on disk (force-added); never `git status`; nothing unreadable is skipped |
-| `clot.hash` | `hash/` | file hashes (Blake3; symlinks by target text) and task hashes (definition + inputs + dependency hashes); `global_part` (`globalDependencies` files, root `engines`, root dependencies, lockfile state; see `docs/adr/lockfile-and-global-hash.md`), `external_deps_part` (the package's lockfile closure); extension point `env_part` (T7) |
+| `clot.env` | `env/` | environment as Turborepo 2.11: `env`/`globalEnv` patterns (`*`, `!`) hashed with their values, `passThroughEnv`/`globalPassThroughEnv` passed but not hashed, strict mode (built-in pass-through list) or loose (`envMode`, `--env-mode`), framework inference (`frameworks.blood`, `--framework-inference`); per task: hash part and process environment (+ `TURBO_HASH`) |
+| `clot.hash` | `hash/` | file hashes (Blake3; symlinks by target text) and task hashes (definition + inputs + dependency hashes); `global_part` (`globalDependencies` files, root `engines`, root dependencies, lockfile state; see `docs/adr/lockfile-and-global-hash.md`), `external_deps_part` (the package's lockfile closure); the environment part comes from `clot.env` |
 | `clot.lockfile` | `lockfile/` | lockfile per package manager: pnpm v9 (last YAML document) and npm v2/v3 parsed into per-package external dependency closures (`Lockfile.closure`, `closure_hash`: format-independent, resolution included); yarn, bun and old formats hashed whole; unparseable pnpm/npm lockfiles are errors |
 
-Later work plugs in as new folders (cache, env)
+Later work plugs in as new folders (cache)
 called from `clot.run`; the executor keeps the contract documented on
 `clot.exec.run_watched`; per-task environments go in `Options.env`.

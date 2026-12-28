@@ -1,0 +1,43 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  apps/alias-app:
+    dependencies:
+      web-framework:
+        specifier: file:../../stubs/next
+        version: next@file:stubs/next
+
+  apps/next-app:
+    dependencies:
+      next:
+        specifier: file:../../stubs/next
+        version: file:stubs/next
+
+  apps/vite-app:
+    devDependencies:
+      vite:
+        specifier: file:../../stubs/vite
+        version: file:stubs/vite
+
+  packages/plain: {}
+
+packages:
+
+  next@file:stubs/next:
+    resolution: {directory: stubs/next, type: directory}
+
+  vite@file:stubs/vite:
+    resolution: {directory: stubs/vite, type: directory}
+
+snapshots:
+
+  next@file:stubs/next: {}
+
+  vite@file:stubs/vite: {}

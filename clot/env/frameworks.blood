@@ -1,0 +1,78 @@
+namespace clot.env
+
+/// A framework Turborepo recognises from a package's dependencies, with the variables it
+/// hashes for that package's tasks (`packages/turbo-types/src/json/frameworks.json`, identical
+/// in the pinned 2.11.17 binary).
+@derive(std.Show)
+pub struct Framework {
+    pub slug: str,
+    /// `true`: every one of `dependencies` is needed; `false`: any one
+    all: bool,
+    dependencies: Vec<str>,
+    wildcards: Vec<str>,
+    /// `(variable, value)`: when the variable is set to that value, `extra` is hashed too
+    when: Option<(str, str)>,
+    extra: Vec<str>,
+}
+
+priv fn fw(slug: str, all: bool, dependencies: Vec<str>, wildcards: Vec<str>) -> Framework {
+    Framework { slug: slug.clone(), all, dependencies: dependencies.clone(), wildcards: wildcards.clone(), when: .None, extra: [] }
+}
+
+/// Turborepo's frameworks in its order: the first match wins.
+priv fn frameworks() -> Vec<Framework> {
+    let platforms: Vec<str> = ["AWS_APP_ID", "INPUT_AZURE_STATIC_WEB_APPS_API_TOKEN", "CLEAVR", "CF_PAGES", "FIREBASE_APP_HOSTING", "NETLIFY", "STORMKIT", "NOW_BUILDER", "ZEABUR", "RENDER"]
+    let nitro: Vec<str> = ["NITRO_*", "SERVER_*"]
+    for p in platforms { nitro.push(p.clone()) }
+    let nuxt: Vec<str> = ["NUXT_*", "NUXT_ENV_*", "NITRO_*", "SERVER_*"]
+    for p in platforms { nuxt.push(p.clone()) }
+    nuxt.push("LAUNCH_EDITOR")
+    let next = fw("nextjs", true, ["next"], ["NEXT_PUBLIC_*", "NEXT_DEPLOYMENT_ID"])
+    next.when = .Some(("VERCEL_SKEW_PROTECTION_ENABLED", "1"))
+    next.extra = ["VERCEL_DEPLOYMENT_ID"]
+    [
+        fw("astro", true, ["astro"], ["PUBLIC_*"]),
+        fw("blitzjs", true, ["blitz"], ["NEXT_PUBLIC_*"]),
+        fw("create-react-app", false, ["react-scripts", "react-dev-utils"], ["REACT_APP_*"]),
+        fw("expo", true, ["expo"], ["EXPO_PUBLIC_*"]),
+        fw("gatsby", true, ["gatsby"], ["GATSBY_*"]),
+        next,
+        fw("nitro", false, ["nitropack", "nitropack-nightly", "nitro", "nitro-nightly"], nitro),
+        fw("nuxtjs", false, ["nuxt", "nuxt-edge", "nuxt3", "nuxt3-edge"], nuxt),
+        fw("redwoodjs", true, ["@redwoodjs/core"], ["REDWOOD_ENV_*"]),
+        fw("remix", false, ["@remix-run/dev", "@remix-run/react", "@remix-run/serve"], ["REMIX_*"]),
+        fw("sanity", true, ["@sanity/cli"], ["SANITY_STUDIO_*"]),
+        fw("solidstart", true, ["solid-js", "solid-start"], ["VITE_*"]),
+        fw("sveltekit", true, ["@sveltejs/kit"], ["VITE_*", "PUBLIC_*"]),
+        fw("vite", true, ["vite"], ["VITE_*"]),
+        fw("vue", true, ["@vue/cli-service"], ["VUE_APP_*", "LAUNCH_EDITOR"]),
+    ]
+}
+
+/// The framework of a package whose external dependencies (`dependencies`, `devDependencies`,
+/// `optionalDependencies`; not `peerDependencies`, not workspace packages) are named `deps`, as
+/// declared (an alias `"x": "npm:next@14"` counts as `x`, as in Turborepo).
+pub fn framework_of(deps: Vec<str>) -> Option<Framework> {
+    for f in frameworks() {
+        let hits: u64 = 0
+        for d in f.dependencies {
+            if deps.contains(d) { hits += 1 }
+        }
+        let ok = if f.all { hits == f.dependencies.len() } else { hits > 0 }
+        if ok { return .Some(f.clone()) }
+    }
+    .None
+}
+
+/// The variable patterns `f` hashes, given the variables clot was started with.
+priv fn framework_env(f: Framework, vars: Map<str, str>) -> Vec<str> {
+    let out = f.wildcards.clone()
+    if f.when is .Some(w) {
+        if vars.lookup(w.0) is .Some(v) {
+            if v == w.1 {
+                for e in f.extra { out.push(e.clone()) }
+            }
+        }
+    }
+    out
+}

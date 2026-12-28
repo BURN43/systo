@@ -1,0 +1,11 @@
+{
+  "name": "next-app",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node ../../tools/build.mjs"
+  },
+  "dependencies": {
+    "next": "file:../../stubs/next"
+  }
+}

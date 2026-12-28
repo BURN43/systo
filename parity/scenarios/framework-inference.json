@@ -1,0 +1,19 @@
+{
+  "description": "framework env inference: a package depending on next hashes NEXT_PUBLIC_*, one on vite hashes and receives VITE_*; an aliased dependency, a plain package and globalEnv exclusions don't count; --framework-inference=false turns it off",
+  "fixture": "frameworks",
+  "steps": [
+    { "run": ["build"] },
+    { "setEnv": { "NEXT_PUBLIC_API": "one" } },
+    { "run": ["build"], "note": "only next-app misses (alias-app depends on the next stub under another name)" },
+    { "read": "apps/next-app/dist/env.txt" },
+    { "setEnv": { "VITE_API": "one" } },
+    { "run": ["build"], "note": "only vite-app misses" },
+    { "read": "apps/vite-app/dist/env.txt", "note": "VITE_API reaches the vite package" },
+    { "setEnv": { "VITE_SECRET_KEY": "s" } },
+    { "run": ["build"], "note": "globalEnv !VITE_SECRET_* removes it from inference: no miss" },
+    { "run": ["build", "--framework-inference=false"], "note": "the setting is hashed: all miss" },
+    { "read": "apps/vite-app/dist/env.txt", "note": "VITE_API is no longer passed" },
+    { "setEnv": { "VITE_API": "two", "NEXT_PUBLIC_API": "two" } },
+    { "run": ["build", "--framework-inference=false"], "note": "inference off: framework variables are not hashed" }
+  ]
+}

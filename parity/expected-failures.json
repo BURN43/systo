@@ -3,10 +3,12 @@
   "failing": {
     "chain-cold": "no input hashing or cache yet (T4, T5)",
     "edit-package-source": "no input hashing or cache yet (T4, T5)",
-    "env-declared": "no input hashing or cache yet (T4, T5); env hashing (T7)",
-    "env-undeclared": "no input hashing or cache yet (T4, T5); strict env (T7)",
+    "env-declared": "no cache yet (T5): restoring API_URL must hit; misses and the unset case already match",
+    "env-mode-loose": "no cache yet (T5); misses and the variables tasks see already match",
+    "env-undeclared": "no cache yet (T5): runs after an undeclared change must hit; the variable is already filtered out",
     "failing-task": "no input hashing or cache yet (T4, T5)",
     "filter": "no input hashing or cache yet (T4, T5); task selection already matches",
+    "framework-inference": "no cache yet (T5); misses and the variables tasks see already match",
     "global-deps": "no cache yet (T5); global hash matches turbo in --dry=json probes (T8)",
     "inputs-excluded": "no input hashing or cache yet (T4, T5); inputs globs (T6)",
     "inputs-options": "no input hashing or cache yet (T4, T5); inputs globs (T6)",
@@ -14,7 +16,7 @@
     "no-script-gap": "no input hashing or cache yet (T4, T5)",
     "npm-lockfile-change": "no cache yet (T5); lockfile closure matches turbo in --dry=json probes (T8)",
     "npm-workspace": "no input hashing or cache yet (T4, T5)",
-    "outputs-env-options": "--force not supported yet (T5); outputs globs (T6); env (T7)",
+    "outputs-env-options": "--force not supported yet (T5); outputs globs (T6); passThroughEnv/globalEnv already match",
     "outputs-restored": "no input hashing or cache yet (T4, T5)",
     "package-extends": "no input hashing or cache yet (T4, T5)",
     "second-run-cached": "no input hashing or cache yet (T4, T5)"

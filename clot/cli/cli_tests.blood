@@ -71,3 +71,17 @@ test "--filter and -F collect filters in order" {
     assert run_opts(["build"])?.filters.is_empty()
     assert parse_error(["build", "--filter"]).contains("--filter")
 }
+
+test "--env-mode and --framework-inference" {
+    assert run_opts(["build"])?.env_mode == .None
+    assert run_opts(["build"])?.framework_inference
+    assert run_opts(["build", "--env-mode=loose"])?.env_mode == .Some(clot.env.Mode.Loose)
+    assert run_opts(["build", "--env-mode=strict"])?.env_mode == .Some(clot.env.Mode.Strict)
+    assert run_opts(["build", "--env-mode", "loose"])?.env_mode == .Some(clot.env.Mode.Loose)
+    let bare = run_opts(["--env-mode", "build"])?
+    assert bare.env_mode == .Some(clot.env.Mode.Strict) && bare.tasks == ["build"]
+    assert parse_error(["build", "--env-mode=infer"]).contains("expected \"strict\" or \"loose\"")
+    assert !run_opts(["build", "--framework-inference=false"])?.framework_inference
+    assert !run_opts(["build", "--framework-inference", "false"])?.framework_inference
+    assert run_opts(["build", "--framework-inference"])?.framework_inference
+}
