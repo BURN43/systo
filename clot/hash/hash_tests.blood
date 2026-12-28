@@ -52,6 +52,34 @@ priv fn Gen.word(mut g: Gen) -> str {
     s
 }
 
+priv fn files(dir: str, entries: Vec<clot.inputs.Entry>) -> Vec<FileHash> needs { std.sys.Fs, std.tasks.Tasks } fails { clot.Error } {
+    let cache: Map<str, str> = Map.new()
+    files_cached(dir, entries, mut cache)?
+}
+
+priv fn global_part(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, lock: clot.lockfile.Lockfile) -> str needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
+    let cache: Map<str, str> = Map.new()
+    let icache = clot.inputs.Cache.new()
+    global_part_cached(ws, turbo, lock, mut cache, mut icache)?
+}
+
+priv fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.sys.Fs } fails { clot.Error } {
+    let cache: Map<str, str> = Map.new()
+    global_files_cached(root, patterns, mut cache)?
+}
+
+priv fn package_files(ws: clot.workspace.Workspace, dir: str) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
+    let cache: Map<str, str> = Map.new()
+    let icache = clot.inputs.Cache.new()
+    package_files_cached(ws, dir, mut cache, mut icache)?
+}
+
+priv fn task_files(ws: clot.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { clot.Error } {
+    let cache: Map<str, str> = Map.new()
+    let icache = clot.inputs.Cache.new()
+    task_files_cached(ws, dir, inputs, outputs, mut cache, mut icache)?
+}
+
 test "a file is hashed by content, a symlink by its target" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("clot-hash")?
