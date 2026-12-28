@@ -19,6 +19,7 @@ import { executeScenario } from "./lib/execute.ts";
 import { diffResults, summarize, type CompareFields } from "./lib/compare.ts";
 import { turboRunner } from "./lib/runners/turbo.ts";
 import { clotRunner } from "./lib/runners/clot.ts";
+import { checkExpectations, parseExpectedFailures } from "./lib/expectations.ts";
 import type { Runner, ScenarioResult } from "./lib/types.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -36,6 +37,7 @@ const USAGE = `usage: node parity/run.ts [options] [scenario...]
   --scenario <a,b>          only these scenarios (also as positional args)
   --turbo-bin <path>        default: $TURBO_BIN or parity/node_modules/.bin/turbo
   --clot-bin <path>         default: $CLOT_BIN or "clot" on PATH
+  --expected-failures <f>   exactly the scenarios listed in <f> must fail (see README)
   --no-inputs               do not compare per-task input file lists
   --no-artifacts            do not compare output files after runs
   --work-dir <dir>          where temp repos go (default: $PARITY_WORK_DIR or the OS temp dir)
@@ -62,6 +64,7 @@ const { values: opt, positionals } = (() => {
         scenario: { type: "string", multiple: true },
         "turbo-bin": { type: "string" },
         "clot-bin": { type: "string" },
+        "expected-failures": { type: "string" },
         "no-inputs": { type: "boolean", default: false },
         "no-artifacts": { type: "boolean", default: false },
         "work-dir": { type: "string" },
@@ -95,6 +98,19 @@ const names = wanted.length ? wanted : all;
 const repeat = Number(opt.repeat);
 if (!Number.isInteger(repeat) || repeat < 1) die("--repeat needs a positive integer");
 if (opt.compare && (opt.baseline || opt.record)) die("--compare cannot be combined with --baseline or --record");
+
+const expected = (() => {
+  const file = opt["expected-failures"];
+  if (!file) return null;
+  try {
+    const exp = parseExpectedFailures(readFileSync(file, "utf8"), file);
+    exp.assertKnown(all);
+    return exp;
+  } catch (e) {
+    die((e as Error).message);
+  }
+})();
+const failedNames: string[] = [];
 
 const fields: CompareFields = { inputs: !opt["no-inputs"], artifacts: !opt["no-artifacts"] };
 
@@ -234,12 +250,26 @@ for (const name of names) {
       console.log(`  ✓ ${b} matches ${a}`);
     }
   }
-  if (scenarioFailed) failures++;
-  else if (!opt.compare) console.log("  ✓ ok");
+  if (scenarioFailed) {
+    failures++;
+    failedNames.push(name);
+    const why = expected?.failing.get(name);
+    if (why) console.log(`  (expected to fail: ${why})`);
+  } else if (!opt.compare) console.log("  ✓ ok");
 }
 
 if (keepWork) console.log(`\ntemp repos kept in ${workRoot}`);
 else rmSync(workRoot, { recursive: true, force: true });
 
 console.log(`\n${names.length - failures}/${names.length} scenarios ok`);
+if (expected) {
+  const problems = checkExpectations(expected, names, failedNames);
+  if (problems.length) {
+    console.log(`\nexpected failures (${opt["expected-failures"]}) do not match:`);
+    for (const p of problems) console.log(`  ✗ ${p}`);
+    process.exit(1);
+  }
+  console.log(`exactly the ${failures} expected failure(s), as listed in ${opt["expected-failures"]}`);
+  process.exit(0);
+}
 process.exit(failures ? 1 : 0);

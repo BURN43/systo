@@ -1,0 +1,243 @@
+{
+  "scenario": "npm-lockfile-change",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "npm-core#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "npm-site#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "npm-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "npm-ui#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "npm-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "npm-core#build",
+        "npm-site#build",
+        "npm-ui#build"
+      ],
+      "artifacts": {
+        "apps/site/dist/env.txt": "3d55138f979c",
+        "apps/site/dist/index.txt": "9dad35130c6b",
+        "packages/core/dist/env.txt": "3d55138f979c",
+        "packages/core/dist/index.txt": "469d69eaaa55",
+        "packages/ui/dist/env.txt": "3d55138f979c",
+        "packages/ui/dist/index.txt": "f5d82fe769e5"
+      }
+    },
+    {
+      "step": 2,
+      "kind": "edit",
+      "description": "copy assets/npm-lock-is-number-6.json -> package-lock.json"
+    },
+    {
+      "step": 3,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "npm-core#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "npm-site#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "npm-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "npm-ui#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "npm-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "npm-site#build"
+      ],
+      "artifacts": {
+        "apps/site/dist/env.txt": "3d55138f979c",
+        "apps/site/dist/index.txt": "9dad35130c6b",
+        "packages/core/dist/env.txt": "3d55138f979c",
+        "packages/core/dist/index.txt": "469d69eaaa55",
+        "packages/ui/dist/env.txt": "3d55138f979c",
+        "packages/ui/dist/index.txt": "f5d82fe769e5"
+      }
+    },
+    {
+      "step": 4,
+      "kind": "edit",
+      "description": "append package-lock.json"
+    },
+    {
+      "step": 5,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "npm-core#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "npm-site#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "npm-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "npm-ui#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "npm-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "apps/site/dist/env.txt": "3d55138f979c",
+        "apps/site/dist/index.txt": "9dad35130c6b",
+        "packages/core/dist/env.txt": "3d55138f979c",
+        "packages/core/dist/index.txt": "469d69eaaa55",
+        "packages/ui/dist/env.txt": "3d55138f979c",
+        "packages/ui/dist/index.txt": "f5d82fe769e5"
+      }
+    },
+    {
+      "step": 6,
+      "kind": "edit",
+      "description": "append config/shared.json"
+    },
+    {
+      "step": 7,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "npm-core#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "npm-site#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "npm-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "npm-ui#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "npm-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "npm-core#build",
+        "npm-site#build",
+        "npm-ui#build"
+      ],
+      "artifacts": {
+        "apps/site/dist/env.txt": "3d55138f979c",
+        "apps/site/dist/index.txt": "9dad35130c6b",
+        "packages/core/dist/env.txt": "3d55138f979c",
+        "packages/core/dist/index.txt": "469d69eaaa55",
+        "packages/ui/dist/env.txt": "3d55138f979c",
+        "packages/ui/dist/index.txt": "f5d82fe769e5"
+      }
+    }
+  ]
+}

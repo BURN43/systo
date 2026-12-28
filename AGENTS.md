@@ -23,8 +23,14 @@ work.
 
 - `blood check` · `blood test` · `blood lint` · `blood build`
 - Parity against pinned turbo: `node parity/run.ts --baseline --repeat 2`,
-  clot vs turbo: `node parity/run.ts --runner clot --baseline`. See
+  clot vs turbo: `node parity/run.ts --runner clot --baseline`. CI adds
+  `--expected-failures parity/expected-failures.json`: when a scenario starts
+  passing, remove it from that list (it may only shrink). See
   `parity/README.md`.
+- Full check before pushing (GitHub Actions are off): `sh scripts/check-local.sh`
+  on the Mac, `sh scripts/check-linux.sh` for Linux (Kiri machine `clot-linux`;
+  starts and stops it, runs a fresh clone with `HOME=/home/clot`). Run heavy
+  work with `nice -n 19`, one thing at a time.
 
 ## Agent skills
 
