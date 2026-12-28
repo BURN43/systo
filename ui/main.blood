@@ -1,0 +1,527 @@
+/// clot check TUI: run one check or all, watch status/elapsed/output, write JSON + HTML reports.
+namespace checkui
+
+struct Step {
+    kind: StepKind
+    id: str
+    status: Status
+    elapsed_ms: u64
+    exit_code: i64
+    output: str
+}
+
+struct AppState {
+    root: str
+    blood_bin: str
+    steps: Vec<Step>
+    selected: u64
+    running: bool
+    editing: bool
+    filter: str
+    filter_input: tui.TextInputState
+    scenarios: Vec<str>
+    scenario_ix: u64
+    scenario: str
+    last_ids: Vec<u64>
+    status_note: str
+    started_ms: i64
+    elapsed_ms: u64
+}
+
+fn initial_state(ctx: Ctx, scenarios: Vec<str>) -> AppState {
+    let steps = Vec.new<Step>()
+    let c = catalog()
+    for i in 0..c.len() {
+        steps.push(Step { kind: c[i].kind, id: c[i].id.clone(), status: .Pending, elapsed_ms: 0, exit_code: 0, output: "" })
+    }
+    AppState {
+        root: ctx.root.clone(),
+        blood_bin: ctx.blood_bin.clone(),
+        steps,
+        selected: 0,
+        running: false,
+        editing: false,
+        filter: ctx.filter.clone(),
+        filter_input: tui.TextInputState.single_line().with_text(ctx.filter.clone()),
+        scenarios: scenarios.clone(),
+        scenario_ix: 0,
+        scenario: ctx.scenario.clone(),
+        last_ids: Vec.new<u64>(),
+        status_note: "ready",
+        started_ms: 0,
+        elapsed_ms: 0,
+    }
+}
+
+fn ctx_of(s: AppState) -> Ctx {
+    Ctx { root: s.root.clone(), blood_bin: s.blood_bin.clone(), filter: s.filter.clone(), scenario: s.scenario.clone() }
+}
+
+fn selected_ids(s: AppState) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    ids.push(s.selected)
+    ids
+}
+
+fn rerun_ids(s: AppState) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    if s.last_ids.is_empty() {
+        ids.push(s.selected)
+    } else {
+        for i in 0..s.last_ids.len() { ids.push(s.last_ids[i]) }
+    }
+    ids
+}
+
+fn start_run(mut s: AppState, ids: Vec<u64>, jobs: std.sync.Sink<RunJob>) needs { std.sys.Clock } {
+    if s.running {
+        s.status_note = "a run is already in progress"
+        return
+    }
+    if ids.is_empty() { return }
+    let n = ids.len()
+    s.last_ids.clear()
+    for k in 0..n {
+        let ix = ids[k]
+        if ix < s.steps.len() {
+            s.last_ids.push(ix)
+            s.steps[ix].status = .Pending
+            s.steps[ix].elapsed_ms = 0
+            s.steps[ix].exit_code = 0
+            s.steps[ix].output.clear()
+        }
+    }
+    s.running = true
+    s.editing = false
+    s.started_ms = std.time.wall_ns() / 1_000_000i64
+    s.elapsed_ms = 0
+    s.status_note = "running $n step(s)..."
+    let job = RunJob {
+        indices: ids.clone(),
+        ctx: ctx_of(s),
+        started_ms: s.started_ms,
+    }
+    let sent = jobs.send(job)
+    if sent.is_err() {
+        s.running = false
+        s.status_note = "worker unavailable"
+    }
+}
+
+fn cycle_scenario(mut s: AppState) {
+    if s.scenarios.is_empty() {
+        s.status_note = "no parity scenarios found"
+        return
+    }
+    s.scenario_ix = (s.scenario_ix + 1u64) % s.scenarios.len()
+    s.scenario = s.scenarios[s.scenario_ix].clone()
+    s.status_note = "parity scenario: ${s.scenario}"
+}
+
+fn rows_for(s: AppState) -> Vec<ResultRow> {
+    let rows = Vec.new<ResultRow>()
+    for k in 0..s.last_ids.len() {
+        let ix = s.last_ids[k]
+        if ix < s.steps.len() {
+            let st = s.steps[ix]
+            rows.push(ResultRow {
+                id: st.id.clone(),
+                title: step_title(st.kind, s.filter, s.scenario),
+                command: command_text(st.kind, s.blood_bin, s.filter, s.scenario),
+                status: st.status,
+                exit_code: st.exit_code,
+                elapsed_ms: st.elapsed_ms,
+                output: st.output.clone(),
+            })
+        }
+    }
+    rows
+}
+
+fn report_dir(root: str) -> str {
+    std.path.join(std.path.join(root, "ui"), "reports")
+}
+
+/// Writes `ui/reports/last-run.json` and `last-run.html`; returns an error text on failure.
+fn write_report_files(root: str, started_ms: i64, elapsed_ms: u64, rows: Vec<ResultRow>) -> Option<str> needs { std.sys.Fs } {
+    let dir = report_dir(root)
+    let made: Option<bool> = try {
+        std.sys.Fs.make_dir_all(dir)?
+        .Some(true)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    if made is .None { return .Some("could not create ui/reports") }
+    let json_path = std.path.join(dir, "last-run.json")
+    let html_path = std.path.join(dir, "last-run.html")
+    let w1: Option<bool> = try {
+        std.sys.write_text(json_path, report_json(root, started_ms, elapsed_ms, rows))?
+        .Some(true)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    if w1 is .None { return .Some("could not write last-run.json") }
+    let w2: Option<bool> = try {
+        std.sys.write_text(html_path, report_html(root, elapsed_ms, rows))?
+        .Some(true)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    if w2 is .None { return .Some("could not write last-run.html") }
+    .None
+}
+
+fn apply_msg(mut s: AppState, move msg: Msg, jobs: std.sync.Sink<RunJob>) needs { std.sys.Clock, std.sys.Fs } {
+    match move msg {
+        .RunSelected => { start_run(mut s, selected_ids(s), jobs) }
+        .RunAll => { start_run(mut s, all_ids(), jobs) }
+        .EditFilter => {
+            s.editing = true
+            s.filter_input = tui.TextInputState.single_line().with_text(s.filter.clone())
+            s.status_note = "edit test filter: Enter runs blood test -k, Esc cancels"
+        }
+        .CycleScenario => { cycle_scenario(mut s) }
+        .StepStart { ix } => {
+            if ix < s.steps.len() {
+                s.steps[ix].status = .Running
+                s.steps[ix].elapsed_ms = 0
+                s.steps[ix].output.clear()
+            }
+        }
+        .StepOutput { ix, text } => {
+            if ix < s.steps.len() { s.steps[ix].output.push(text) }
+        }
+        .StepTick { ix, elapsed_ms } => {
+            if ix < s.steps.len() { s.steps[ix].elapsed_ms = elapsed_ms }
+        }
+        .StepDone { ix, ok, exit_code, elapsed_ms } => {
+            if ix < s.steps.len() {
+                s.steps[ix].status = if ok { .Pass } else { .Fail }
+                s.steps[ix].exit_code = exit_code
+                s.steps[ix].elapsed_ms = elapsed_ms
+            }
+        }
+        .RunDone { started_ms, elapsed_ms } => {
+            s.running = false
+            s.elapsed_ms = elapsed_ms
+            let rows = rows_for(s)
+            let passed = 0u64
+            let failed = 0u64
+            for r in rows {
+                if r.status == .Pass { passed += 1 }
+                if r.status == .Fail { failed += 1 }
+            }
+            let write_msg = write_report_files(s.root, started_ms, elapsed_ms, rows)
+            if write_msg is .Some(err) {
+                s.status_note = "$passed passed, $failed failed · $err"
+            } else if failed > 0 {
+                s.status_note = "$passed passed, $failed failed · wrote ui/reports/last-run.json + .html"
+            } else {
+                s.status_note = "all $passed passed in ${duration_label(elapsed_ms)} · wrote ui/reports/last-run.json + .html"
+            }
+        }
+    }
+}
+
+fn update(mut s: AppState, move msg: Msg, jobs: std.sync.Sink<RunJob>) -> tui.Action needs { std.sys.Clock, std.sys.Fs } {
+    apply_msg(mut s, move msg, jobs)
+    .Redraw
+}
+
+fn on_key(mut s: AppState, ev: terminal.Event, jobs: std.sync.Sink<RunJob>) -> tui.Action needs { std.sys.Clock, std.sys.Fs } {
+    if s.editing {
+        if tui.matches_chord(tui.chord(terminal.KEY_ESCAPE, 0u8), ev) {
+            s.editing = false
+            s.status_note = "filter edit cancelled"
+            return .Redraw
+        }
+        if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
+            s.filter = s.filter_input.text().clone()
+            s.editing = false
+            let ids = Vec.new<u64>()
+            ids.push(index_of("blood-test-k") ?? 2u64)
+            start_run(mut s, ids, jobs)
+            return .Redraw
+        }
+        if ev is .Key { code, mods, kind, .. } {
+            let _ = s.filter_input.handle_key(tui.KeyEvent { code, mods, kind })
+        }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('q', 0u8), ev) { return .Quit }
+    if tui.matches_chord(tui.chord('a', 0u8), ev) {
+        start_run(mut s, all_ids(), jobs)
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('r', 0u8), ev) {
+        start_run(mut s, rerun_ids(s), jobs)
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('f', 0u8), ev) {
+        apply_msg(mut s, Msg.EditFilter, jobs)
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord('p', 0u8), ev) {
+        cycle_scenario(mut s)
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_UP, 0u8), ev) || tui.matches_chord(tui.chord('k', 0u8), ev) {
+        if s.selected > 0u64 { s.selected -= 1u64 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_DOWN, 0u8), ev) || tui.matches_chord(tui.chord('j', 0u8), ev) {
+        if s.selected + 1u64 < s.steps.len() { s.selected += 1u64 }
+        return .Redraw
+    }
+    if tui.matches_chord(tui.chord(terminal.KEY_ENTER, 0u8), ev) {
+        start_run(mut s, selected_ids(s), jobs)
+        return .Redraw
+    }
+    .None
+}
+
+fn draw_step(mut v: tui.View<Msg>, s: AppState, i: u64) {
+    let st = s.steps[i]
+    let selected = i == s.selected
+    let cursor = if selected { ">" } else { " " }
+    let mark = status_mark(st.status)
+    let title = step_title(st.kind, s.filter, s.scenario)
+    let line = if st.status == .Pending {
+        "${cursor} ${mark} ${title}"
+    } else if st.status == .Running {
+        "${cursor} ${mark} ${title}  ${duration_label(st.elapsed_ms)}"
+    } else {
+        "${cursor} ${mark} ${title}  ${duration_label(st.elapsed_ms)}  exit ${st.exit_code}"
+    }
+    v.text(line, .{ bold: selected, reverse: selected })
+}
+
+fn draw(s: AppState, mut v: tui.View<Msg>) {
+    let screen_h = v.height().to_u64()
+    v.col(tui.Box { padding: .all(1), gap: 0, width: .Fill, height: .Fill }) { mut v =>
+        v.row(tui.Box { gap: 1, width: .Fill }) { mut v =>
+            v.text("clot checks", .{ bold: true })
+            v.text("· ${s.root}", .{ dim: true })
+        }
+        if s.editing {
+            v.text("Test filter (-k): [${s.filter_input.text()}]  Enter = run, Esc = cancel", .{ bold: true, reverse: true })
+        } else {
+            v.row(tui.Box { gap: 1, width: .Fill }) { mut v =>
+                v.button("b-run-sel", "Run selected", Msg.RunSelected)
+                v.button("b-run-all", "Run all", Msg.RunAll)
+                v.button("b-filter", "Test -k", Msg.EditFilter)
+                v.button("b-cycle", "Parity scenario", Msg.CycleScenario)
+            }
+            let shown = if s.filter.is_empty() { "(none)" } else { s.filter }
+            let sc = if s.scenario.is_empty() { "(all)" } else { s.scenario }
+            v.text("Test filter: $shown   ·   scenario: $sc", .{ dim: true })
+        }
+        v.divider()
+        for i in 0..s.steps.len() {
+            draw_step(mut v, s, i)
+        }
+        v.divider()
+        let st = s.steps[s.selected]
+        let out_title = step_title(st.kind, s.filter, s.scenario)
+        let out_header = if st.status == .Pending {
+            "Output · ${out_title}"
+        } else {
+            "Output · ${status_mark(st.status)} ${out_title} · ${duration_label(st.elapsed_ms)}"
+        }
+        v.text(out_header, .{ bold: true })
+        let lines = st.output.lines()
+        let chrome: u64 = s.steps.len() + 11u64
+        let out_h: u64 = if screen_h > chrome { screen_h - chrome } else { 1u64 }
+        let total = lines.len()
+        let off: u64 = if total > out_h { total - out_h } else { 0u64 }
+        v.scroll("output", tui.Scroll { height: .Fill, width: .Fill, offset_y: off.to_u32() }) { mut v =>
+            if total == 0u64 { v.text("(no output yet)", .{ dim: true }) }
+            for k in 0..total {
+                v.text_untrusted(lines[k], .{})
+            }
+        }
+        v.text(s.status_note, .{ dim: true })
+    }
+}
+
+fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+fn find_root() -> str needs { std.sys.Fs, std.sys.FsSys } {
+    let cwd: str = try { std.sys.cwd()? } catch { std.sys.IoError { .. } => "." }
+    if path_exists(std.path.join(cwd, "clot/package.blood")) { return cwd }
+    let up = std.path.join(cwd, "..")
+    if path_exists(std.path.join(up, "clot/package.blood")) { return std.path.normalize(up) }
+    let up2 = std.path.join(up, "..")
+    if path_exists(std.path.join(up2, "clot/package.blood")) { return std.path.normalize(up2) }
+    cwd
+}
+
+fn find_blood() -> str needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.is_empty() {
+        let candidate = std.path.join(std.path.join(std.path.join(home, ".blood"), "bin"), "blood")
+        if path_exists(candidate) { return candidate }
+    }
+    "blood"
+}
+
+fn list_scenarios(root: str) -> Vec<str> needs { std.sys.Fs } {
+    let out = Vec.new<str>()
+    let dir = std.path.join(std.path.join(root, "parity"), "scenarios")
+    let listed: Option<Vec<std.sys.DirEntry>> = try {
+        .Some(std.sys.Fs.list(dir)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    if listed is .Some(entries) {
+        for e in entries {
+            if e.name.ends_with(".json") && e.name.len() > 5u64 {
+                out.push(e.name[0..e.name.len() - 5u64].clone())
+            }
+        }
+        out.sort()
+    }
+    out
+}
+
+fn arg_value(args: Vec<str>, flag: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == flag && i + 1u64 < args.len() { return .Some(args[i + 1u64].clone()) }
+    }
+    .None
+}
+
+fn has_flag(args: Vec<str>, flag: str) -> bool {
+    for i in 0..args.len() {
+        if args[i] == flag { return true }
+    }
+    false
+}
+
+fn out_line(text: str) -> bool needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out(text)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+fn err_line(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+}
+
+fn run_headless(root: str, blood_bin: str, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let filter = arg_value(args, "--filter") ?? ""
+    let scenario = arg_value(args, "--scenario") ?? ""
+    let ctx = Ctx { root: root.clone(), blood_bin: blood_bin.clone(), filter: filter.clone(), scenario: scenario.clone() }
+    let ids = Vec.new<u64>()
+    let only = arg_value(args, "--only")
+    if only is .Some(spec) {
+        for part in spec.split(",") {
+            let name = part.trim()
+            if name.is_empty() { continue }
+            let found = index_of(name)
+            if found is .Some(ix) {
+                ids.push(ix)
+            } else {
+                let _ = err_line("unknown step '$name' (try --help)")
+                return 2u8
+            }
+        }
+    } else if has_flag(args, "--all") || (filter.is_empty() && scenario.is_empty()) {
+        for i in 0..catalog().len() { ids.push(i) }
+    } else if !filter.is_empty() {
+        ids.push(index_of("blood-test-k") ?? 2u64)
+    } else if !scenario.is_empty() {
+        ids.push(index_of("parity-scenario") ?? 8u64)
+    }
+    run_headless_ids(ctx, ids, args)
+}
+
+fn run_headless_ids(ctx: Ctx, ids: Vec<u64>, args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let rows = Vec.new<ResultRow>()
+    let started_ms = std.time.wall_ns() / 1_000_000i64
+    let t0 = std.perf.now_ns()
+    for k in 0..ids.len() {
+        let ix = ids[k]
+        let kind = kind_at(ix)
+        let title = step_title(kind, ctx.filter, ctx.scenario)
+        let cmd = command_text(kind, ctx.blood_bin, ctx.filter, ctx.scenario)
+        let cap = run_capture(kind, ctx)
+        let mark = if cap.ok { "✓" } else { "✗" }
+        let status = if cap.ok { Status.Pass } else { Status.Fail }
+        let _ = out_line("${mark} ${title}  ${duration_label(cap.elapsed_ms)}  exit ${cap.exit_code}\n")
+        if !cap.output.is_empty() && (!cap.ok || has_flag(args, "--verbose")) {
+            let _ = out_line(cap.output)
+            if !cap.output.ends_with("\n") { let _ = out_line("\n") }
+        }
+        rows.push(ResultRow { id: id_of(kind), title, command: cmd, status, exit_code: cap.exit_code, elapsed_ms: cap.elapsed_ms, output: cap.output })
+    }
+    let elapsed_ms = (std.perf.now_ns() - t0) / 1_000_000u64
+    let failed = 0u64
+    let passed = 0u64
+    for r in rows {
+        if r.status == .Pass { passed += 1 } else { failed += 1 }
+    }
+    let report_err = write_report_files(ctx.root, started_ms, elapsed_ms, rows)
+    let _ = out_line("$passed passed, $failed failed in ${duration_label(elapsed_ms)}\n")
+    if report_err is .Some(err) {
+        let _ = err_line("report: $err")
+    } else {
+        let base = report_dir(ctx.root)
+        let _ = out_line("report: ${std.path.join(base, "last-run.json")} + last-run.html\n")
+    }
+    if failed > 0u64 { 1u8 } else { 0u8 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.sys.FsSys, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, terminal.TermWakeSys, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if has_flag(args, "--help") || has_flag(args, "-h") {
+            let _ = out_line("usage: blood run -- [--headless [--all|--only id,id] [--filter TEXT] [--scenario NAME] [--verbose]]\n")
+            return 0u8
+        }
+        let root = find_root()
+        let blood_bin = find_blood()
+        if has_flag(args, "--headless") {
+            return run_headless(root, blood_bin, args)
+        }
+        let filter = arg_value(args, "--filter") ?? ""
+        let scenario = arg_value(args, "--scenario") ?? ""
+        let scenarios = list_scenarios(root)
+        let config = tui.RunConfig { title: "clot checks" }
+        let rt = tui.Runtime.new<Msg>(100u16, 32u16, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+        let wake = terminal.WakeChannel.open()
+        defer terminal.WakeChannel.close(move wake)
+        let inbox = std.sync.Channel.new<Msg>(256u64)
+        let inbox_sink = inbox.sink()
+        let jobs = std.sync.Channel.new<RunJob>(8u64)
+        let jobs_sink = jobs.sink()
+        let waker = wake.waker()
+        let rc = 1u8
+        scope {
+            let worker = fork {
+                worker_run(jobs, inbox_sink, waker)
+            }
+            let ctx = Ctx { root: root.clone(), blood_bin: blood_bin.clone(), filter: filter.clone(), scenario: scenario.clone() }
+            let state = initial_state(ctx, scenarios)
+            let status = tui.run(
+                mut rt, mut state, config, wake, inbox,
+                { mut s, mut v => draw(s, mut v) },
+                { mut s, move msg => update(mut s, move msg, jobs_sink) },
+                { mut s, ev, _ => on_key(mut s, ev, jobs_sink) },
+            )
+            if status == 0 { rc = 0u8 }
+            std.sync.Channel.close(inbox)
+            std.sync.Channel.release(move inbox)
+            std.sync.Sink.release(move jobs_sink)
+            let _ = std.tasks.Task.join(move worker)
+            std.sync.Sink.release(move inbox_sink)
+            std.sync.Channel.release(move jobs)
+        }
+        rc
+    }
+}

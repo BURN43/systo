@@ -1,0 +1,71 @@
+namespace checkui
+
+test "duration_label formats ms, seconds and minutes" {
+    assert duration_label(0u64) == "0ms"
+    assert duration_label(999u64) == "999ms"
+    assert duration_label(1000u64) == "1.0s"
+    assert duration_label(12_345u64) == "12.3s"
+    assert duration_label(60_000u64) == "1m00s"
+    assert duration_label(65_000u64) == "1m05s"
+}
+
+test "catalog order and ids are stable" {
+    let c = catalog()
+    assert c.len() == 9u64
+    assert c[0].id == "blood-check"
+    assert index_of("blood-lint") == .Some(3u64)
+    assert index_of("nope") == .None
+    assert step_title(.BloodTestK, "cache", "") == "blood test -k cache"
+    assert step_title(.ParityScenario, "", "filter") == "parity: filter"
+    assert step_title(.ParityScenario, "", "") == "parity: clot vs baselines (all)"
+}
+
+test "command_for builds nice-wrapped commands and honors filter/scenario" {
+    let all = command_for(.BloodTest, "/b/blood", "", "")
+    assert std.text.join(all, " ") == "nice -n 19 /b/blood test"
+    let k = command_for(.BloodTestK, "blood", "cache", "")
+    assert std.text.join(k, " ") == "nice -n 19 blood test -k cache"
+    let k_empty = command_for(.BloodTestK, "blood", "", "")
+    assert std.text.join(k_empty, " ") == "nice -n 19 blood test"
+    let single = command_for(.ParityScenario, "blood", "", "filter")
+    assert std.text.join(single, " ") == "nice -n 19 node parity/run.ts --runner clot --clot-bin out/clot --baseline filter"
+    let allpar = command_for(.ParityScenario, "blood", "", "")
+    assert std.text.join(allpar, " ").contains("--expected-failures parity/expected-failures.json")
+    let stop = command_for(.ExecStop, "blood", "", "")
+    assert std.text.join(stop, " ") == "nice -n 19 sh clot/exec/stop-check.sh out/clot"
+}
+
+test "report_json and report_html carry the structured rows" {
+    let rows = Vec.new<ResultRow>()
+    rows.push(ResultRow { id: "blood-check", title: "blood check", command: "nice -n 19 blood check", status: .Pass, exit_code: 0, elapsed_ms: 1500, output: "ok\n" })
+    rows.push(ResultRow { id: "blood-test", title: "blood test", command: "nice -n 19 blood test", status: .Fail, exit_code: 1, elapsed_ms: 250, output: "bad <x> \"q\"\n" })
+    let json = report_json("/repo", 1700000000000i64, 1750u64, rows)
+    assert json.contains("\"version\": 1")
+    assert json.contains("\"passed\": 1")
+    assert json.contains("\"failed\": 1")
+    assert json.contains("\"status\": \"fail\"")
+    assert json.contains("\"command\": \"nice -n 19 blood test\"")
+    assert json.contains("bad <x> \\\"q\\\"\\n")
+    let html = report_html("/repo", 1750u64, rows)
+    assert html.contains("1 passed, 1 failed")
+    assert html.contains("bad &lt;x&gt; \"q\"")
+    assert html.contains("class=\"fail\"")
+}
+
+test "draw shows step statuses, elapsed time and the selected output tail" {
+    let state = initial_state(Ctx { root: "/repo", blood_bin: "blood", filter: "", scenario: "" }, Vec.new<str>())
+    state.steps[0].status = .Pass
+    state.steps[0].elapsed_ms = 1500u64
+    state.steps[0].exit_code = 0
+    state.steps[1].status = .Running
+    state.steps[1].elapsed_ms = 2300u64
+    state.steps[1].output = "running test cache\nsecond line\n"
+    state.selected = 1u64
+    let app = tui.TestApp.new<Msg>(100u16, 30u16)
+    app.draw { mut v => draw(state, mut v) }
+    assert app.contains("clot checks")
+    assert app.contains("✓ blood check  1.5s  exit 0")
+    assert app.contains("● blood test  2.3s")
+    assert app.contains("running test cache")
+    assert app.contains("Test filter: (none)")
+}
