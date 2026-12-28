@@ -22,14 +22,14 @@ pub struct TaskParts {
     pub files: Vec<FileHash>,
     /// direct dependencies as (`pkg#task`, their task hash)
     pub deps: Vec<(str, str)>,
-    /// Extension point (T8): hash of `globalDependencies` files and other run-wide settings.
-    /// `""` until filled. `globalEnv`, `globalPassThroughEnv` and the env mode are in `env`.
+    /// run-wide inputs (`global_part`: `globalDependencies` files, root `engines`, root
+    /// dependencies, lockfile state); `globalEnv`, `globalPassThroughEnv` and the env mode
+    /// are in `env`
     pub global: str,
     /// the task's hashed environment (`clot.env.TaskEnv.hash_part`): env mode, `globalEnv`,
     /// `env` and framework variables with their values
     pub env: str,
-    /// Extension point (T8): the package's external dependency closure from the lockfile.
-    /// `""` until filled.
+    /// the package's external dependency closure from the lockfile (`external_deps_part`)
     pub external_deps: str,
 }
 
@@ -116,17 +116,20 @@ pub struct TaskHash {
 }
 
 /// Hashes every task of `g`; `result[i]` belongs to `g.nodes[i]`, and so does `env[i]`, its
-/// environment's hash part (`clot.env.graph`). Each package's files are listed and hashed once.
-/// No-op tasks (no script) are hashed too: their files feed their dependents' hashes, as in
-/// Turborepo.
-pub fn graph(ws: clot.workspace.Workspace, g: clot.graph.TaskGraph, env: Vec<clot.env.TaskEnv>) -> Vec<TaskHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
-    let global = global_part(ws)
+/// environment (`clot.env.graph`), whose `hash_part` is hashed. Each package's files are listed
+/// and hashed once. No-op tasks (no script) are hashed too: their files feed their
+/// dependents' hashes, as in Turborepo.
+pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot.graph.TaskGraph, env: Vec<clot.env.TaskEnv>) -> Vec<TaskHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    let lock = clot.lockfile.load(ws.root, ws.package_manager)?
+    let global = global_part(ws, turbo, lock)?
+    let external: Map<str, str> = Map.new()
     let by_dir: Map<str, Vec<FileHash>> = Map.new()
     let out: Vec<TaskHash> = []
     for i in 0..g.nodes.len() {
         let n = g.nodes[i].clone()
         if !by_dir.contains(n.dir) {
             by_dir.insert(n.dir.clone(), package_files(ws, n.dir)?)
+            external.insert(n.dir.clone(), external_deps_part(lock, n.dir))
         }
         let fs = by_dir.get(n.dir) ?? []
         let deps: Vec<(str, str)> = []
@@ -141,22 +144,122 @@ pub fn graph(ws: clot.workspace.Workspace, g: clot.graph.TaskGraph, env: Vec<clo
             deps,
             global: global.clone(),
             env: env[i].hash_part.clone(),
-            external_deps: external_deps_part(ws, n),
+            external_deps: external.get(n.dir) ?? "",
         })
         out.push(TaskHash { hash: h, files: fs })
     }
     out
 }
 
-/// Extension point (T8): run-wide hash input (`globalDependencies`, ...); the environment
-/// settings are hashed through `clot.env` instead.
-priv fn global_part(_ws: clot.workspace.Workspace) -> str {
-    ""
+/// The run-wide part of every task hash, as Turborepo 2.11 builds it (`globalCacheInputs`):
+/// - the files matched by `globalDependencies` (see `global_files`);
+/// - the root `package.json` `engines` (its other fields don't matter);
+/// - the root package's external dependency closure from the lockfile;
+/// - the files of the workspace packages the root package depends on directly;
+/// - how the lockfile was read: a yarn or bun lockfile by the hash of its bytes (any change
+///   misses every task); without a lockfile, the root `package.json` as a whole, like Turborepo.
+/// Editing the root `turbo.json` changes nothing here: task definitions are hashed per task.
+pub fn global_part(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, lock: clot.lockfile.Lockfile) -> str needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    let h = std.hash.Blake3.new()
+    put(mut h, "clot-global-v1")
+    let fs = global_files(ws.root, turbo.global_dependencies ?? [])?
+    put_count(mut h, fs.len())
+    for f in fs {
+        put(mut h, f.path)
+        put(mut h, f.hash)
+    }
+    let manifest_path = clot.workspace.join_rel(ws.root, "package.json")
+    put(mut h, root_engines(manifest_path)?)
+    put(mut h, lock.path)
+    if lock.parsed {
+        put(mut h, lock.closure_hash(""))
+    } else if lock.path != "" {
+        put(mut h, lock.whole)
+    } else {
+        put(mut h, file(manifest_path, .File)?)
+    }
+    let internal = ws.root_package.deps.clone()
+    internal.sort()
+    put_count(mut h, internal.len())
+    for name in internal {
+        let .Some(p) = ws.package(name) else { continue }
+        put(mut h, name)
+        let pf = package_files(ws, p.dir)?
+        put_count(mut h, pf.len())
+        for f in pf {
+            put(mut h, f.path)
+            put(mut h, f.hash)
+        }
+    }
+    std.enc.hex_32(h.finish())
 }
 
-/// Extension point (T8): the package's external dependencies resolved from the lockfile.
-priv fn external_deps_part(_ws: clot.workspace.Workspace, _n: clot.graph.TaskNode) -> str {
-    ""
+/// The root `package.json` `engines` as JSON, `""` when absent.
+priv fn root_engines(path: str) -> str needs { std.sys.Fs } fails { clot.Error } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read $path: $kind" },
+        std.Malformed { .. } => fail clot.Error { message: "$path: not valid UTF-8" },
+    }
+    let v = std.json.Value.parse(text) catch {
+        std.json.Bad { at, expected, .. } => fail clot.Error { message: "$path:${clot.jsonc.position(text, at)}: invalid JSON: expected $expected" },
+    }
+    let .Some(e) = v.get_view("engines") else { return "" }
+    e.encode()
+}
+
+/// The files matched by `globalDependencies` (relative to the root), hashed and sorted, as
+/// Turborepo selects them: `!` patterns exclude; a pattern naming a directory covers every file
+/// below it; git-ignored and hidden files count; `node_modules` and `.git` never do, and nor
+/// does clot's own `.clot`. A pattern that matches nothing is no error.
+pub fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.sys.Fs } fails { clot.Error } {
+    let out: Vec<FileHash> = []
+    let includes: Vec<str> = []
+    let excludes: Vec<str> = []
+    for p in patterns {
+        let clean = if p.starts_with("./") { p[2..p.len()].clone() } else { p.clone() }
+        if clean.starts_with("!") {
+            excludes.push(trim_dir(clean[1..clean.len()].clone()))
+        } else {
+            includes.push(trim_dir(clean))
+        }
+    }
+    if includes.is_empty() { return out }
+    let opts = walk.Options.new([root.clone()])
+    opts.hidden = true
+    opts.no_ignore = true
+    opts.excludes = [walk.Glob.parse("node_modules"), walk.Glob.parse(".clot")]
+    let w = walk.Walk.new(opts)
+    loop {
+        let .Some(e) = w.next() else { break }
+        if e.kind == std.sys.FileKind.Dir { continue }
+        if !matches_any(includes, e.rel) || matches_any(excludes, e.rel) { continue }
+        out.push(FileHash { path: e.rel.clone(), hash: file(e.path, e.kind)? })
+    }
+    let errors = w.all_errors()
+    if !errors.is_empty() {
+        fail clot.Error { message: "cannot list the globalDependencies files in $root: ${errors[0]}" }
+    }
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
+priv fn trim_dir(p: str) -> str {
+    if p.ends_with("/") { p[0..p.len() - 1].clone() } else { p.clone() }
+}
+
+/// `rel` matches one of `globs` itself or lies below a directory one of them matches.
+priv fn matches_any(globs: Vec<str>, rel: str) -> bool {
+    for g in globs {
+        if walk.glob_at_bytes(g, std.bytes.of_str(rel), .Sensitive) { return true }
+        if walk.glob_at_bytes("$g/**", std.bytes.of_str(rel), .Sensitive) { return true }
+    }
+    false
+}
+
+/// The package's external dependencies: the hash of its closure in the lockfile. `""` when the
+/// lockfile isn't parsed (yarn, bun, none): then the lockfile is part of `global_part`.
+priv fn external_deps_part(lock: clot.lockfile.Lockfile, dir: str) -> str {
+    if lock.parsed { lock.closure_hash(dir) } else { "" }
 }
 
 /// The default input files of the package in `dir` (relative to the root), hashed, always with

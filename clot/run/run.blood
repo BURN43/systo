@@ -50,7 +50,7 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         exit_code: 0,
     }
     let envs = clot.env.graph(ws, g, clot.env.current()?, clot.env.settings(turbo, opts.env_mode, opts.framework_inference)?)?
-    let hashes = clot.hash.graph(ws, g, envs)?
+    let hashes = clot.hash.graph(ws, turbo, g, envs)?
     let facts = task_facts(g, hashes, opts)
     if opts.dry == clot.cli.DryMode.Json {
         say(clot.summary.encode(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
