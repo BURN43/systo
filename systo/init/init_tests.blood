@@ -836,8 +836,7 @@ test "init orders package tasks after a non-recursive root build script (vue sha
         let t = std.test.TempDir.with_prefix("systo-init-rootfirst")?
         let root = t.path()
         let r = try {
-            put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"pnpm@10.4.1\", \"scripts\": { \"build\": \"mkdir -p packages/playground/dist && echo built > packages/playground/dist/built.txt\" } }")?
-            put("$root/pnpm-workspace.yaml", "packages:\n  - \"packages/*\"\n")?
+            put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"npm@11.0.0\", \"workspaces\": [\"packages/*\"], \"scripts\": { \"build\": \"mkdir -p packages/playground/dist && echo built > packages/playground/dist/built.txt\" } }")?
             put("$root/packages/playground/package.json", "{ \"name\": \"playground\", \"private\": true, \"scripts\": { \"build\": \"test -f dist/built.txt\" } }")?
             put("$root/packages/playground/src/main.ts", "export const x = 1;\n")?
         }

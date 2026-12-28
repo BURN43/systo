@@ -45,6 +45,8 @@ uploads everything as workflow artifacts (`release`, `npm-stage`,
    packages and then `systo`. A version with a prerelease suffix
    (`v0.1.0-beta.1`) is marked `--prerelease` on GitHub and published to the
    npm `beta` dist-tag, so `latest` stays free for the first stable release.
+   If `secrets.NPM_TOKEN` is empty, the npm publish step is skipped with a
+   notice; the GitHub release still ships.
 
 ## Homebrew formula and tap
 
@@ -135,9 +137,10 @@ for public repositories, so the repository has to be public first.
 - [ ] **(owner)** Approve the `release` environment deployment (this is the
       publish gate).
 - [ ] After publish: check the GitHub release has 3 binaries, the macOS
-      DMG + `SHA256SUMS`, the four npm packages are on npm, and
+      DMG + `SHA256SUMS`, the four npm packages are on npm under the `beta`
+      dist-tag, and
       `curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh`
-      plus `npm install -D systo` work on a clean machine.
+      plus `npm install -D systo@beta` work on a clean machine.
 - [ ] **(owner)** Create `BURN43/homebrew-tap`, add the rendered
       `Formula/systo.rb` (`sh packaging/homebrew/render.sh vX.Y.Z > Formula/systo.rb`),
       push, and check `brew install BURN43/tap/systo`.

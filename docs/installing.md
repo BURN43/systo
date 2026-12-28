@@ -39,23 +39,23 @@ those systems use the `systo` command line.
 ## npm (JavaScript projects)
 
 ```sh
-npm install --save-dev systo
+npm install --save-dev systo@beta
 npx systo build
 ```
 
-The package is `systo`; the command is `systo`. It needs no install
-scripts and no network access beyond the registry. See
+The package is `systo`; the command is `systo`. The beta is the `beta`
+dist-tag, so use `systo@beta` until the first stable release. It needs no
+install scripts and no network access beyond the registry. See
 [npm/systo/README.md](../npm/systo/README.md).
 
 ## Homebrew (macOS and Linux)
 
 ```sh
-brew tap BURN43/tap
-brew install systo
+brew install BURN43/tap/systo
 ```
 
-The formula lives in the tag repository `BURN43/homebrew-tap` (not created
-yet). It is generated from the release's `SHA256SUMS`; Homebrew accepts
+The formula lives in the tag repository `BURN43/homebrew-tap`, which will
+exist at release. It is generated from the release's `SHA256SUMS`; Homebrew accepts
 `systo-macos-arm64`, `systo-linux-x64` and `systo-linux-arm64` and runs on
 macOS arm64 and Linux. Intel Macs have no prebuilt binary.
 
@@ -86,5 +86,5 @@ chmod +x systo-linux-x64 && mv systo-linux-x64 ~/.local/bin/systo
 
 On macOS, a binary downloaded with a browser gets a quarantine flag and
 Gatekeeper refuses it (the binary is ad-hoc signed, not notarized). Remove the
-flag with `xattr -d com.apple.quarantine systo-macos-arm64`. npm and
+flag with `xattr -d com.apple.quarantine systo-macos-arm64`. Homebrew and
 `install.sh` (curl) don't set the flag.
