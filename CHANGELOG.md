@@ -33,6 +33,13 @@ pre-release.
 
 ### Fixed
 
+- **Global hash matches Turborepo's root internal dependency folding.**
+  Workspace packages reached from the root through `dependencies`,
+  `devDependencies` and `optionalDependencies` (not `peerDependencies`) are
+  hashed like Turborepo 2.11.17: merged by package-relative path in directory
+  order, so identical relative paths shadow earlier packages. Editing a shared
+  package's `diagnostics.ts` no longer invalidates every task (nuxt: 1 task,
+  matching turbo). Parity scenario `root-shadow`.
 - **`systo init` package overrides keep the generic task definition.** A
   `pkg#build` entry replaces `build` in Turborepo, so emitted overrides now
   repeat `dependsOn` (and any other generic fields); previously they dropped

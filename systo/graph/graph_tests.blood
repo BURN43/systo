@@ -5,14 +5,14 @@ priv fn pkg(name: str, scripts: Vec<str>, deps: Vec<str>) -> systo.workspace.Pac
     for s in scripts {
         m.insert(s.clone(), "echo $s")
     }
-    systo.workspace.Package { name: name.clone(), dir: "packages/$name", scripts: m, deps: deps.clone(), external_deps: [] }
+    systo.workspace.Package { name: name.clone(), dir: "packages/$name", scripts: m, deps: deps.clone(), closure_deps: deps.clone(), external_deps: [] }
 }
 
 priv fn ws(packages: Vec<systo.workspace.Package>) -> systo.workspace.Workspace {
     systo.workspace.Workspace {
         root: "/r",
         package_manager: .Pnpm,
-        root_package: systo.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [], external_deps: [] },
+        root_package: systo.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [], closure_deps: [], external_deps: [] },
         packages: packages.clone(),
     }
 }

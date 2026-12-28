@@ -1,0 +1,12 @@
+{
+  "description": "Turbo 2.11.17 merges files of the root package's internal dependency closure by relative path: a shadowed path does not invalidate every task, the later package's path does",
+  "fixture": "root-shadow",
+  "steps": [
+    { "run": ["build"] },
+    { "run": ["build"] },
+    { "write": "packages/a/src/same.ts", "content": "export const a = 2;\n" },
+    { "run": ["build"], "note": "shadowed relative path: only a misses" },
+    { "write": "packages/b/src/same.ts", "content": "export const b = 2;\n" },
+    { "run": ["build"], "note": "winning relative path: all miss" }
+  ]
+}

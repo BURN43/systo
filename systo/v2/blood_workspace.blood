@@ -68,7 +68,7 @@ pub fn load_workspace(root: str, cfg: Config) -> (systo.workspace.Workspace, Vec
         if find_pkg(packages, b.name) is .Some(_) {
             fail systo.Error { message: "package \"${b.name}\" is both a JS workspace package and a Blood package" }
         }
-        packages.push(systo.workspace.Package { name: b.name.clone(), dir: b.dir.clone(), scripts: Map.new(), deps: [], external_deps: [] })
+        packages.push(systo.workspace.Package { name: b.name.clone(), dir: b.dir.clone(), scripts: Map.new(), deps: [], closure_deps: [], external_deps: [] })
     }
     // packages declared only in systo.toml
     for key in cfg.packages.keys_view() {
@@ -92,7 +92,7 @@ pub fn load_workspace(root: str, cfg: Config) -> (systo.workspace.Workspace, Vec
             }
             continue
         }
-        packages.push(systo.workspace.Package { name: k.clone(), dir: d, scripts: Map.new(), deps: [], external_deps: [] })
+        packages.push(systo.workspace.Package { name: k.clone(), dir: d, scripts: Map.new(), deps: [], closure_deps: [], external_deps: [] })
     }
     // explicit dependencies from systo.toml
     let names: Set<str> = Set.new()
@@ -117,7 +117,7 @@ pub fn load_workspace(root: str, cfg: Config) -> (systo.workspace.Workspace, Vec
     let ws = systo.workspace.Workspace {
         root: root.clone(),
         package_manager: pm,
-        root_package: systo.workspace.Package { name: systo.workspace.ROOT_NAME, dir: "", scripts: root_scripts, deps: [], external_deps: [] },
+        root_package: systo.workspace.Package { name: systo.workspace.ROOT_NAME, dir: "", scripts: root_scripts, deps: [], closure_deps: [], external_deps: [] },
         packages,
     }
     (ws, blood)

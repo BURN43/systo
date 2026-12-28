@@ -21,6 +21,9 @@ pub struct Package {
     pub dir: str,
     pub scripts: Map<str, str>,
     pub deps: Vec<str>,
+    /// Internal deps from `dependencies`/`devDependencies`/`optionalDependencies` (no peers),
+    /// which Turborepo's root-package global hash follows.
+    pub closure_deps: Vec<str>,
     /// External dependency names (workspace packages left out), for framework inference.
     pub external_deps: Vec<str>,
 }
@@ -91,6 +94,7 @@ priv fn load_impl(root: str, force_single: bool) -> Workspace needs { std.sys.Fs
                 dir: "",
                 scripts: root_manifest.scripts.clone(),
                 deps: [],
+                closure_deps: [],
                 external_deps: ext,
             },
             packages: [],
@@ -118,18 +122,21 @@ priv fn load_impl(root: str, force_single: bool) -> Workspace needs { std.sys.Fs
     for i in 0..members.len() {
         let me = members[i].clone()
         let deps = internal_deps(manifests[i], me, members, link)
+        let closure = closure_deps(manifests[i], me, members, link)
         let external = external_dep_names(manifests[i], deps)
         packages.push(Package {
             name: me.name.clone(),
             dir: me.dir.clone(),
             scripts: manifests[i].scripts.clone(),
             deps,
+            closure_deps: closure,
             external_deps: external,
         })
     }
     packages.sort_by { a, b => a.name.cmp(b.name) }
     let root_member = Member { name: ROOT_NAME, dir: "", version: root_manifest.version.clone() }
     let root_deps = internal_deps(root_manifest, root_member, members, link)
+    let root_closure = closure_deps(root_manifest, root_member, members, link)
     let root_external = external_dep_names(root_manifest, root_deps)
     Workspace {
         root: root.clone(),
@@ -139,6 +146,7 @@ priv fn load_impl(root: str, force_single: bool) -> Workspace needs { std.sys.Fs
             dir: "",
             scripts: root_manifest.scripts.clone(),
             deps: root_deps,
+            closure_deps: root_closure,
             external_deps: root_external,
         },
         packages,
@@ -159,6 +167,23 @@ priv fn internal_deps(m: Manifest, me: Member, members: Vec<Member>, link: bool)
     let found: Set<str> = Set.new()
     for pair in m.dependencies {
         let (name, spec) = pair
+        if resolve_dependency(name, spec, me.dir, members, link) is .Some(target) {
+            if target != me.name { found.insert(target) }
+        }
+    }
+    let out: Vec<str> = []
+    for n in found.items_view() { out.push(n.clone()) }
+    out.sort()
+    out
+}
+
+/// Like `internal_deps`, but without `peerDependencies`: Turborepo's root global hash
+/// follows only dependencies, devDependencies and optionalDependencies.
+priv fn closure_deps(m: Manifest, me: Member, members: Vec<Member>, link: bool) -> Vec<str> {
+    let found: Set<str> = Set.new()
+    for pair in m.dependencies {
+        let (name, spec) = pair
+        if !m.framework_deps.contains(name) { continue }
         if resolve_dependency(name, spec, me.dir, members, link) is .Some(target) {
             if target != me.name { found.insert(target) }
         }

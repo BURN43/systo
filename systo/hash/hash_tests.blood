@@ -362,6 +362,58 @@ snapshots: {}
     }
 }
 
+test "global hash ignores peerDependencies of the root and its internal packages" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("systo-global-peers")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/package.json", "{ \"name\": \"root\", \"packageManager\": \"pnpm@10.4.1\", \"devDependencies\": { \"a\": \"workspace:*\" } }")?
+            write_file("$root/pnpm-workspace.yaml", "packages:\n  - packages/*\n")?
+            write_file("$root/packages/a/package.json", "{ \"name\": \"a\", \"dependencies\": { \"b\": \"workspace:*\" }, \"peerDependencies\": { \"c\": \"workspace:*\" } }")?
+            write_file("$root/packages/a/src/a.ts", "a")?
+            write_file("$root/packages/b/package.json", "{ \"name\": \"b\" }")?
+            write_file("$root/packages/b/src/b.ts", "b")?
+            write_file("$root/packages/c/package.json", "{ \"name\": \"c\" }")?
+            write_file("$root/packages/c/src/c.ts", "c")?
+            let base = global_of(root, [])?
+            write_file("$root/packages/c/src/c.ts", "c2")?
+            let peer = global_of(root, [])?
+            write_file("$root/packages/b/src/b.ts", "b2")?
+            let dep = global_of(root, [])?
+            (base, peer, dep)
+        }
+        t.close()?
+        let (base, peer, dep) = r?
+        assert peer == base
+        assert dep != base
+    }
+}
+
+test "global hash merges root internal dependency files by relative path like turbo 2.11.17" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("systo-global-shadow")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/package.json", "{ \"name\": \"root\", \"packageManager\": \"pnpm@10.4.1\", \"dependencies\": { \"a\": \"workspace:*\", \"b\": \"workspace:*\" } }")?
+            write_file("$root/pnpm-workspace.yaml", "packages:\n  - packages/*\n")?
+            write_file("$root/packages/a/package.json", "{ \"name\": \"a\" }")?
+            write_file("$root/packages/a/src/same.ts", "a")?
+            write_file("$root/packages/b/package.json", "{ \"name\": \"b\" }")?
+            write_file("$root/packages/b/src/same.ts", "b")?
+            let base = global_of(root, [])?
+            write_file("$root/packages/a/src/same.ts", "a2")?
+            let shadowed = global_of(root, [])?
+            write_file("$root/packages/b/src/same.ts", "b2")?
+            let winner = global_of(root, [])?
+            (base, shadowed, winner)
+        }
+        t.close()?
+        let (base, shadowed, winner) = r?
+        assert shadowed == base
+        assert winner != base
+    }
+}
+
 test "global hash: globalDependencies files, root engines, root dependencies and the lockfile" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("systo-global")?

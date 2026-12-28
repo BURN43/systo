@@ -84,7 +84,7 @@ test "git ranges parse like Turborepo" {
 }
 
 priv fn pkg(name: str, dir: str, deps: Vec<str>) -> systo.workspace.Package {
-    systo.workspace.Package { name: name.clone(), dir: dir.clone(), scripts: Map.new(), deps: deps.clone(), external_deps: [] }
+    systo.workspace.Package { name: name.clone(), dir: dir.clone(), scripts: Map.new(), deps: deps.clone(), closure_deps: deps.clone(), external_deps: [] }
 }
 
 /// The parity fixture's shape: web -> lib-ui -> lib-core <- docs.
@@ -92,7 +92,7 @@ priv fn basic() -> systo.workspace.Workspace {
     systo.workspace.Workspace {
         root: "/r",
         package_manager: .Pnpm,
-        root_package: systo.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [], external_deps: [] },
+        root_package: systo.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [], closure_deps: [], external_deps: [] },
         packages: [
             pkg("docs", "apps/docs", ["lib-core"]),
             pkg("lib-core", "packages/lib-core", []),
@@ -243,7 +243,7 @@ priv fn repo_ws(root: str) -> systo.workspace.Workspace {
     systo.workspace.Workspace {
         root: root.clone(),
         package_manager: .Pnpm,
-        root_package: systo.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [], external_deps: [] },
+        root_package: systo.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [], closure_deps: [], external_deps: [] },
         packages: [
             pkg("docs", "apps/docs", ["lib-core"]),
             pkg("lib-core", "packages/lib-core", []),

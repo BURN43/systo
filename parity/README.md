@@ -136,6 +136,7 @@ covered too, through `dry` steps.
 | `package-extends` | `apps/docs/turbo.json` with `extends: ["//"]` replaces `outputs` and `env`; editing it misses |
 | `lockfile-change` | moving `web`'s external dependency in `pnpm-lock.yaml` misses only `web`; a whitespace-only lockfile edit misses nothing |
 | `global-deps` | editing a `globalDependencies` file misses all; another root file misses none; a root `turbo.json` edit that doesn't change the task definitions misses none |
+| `root-shadow` | root internal dependency files are folded by package-relative path like turbo 2.11.17: a shadowed path misses only its task, the winner misses all |
 | `outputs-env-options` | negated output `!dist/tmp/**` is not restored; `passThroughEnv` reaches the script but is not hashed; `--force` executes and reports misses; `globalEnv` change misses all |
 | `inputs-options` | `inputs: ["$TURBO_DEFAULT$", "!**/*.md"]`; a `lib#gen` dependency in `dependsOn`; `cache: false` misses every time |
 | `failing-task` | a failed task is not cached; without `--continue` its dependents don't run (and aren't reported); with `--continue` they do |
