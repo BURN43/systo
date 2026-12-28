@@ -88,6 +88,9 @@ jobs:
           fi
           [ "$got" = "$BLOOD_INSTALL_SHA256" ] || { echo "::error::blood install.sh sha256 mismatch: $got"; exit 1; }
           BLOOD_VERSION="$(cat .blood-version)" sh /tmp/blood-install.sh
+          # Fetch the pinned Blood packages (package.lock) for the repo and the app.
+          "$HOME/.blood/bin/blood" pkg fetch
+          (cd ui && "$HOME/.blood/bin/blood" pkg fetch)
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
       - name: Install musl and clang
         if: runner.os == 'Linux'
