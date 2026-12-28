@@ -38,6 +38,17 @@ pub enum Msg {
     RealOutput { which: u8, text: str }
     RealDone { which: u8, ok: bool, exit_code: i64, ms: u64, stopped: bool }
     RealFinished { stopped: bool }
+    MeasureStart
+    MeasureConfirm
+    MeasureCancel
+    MeasureAgain
+    MeasureStep { which: u8, ok: bool, ms: u64 }
+    MeasureDone { baseline: ToolRun, cold: ToolRun, warm: ToolRun, config_json: str, config_path: str, failed_stage: str, stopped: bool }
+    SaveConfigRequest
+    SaveConfigConfirm
+    SaveConfigCancel
+    CopyConfig
+    CopyDepInstall
 }
 
 /// Result of one captured dry-run command.

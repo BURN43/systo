@@ -72,6 +72,24 @@ tabular numbers. The product name comes from one constant, `APP_NAME` in `compar
 The last local folder is remembered in `<temp>/systo-compare/last-path.txt` and reopened on
 next start only if it still exists; a stale path is ignored. Opening a repo never runs it.
 
+### Repos without a task runner
+
+When the chosen folder is a JS workspace (pnpm/npm/yarn/bun) without `turbo.json`
+or `systo.toml`, the screen shows the repo header, "No task runner found. systo can
+set one up for this repo.", the detected baseline build command (root package.json
+script, else `<pm> -r run <task>` for pnpm/yarn/bun or `npm run <task> --workspaces
+--if-present`), and **Measure**. Missing `node_modules` shows "Install dependencies
+first: <pm> install" with **Copy**; installs are never run. **Measure** opens a
+consent panel listing the three runs (today’s build, systo first run, systo cached
+run) with build outputs written in the repo like any normal build and config/cache
+in a temp folder. After consent the worker runs: snapshot before → today’s build →
+snapshot after → `systo init --print --before --after` → temp config →
+`systo run <task> --config <temp> --cache-dir <temp>` cold and then warm. A failed
+baseline stops the sequence and shows the error plus Details. Stop aborts the
+process group. The result shows today/systo/cached times, three bars, an honest
+verdict and **Save config** (writes `turbo.json` only after a confirm sheet, never
+overwrites), **Copy config**, **Details** and **Measure again**.
+
 ### Demo states and screenshots
 
 ```sh
@@ -79,8 +97,10 @@ next start only if it still exists; a stale path is ignored. Opening a repo neve
 ```
 
 `<state>` is one of `empty`, `repo`, `turbo-missing`, `running`, `result-faster`,
-`result-slower`, `mismatch`, `error`; seeded data only, no binary lookup and no process.
-`result-faster-mid`, `result-details` and `consent` are extra screenshot states.
+`result-slower`, `mismatch`, `error`, `no-runner`, `no-deps`, `measuring`,
+`measure-result`, `measure-failed`, `save-config-confirm`; seeded data only, no binary
+lookup and no process. `result-faster-mid`, `result-details`, `consent`,
+`measure-consent` and `measure-details` are extra screenshot states.
 
 ### Motion
 

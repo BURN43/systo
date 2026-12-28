@@ -122,6 +122,29 @@ fn on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> n
             let _ = apply_compare(mut s, Msg.ConfirmReal)
             if !s.compare.busy.is_empty() { let _ = cmds.after(std.time.millis(50), Msg.Poll) }
         },
+        .MeasureConfirm => {
+            let _ = press_start(mut s, mut cmds)
+            let _ = apply_compare(mut s, Msg.MeasureConfirm)
+            if !s.compare.busy.is_empty() { let _ = cmds.after(std.time.millis(50), Msg.Poll) }
+        },
+        .MeasureAgain => {
+            let _ = press_start(mut s, mut cmds)
+            let _ = apply_compare(mut s, Msg.MeasureAgain)
+            if !s.compare.busy.is_empty() { let _ = cmds.after(std.time.millis(50), Msg.Poll) }
+        },
+        .CopyDepInstall => {
+            let text = s.compare.install_cmd.clone()
+            let ok = !text.is_empty() && copy_text(text)
+            return copy_feedback(mut s, ok, "depinstall", move cmds)
+        },
+        .CopyConfig => {
+            let text = match s.compare.measure_result {
+                .Some(m) => m.config_json.clone(),
+                .None => "",
+            }
+            let ok = !text.is_empty() && copy_text(text)
+            return copy_feedback(mut s, ok, "config", move cmds)
+        },
         .PressEnd => { s.compare.press_primary = false },
         .AnimStep { n } => {
             let _ = apply_compare(mut s, .AnimStep { n })
