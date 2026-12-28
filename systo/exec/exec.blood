@@ -310,6 +310,8 @@ priv fn run_one(node: systo.graph.TaskNode, opts: Options, env: Option<Vec<str>>
     if outcome == Outcome.Succeeded && write && plan is .Some(p) {
         if inputs_changed(p) {
             say_err(lock, "systo: ${node.id}: inputs changed while the task ran; not storing in the cache")
+        } else if !p.outputs.is_empty() && count_outputs(p) == 0u64 {
+            say_err(lock, "systo: ${node.id} declared outputs but produced none; not caching")
         } else {
             let pruned: u64 = if p.force && systo.cache.has(p) { 1 } else { 0 }
             let r = try systo.cache.store(p, log.into_vec())
