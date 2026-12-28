@@ -138,6 +138,16 @@ jobs:
           name: clot-${{ matrix.target }}
           path: dist/clot-${{ matrix.target }}
           if-no-files-found: error
+      - name: Build macOS app and DMG
+        if: runner.os == 'macOS'
+        run: sh scripts/build-macos-app.sh "${{ needs.plan.outputs.version }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: runner.os == 'macOS'
+        with:
+          # Not named clot-*: the package job's pattern download must only pull binaries.
+          name: macos-app-dmg
+          path: dist/clot-compare-*-macos-arm64.dmg
+          if-no-files-found: error
 
   package:
     needs: [plan, build]
@@ -148,11 +158,14 @@ jobs:
         with: { node-version: 24 }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { pattern: clot-*, path: release, merge-multiple: true }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: macos-app-dmg, path: release }
       - name: Checksums
         working-directory: release
         run: |
           ls -l
-          [ "$(ls clot-* | wc -l)" -eq 3 ] || { echo "::error::expected 3 binaries"; exit 1; }
+          [ "$(ls clot-* | grep -v '\.dmg$' | wc -l)" -eq 3 ] || { echo "::error::expected 3 binaries"; exit 1; }
+          ls clot-compare-*-macos-arm64.dmg >/dev/null || { echo "::error::expected the macOS DMG"; exit 1; }
           sha256sum clot-* > SHA256SUMS
           cat SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"
           cp ../LICENSE ../THIRD-PARTY-NOTICES.md .

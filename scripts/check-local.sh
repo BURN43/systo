@@ -114,6 +114,11 @@ else
 fi
 step "install.sh tests" sh test/install.test.sh
 step "homebrew formula tests" sh packaging/homebrew/test.sh
+if [ "$(uname -s)" = Darwin ]; then
+  step "macos app bundle tests" sh packaging/macos/test.sh
+else
+  skip "macos app bundle tests" "not macOS"
+fi
 step "npm staging tests" node --test npm/test/stage.test.mjs
 step "npm e2e (npx clot --version)" sh npm/test/e2e.sh out/clot --version
 

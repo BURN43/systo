@@ -40,6 +40,15 @@ npm install --save-dev clot-run
 npx clot build
 ```
 
+### clot Compare (macOS app, beta)
+
+A native app that compares clot with Turborepo on a monorepo (macOS arm64,
+14.4+, needs `npm i -g turbo`). Download `clot-compare-<version>-macos-arm64.dmg`
+and `SHA256SUMS` from the [release page](https://github.com/BURN43/clot/releases),
+verify with `shasum -a 256 -c --ignore-missing SHA256SUMS`, drag **clot Compare**
+to Applications, and on first open right-click → **Open** (ad-hoc signed, not
+notarized). Windows and Linux app builds: later.
+
 See [docs/installing.md](docs/installing.md) for options, manual installs and
 platform details. No release has been tagged yet; the commands above work from
 the first `v*` release.
