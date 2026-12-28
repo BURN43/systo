@@ -302,7 +302,7 @@ priv fn global_part_cached(ws: clot.workspace.Workspace, turbo: clot.config.Turb
     while !todo.is_empty() {
         let name = todo.pop() ?? ""
         if !closure.insert(name.clone()) { continue }
-        let .Some(p) = ws.package(name) else { continue }
+        let .Some(p) = ws.package_view(name) else { continue }
         for d in p.deps {
             if !closure.contains(d) { todo.push(d.clone()) }
         }
@@ -312,7 +312,7 @@ priv fn global_part_cached(ws: clot.workspace.Workspace, turbo: clot.config.Turb
     internal.sort()
     put_count(mut h, internal.len())
     for name in internal {
-        let .Some(p) = ws.package(name) else { continue }
+        let .Some(p) = ws.package_view(name) else { continue }
         put(mut h, name)
         let pf = package_files_cached(ws, p.dir, mut cache, mut icache)?
         put_count(mut h, pf.len())
@@ -494,10 +494,6 @@ priv fn kind_on_disk_hash(path: str) -> Option<std.sys.FileKind> needs { std.sys
         },
     }
     .Some(st.kind)
-}
-
-priv fn trim_dir(p: str) -> str {
-    if p.ends_with("/") { p[0..p.len() - 1].clone() } else { p.clone() }
 }
 
 /// `rel` matches one of `globs` itself or lies below a directory one of them matches.

@@ -181,7 +181,7 @@ pub fn Lockfile.closure_hash(l: Lockfile, dir: str) -> str {
     let h = std.hash.Blake3.new()
     for id in l.closure(dir) {
         let detail = if l.nodes.get_view(id) is .Some(n) { n.detail.clone() } else { "$id (not in the lockfile)" }
-        h.update(std.bytes.of_str(detail))
+        h.update(detail)
         h.update([0x0a])
     }
     std.enc.hex_32(h.finish())
@@ -300,7 +300,7 @@ priv fn whole(root: str, names: Vec<str>) -> Lockfile needs { std.sys.Fs } fails
 /// A lockfile known only by the hash of its text.
 priv fn whole_text(text: str, path: str) -> Lockfile {
     let h = std.hash.Blake3.new()
-    h.update(std.bytes.of_str(text))
+    h.update(text)
     Lockfile { path: path.clone(), parsed: false, whole: std.enc.hex_32(h.finish()), roots: Map.new(), nodes: Map.new() }
 }
 

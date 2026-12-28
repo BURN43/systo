@@ -104,13 +104,8 @@ pub fn list_cached(root: str, dir: str, skip: Vec<str>, mut cache: Cache) -> Vec
 }
 
 /// The tracked files under `dir` that a sparse checkout left out of the worktree, relative to
-/// `dir`, to be hashed from the index. Empty outside a git repository.
-priv fn sparse(dir: str) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
-    let cache = Cache.new()
-    sparse_cached(dir, mut cache)?
-}
-
-/// `sparse`, reusing the git index read of this run.
+/// `dir`, to be hashed from the index. Empty outside a git repository; the git index read is
+/// shared through `cache`.
 pub fn sparse_cached(dir: str, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
     let key = std.path.normalize(dir)
     if cache.sparse_cache.lookup(key) is .Some(entries) { return entries.clone() }
@@ -289,7 +284,7 @@ priv fn ensure_index(mut cache: Cache, dir: str) -> bool needs { std.sys.Fs } fa
             let sparse = e.skip_worktree()
             let oid = ""
             if sparse {
-                let .Some(at) = ix.find(std.bytes.of_str(path)) else {
+                let .Some(at) = ix.find(path) else {
                     fail clot.Error { message: "cannot read the git index for $dir: no entry for $path" }
                 }
                 let .Some(id) = ix.entry_oid(at) else {
@@ -326,15 +321,6 @@ priv fn ensure_index(mut cache: Cache, dir: str) -> bool needs { std.sys.Fs } fa
     }
     cache.indexes.insert(key, out)
     true
-}
-
-/// The index entries under `dir`, those of checked-out submodules included; `.None` outside a
-/// git repository.
-priv fn index_cached(mut cache: Cache, dir: str) -> Option<Vec<Tracked>> needs { std.sys.Fs } fails { clot.Error } {
-    if !ensure_index(mut cache, dir)? { return .None }
-    let key = std.path.normalize(dir)
-    let .Some(entries) = cache.indexes.get_view(key) else { return .None }
-    .Some(entries.to_owned())
 }
 
 /// What `path` is, without following a symlink; `.None` when it doesn't exist.
