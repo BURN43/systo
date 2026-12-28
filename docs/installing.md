@@ -88,3 +88,24 @@ On macOS, a binary downloaded with a browser gets a quarantine flag and
 Gatekeeper refuses it (the binary is ad-hoc signed, not notarized). Remove the
 flag with `xattr -d com.apple.quarantine systo-macos-arm64`. Homebrew and
 `install.sh` (curl) don't set the flag.
+
+## Sharing the cache in CI
+
+systo has no remote cache (yet). In CI, keep the local cache between runs with
+your CI's cache step, so unchanged packages come from cache on every pipeline.
+GitHub Actions:
+
+```yaml
+- uses: actions/cache@v4
+  with:
+    path: .systo/cache
+    key: systo-${{ runner.os }}-${{ github.sha }}
+    restore-keys: systo-${{ runner.os }}-
+- run: |
+    curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh
+    echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+- run: systo run build test lint
+```
+
+Each run restores the newest cache from earlier runs, then saves its own. A
+cache entry is only reused when all task inputs match, as locally.
