@@ -5,6 +5,9 @@ namespace clot.watch
 /// SIGTERM. Every cycle rehashes and uses the cache, so untouched dependency tasks hit.
 /// Answers the last run's exit status, or 130/143/129/131 when a signal ended watch mode.
 pub fn watch_loop(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env, std.os.Libc } fails { clot.Error } {
+    if clot.v2.detect(cwd)? is .V2(_) {
+        fail clot.Error { message: "watch mode is not supported for clot.toml or Blood workspaces yet" }
+    }
     let sig = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup, std.sys.Signal.Quit]) catch {
         std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot watch for Ctrl-C: $kind" },
     }

@@ -256,7 +256,7 @@ test "--dry=text prints the tasks without running them" {
 }
 
 @timeout(ms: 120000)
-test "--filter scopes the run; a git range filter is refused as not supported yet" {
+test "--filter scopes the run; a git range filter outside a repository is an error" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
@@ -272,7 +272,7 @@ test "--filter scopes the run; a git range filter is refused as not supported ye
         assert doc.get("tasks")?.len() == 2
         assert doc.get("tasks")?.at(1)?.get("taskId")?.as_str() == .Some("ui#build")
         assert code2 == 1
-        assert err.contains("clot: --filter=[main...HEAD]: git range filters (`[main...HEAD]`) are not supported yet")
+        assert err.contains("is not part of a Git repository")
     }
 }
 
@@ -457,5 +457,43 @@ test "a second run is a cache hit: outputs restored, log replayed, script not ru
         assert out.contains("lib:build: cache hit, replaying logs ")
         assert out.contains("lib:build: cache bypass, force executing ")
         assert ran_forced == "ran\nran\n"
+    }
+}
+
+@timeout(ms: 120000)
+test "-vv traces hash, cache lookup, outputs, prune count, timing and env summary" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("clot-trace")?
+        let root = t.path()
+        let r = try cache_repo(root)
+        let first = execute(["build", "-vv"], root)
+        let e1 = stderr_text()
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let second = execute(["build", "-vv"], root)
+        let e2 = stderr_text()
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let plain = execute(["build"], root)
+        let plain_out = stdout_text()
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let colored = execute(["build", "--color"], root)
+        let colored_out = stdout_text()
+        t.close()?
+        r?
+        assert first == 0 && second == 0 && plain == 0 && colored == 0
+        assert e1.contains("clot: trace: lib#build: hash ")
+        assert e1.contains("clot: trace: lib#build: cache key ")
+        assert e1.contains("clot: trace: lib#build: cache lookup MISS")
+        assert e1.contains("clot: trace: lib#build: outputs collected 2")
+        assert e1.contains("clot: trace: lib#build: pruned entries 0")
+        assert e1.contains("clot: trace: lib#build: start")
+        assert e1.contains("clot: trace: lib#build: end ok in ")
+        assert e1.contains("clot: trace: env lib#build: passed ")
+        assert e2.contains("clot: trace: lib#build: cache lookup HIT")
+        assert !plain_out.contains("\u{1b}[")
+        assert colored_out.contains("\u{1b}[")
+        assert colored_out.contains("lib:build: ")
     }
 }

@@ -68,3 +68,58 @@ test "draw builds a native frame with step states and live output" {
     assert scene.rect_of(ui.key("root").child("body").child("steps")) is .Some(_)
     assert scene.rect_of(ui.key("root").child("body").child("output-panel").child("output")) is .Some(_)
 }
+
+test "step_plain, step_help and status_de explain every step in German" {
+    let c = catalog()
+    for i in 0..c.len() {
+        let kind = c[i].kind
+        assert !step_plain(kind).is_empty()
+        assert !step_help(kind).is_empty()
+        assert step_plain(kind) != step_title(kind, "", "")
+    }
+    assert step_plain(.BloodCheck) == "Code prüfen"
+    assert step_plain(.BloodTest) == "Tests ausführen"
+    assert step_plain(.BloodLint) == "Stil prüfen"
+    assert step_plain(.BuildClot) == "Binary bauen"
+    assert step_plain(.ParityScenario) == "Vergleich mit Turborepo"
+    assert step_detail(.BloodTestK, "cache", "").contains("Filter: cache")
+    assert step_detail(.ParityScenario, "", "demo").contains("Szenario: demo")
+    assert step_detail(.BloodCheck, "x", "y") == step_help(.BloodCheck)
+    assert status_de(.Pending) == "offen"
+    assert status_de(.Running) == "läuft"
+    assert status_de(.Pass) == "bestanden"
+    assert status_de(.Fail) == "fehlgeschlagen"
+}
+
+test "roll rounds spring counters and theme uses brand colors" {
+    assert roll(0.0) == 0u64
+    assert roll(1.4) == 1u64
+    assert roll(1.6) == 2u64
+    assert roll(-0.3) == 0u64
+    let t = blood_theme()
+    assert t.accent.r > 0.99 && t.accent.g < 0.1
+    assert t.bg.r < 0.05 && t.bg.g < 0.05 && t.bg.b < 0.05
+}
+
+priv fn test_on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .CycleScenario => { s.status_note = "clicked" }
+        _ => {}
+    }
+    move cmds
+}
+
+test "clicking the restyled scenario button still sends its message" {
+    let state = initial_state(Context { root: "/repo", blood_bin: "blood", filter: "", scenario: "" }, Vec.new<str>(), 0u64, 0u64)
+    let scene = ui.Scene.open<Msg>(64u64, 1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let btn = ui.key("root").child("controls").child("scenario")
+    let rect = scene.rect_of(btn) ?? ui.Rect.zero()
+    assert rect.w > 0.0
+    let cx = rect.x + rect.w * 0.5
+    let cy = rect.y + rect.h * 0.5
+    scene.input_with(mut state, ui.Input.Down { x: cx, y: cy }, draw, test_on)
+    scene.input_with(mut state, ui.Input.Up { x: cx, y: cy }, draw, test_on)
+    assert state.status_note == "clicked"
+}

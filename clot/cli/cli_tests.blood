@@ -64,6 +64,14 @@ test "-v, -vv and --verbosity set the verbosity" {
     assert parse_error(["build", "--verbosity=x"]).contains("--verbosity")
 }
 
+test "--color and --no-color choose the color mode; auto is the default" {
+    assert run_opts(["build"])?.color == .None
+    assert run_opts(["build", "--color"])?.color == .Some(std.sys.ColorMode.Always)
+    assert run_opts(["build", "--no-color"])?.color == .Some(std.sys.ColorMode.Never)
+    assert run_opts(["build", "--color=false"])?.color == .Some(std.sys.ColorMode.Never)
+    assert run_opts(["build", "--no-color=false"])?.color == .Some(std.sys.ColorMode.Always)
+}
+
 test "--filter and -F collect filters in order" {
     let o = run_opts(["run", "build", "--filter=web", "--filter", "!docs", "-F", "lib-ui...", "-F=./apps/*"])?
     assert o.filters == ["web", "!docs", "lib-ui...", "./apps/*"]

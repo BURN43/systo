@@ -46,6 +46,10 @@ pub struct Options {
     /// replays the log instead of running the script, a success is stored; a missing entry or
     /// `.None` runs the script without the cache and without a cache status line
     pub cache: Vec<Option<clot.cache.Plan>> = [],
+    /// ANSI-color the `package:task: ` prefixes
+    pub color: bool = false,
+    /// `-vv`: trace task start/end, outputs collected and pruned entries to stderr
+    pub trace: bool = false,
 }
 
 /// Turborepo's default `--concurrency`.
@@ -239,13 +243,19 @@ priv fn work_loop(g: clot.graph.TaskGraph, opts: Options, work: std.sync.Channel
 /// script not run), else its script, stored in the cache when it succeeds and the plan writes.
 /// The cache status lines and which output shows follow the plan's `LogMode` as in Turborepo.
 priv fn run_one(node: clot.graph.TaskNode, opts: Options, env: Option<Vec<str>>, plan: Option<clot.cache.Plan>, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>) -> TaskResult needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs } {
-    let prefix = "${node.package}:${node.task}: "
+    let raw = "${node.package}:${node.task}: "
+    let prefix = clot.summary.colored_prefix(raw, node.package, opts.color)
     let started = std.sys.Clock.now()
+    if opts.trace { trace(lock, node.id, "start") }
     let mode = clot.cache.LogMode.Full
     let header: Option<str> = .None
     let write = false
     if plan is .Some(p) {
         if p.read && from_cache(node, p, prefix, lock) {
+            if opts.trace {
+                let now = std.sys.Clock.now()
+                trace(lock, node.id, "end ok in ${(now - started) / 1_000_000}ms")
+            }
             return TaskResult { outcome: .Succeeded, exit_code: .Some(0), started_at: started, ended_at: std.sys.Clock.now(), cache_hit: true }
         }
         mode = p.logs
@@ -253,8 +263,13 @@ priv fn run_one(node: clot.graph.TaskNode, opts: Options, env: Option<Vec<str>>,
         write = p.write
     }
     if header is .Some(h) && (mode == .Full || mode == .NewOnly || mode == .HashOnly) { say_out(lock, h) }
-    let argv = opts.command.clone()
-    argv.push(node.task.clone())
+    let argv: Vec<str> = if node.definition.command is .Some(c) {
+        ["sh", "-c", c.clone()]
+    } else {
+        let a = opts.command.clone()
+        a.push(node.task.clone())
+        a
+    }
     let cwd = clot.workspace.join_rel(opts.root, node.dir)
     let out = Output { live: mode == .Full || mode == .NewOnly, capture: write || mode == .ErrorsOnly }
     // shortcut: the whole log is held in memory, stream it into the entry when huge logs show up
@@ -276,8 +291,17 @@ priv fn run_one(node: clot.graph.TaskNode, opts: Options, env: Option<Vec<str>>,
         say_err(lock, "clot: ${node.id}: `${std.text.join(argv, " ")}` exited with $code")
     }
     if outcome == Outcome.Succeeded && write && plan is .Some(p) {
+        let pruned: u64 = if p.force && clot.cache.has(p) { 1 } else { 0 }
         let r = try clot.cache.store(p, log.into_vec())
-        if r is .Err(e) { say_err(lock, "clot: ${node.id}: warning: not stored in the cache: ${e.message}") }
+        if r is .Err(e) {
+            say_err(lock, "clot: ${node.id}: warning: not stored in the cache: ${e.message}")
+        } else if opts.trace {
+            trace(lock, node.id, "outputs collected ${count_outputs(p)}")
+            trace(lock, node.id, "pruned entries $pruned")
+        }
+    }
+    if opts.trace {
+        trace(lock, node.id, "end ${outcome_name(outcome)} in ${(ended_at - started) / 1_000_000}ms")
     }
     TaskResult {
         outcome,
@@ -285,6 +309,29 @@ priv fn run_one(node: clot.graph.TaskNode, opts: Options, env: Option<Vec<str>>,
         started_at: started,
         ended_at: ended_at,
     }
+}
+
+/// How many output entries the plan's globs collect, for `-vv` tracing.
+priv fn count_outputs(p: clot.cache.Plan) -> u64 needs { std.sys.Fs } {
+    let entries = clot.inputs.outputs(p.root, p.package_dir, p.outputs) catch {
+        clot.Error { .. } => [],
+    }
+    entries.len()
+}
+
+priv fn outcome_name(o: Outcome) -> str {
+    match o {
+        .Succeeded => "ok",
+        .Failed => "failed",
+        .NoScript => "no-script",
+        .Skipped => "skipped",
+        .Cancelled => "cancelled",
+    }
+}
+
+/// One `-vv` trace line on stderr, serialized with task output.
+priv fn trace(lock: std.sync.Mutex<u8>, id: str, msg: str) needs { std.sys.Stdio } {
+    say_err(lock, "clot: trace: $id: $msg")
 }
 
 /// Restores `node` from the cache: answers true when it did (the hit line and the replay are
