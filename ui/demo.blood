@@ -138,7 +138,7 @@ pub fn demo_compare(name: str) -> CompareState {
         },
         "result-slower" => {
             let c = demo_base()
-            c.dry = .Some(demo_dry(900u64, 1020u64))
+            c.dry = .Some(demo_dry(820u64, 1000u64))
             c
         },
         "mismatch" => {

@@ -394,3 +394,31 @@ pub fn format_diff(d: DryDiff) -> str {
     if d.identical { out.push("Result: dry-run plans match.\n") }
     out
 }
+
+/// Approximate width of a 32 pt task chip (14 pt side padding, border, medium 13 pt label).
+pub fn task_chip_width(label: str) -> f32 {
+    30.0 + label.len().to_f32() * 7.8
+}
+
+/// Wraps task chips into left-aligned rows with an 8 pt gap, only when a row is really full.
+/// Returns task indices per row so the caller keeps original order and keys.
+pub fn task_rows(tasks: Vec<str>, max_w: f32) -> Vec<Vec<u64>> {
+    let rows = Vec.new<Vec<u64>>()
+    let cur = Vec.new<u64>()
+    let used = 0.0f32
+    for i in 0..tasks.len() {
+        let w = task_chip_width(tasks[i])
+        let need = if cur.is_empty() { w } else { used + 8.0 + w }
+        if !cur.is_empty() && need > max_w {
+            rows.push(cur.clone())
+            cur.clear()
+            cur.push(i)
+            used = w
+        } else {
+            cur.push(i)
+            used = need
+        }
+    }
+    if !cur.is_empty() { rows.push(cur) }
+    rows
+}

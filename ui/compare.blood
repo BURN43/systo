@@ -706,53 +706,64 @@ fn tween(reduce: bool, tr: ui.Transition) -> ui.Transition {
 
 fn blood_theme() -> ui.Theme { palette_theme() }
 
-enum BtnKind { Primary, BigPrimary, Secondary, Ghost }
+/// The 4 pt spacing scale used by every gap and padding in the window.
+const S8: f32 = 8.0
+const S12: f32 = 12.0
+const S16: f32 = 16.0
+const S24: f32 = 24.0
+const S32: f32 = 32.0
+
+/// One button system: primary, secondary (both 40 pt high, radius 10, 16 pt side padding,
+/// medium weight) and text links (secondary text, primary on hover).
+enum BtnKind { Primary, Secondary, Link }
 
 fn btn_font(kind: BtnKind) -> ui.Font {
-    match kind {
-        BtnKind.BigPrimary => ui.Font.sized(15.0, ui.FACE_SEMIBOLD),
-        BtnKind.Primary => ui.Font.sized(13.5, ui.FACE_SEMIBOLD),
-        BtnKind.Secondary | BtnKind.Ghost => ui.Font.sized(13.0, ui.FACE_MEDIUM),
-    }
+    let _ = kind
+    ui.Font.sized(13.5, ui.FACE_MEDIUM)
 }
 
-priv fn blood_button(mut v: ui.View<Msg>, key: str, label: str, kind: BtnKind, disabled: bool, msg: Msg, reduce: bool, pressed: bool) {
-    let is_primary = kind is BtnKind.Primary || kind is BtnKind.BigPrimary
-    let fg = if is_primary { accent_on() } else { text_primary() }
+fn blood_button(mut v: ui.View<Msg>, key: str, label: str, kind: BtnKind, disabled: bool, msg: Msg, reduce: bool, pressed: bool) {
+    let is_primary = kind is BtnKind.Primary
+    let is_link = kind is BtnKind.Link
+    // Disabled buttons are 40% opacity and never tint on hover or press.
+    let interactive = !disabled
+    let fg = if is_primary { accent_on() } else if is_link { text_secondary() } else { text_primary() }
+    let hover_fg = if is_link { text_primary() } else { fg }
+    let pressed_fg = if is_link { text_primary() } else { fg }
     let bg = match kind {
-        BtnKind.Primary | BtnKind.BigPrimary => accent_base(),
+        BtnKind.Primary => accent_base(),
         BtnKind.Secondary => inset(),
-        BtnKind.Ghost => raised(),
+        BtnKind.Link => raised(),
     }
-    let hover = match kind {
-        BtnKind.Primary | BtnKind.BigPrimary => accent_hover(),
-        BtnKind.Secondary => ui.Color.over_srgb(inset(), text_primary(), 0.07),
-        BtnKind.Ghost => inset(),
+    let hover_bg_c = match kind {
+        BtnKind.Primary => accent_hover(),
+        BtnKind.Secondary => inset(),
+        BtnKind.Link => raised(),
     }
     let pressed_bg_c = match kind {
-        BtnKind.Primary | BtnKind.BigPrimary => ui.Color.over_srgb(accent_active(), text_primary(), 0.10),
-        BtnKind.Secondary => ui.Color.over_srgb(inset(), text_primary(), 0.13),
-        BtnKind.Ghost => border_control(),
+        BtnKind.Primary => accent_active(),
+        BtnKind.Secondary => ui.Color.over_srgb(inset(), text_primary(), 0.06),
+        BtnKind.Link => raised(),
     }
-    let pad_inset = match kind {
-        BtnKind.BigPrimary => ui.Insets.xy(24.0, 12.0),
-        BtnKind.Primary => ui.Insets.xy(20.0, 10.0),
-        BtnKind.Secondary => ui.Insets.xy(14.0, 8.0),
-        BtnKind.Ghost => ui.Insets.xy(10.0, 8.0),
-    }
+    let has_border = !is_link
+    let pad_inset = if is_link { ui.Insets.xy(8.0, 10.0) } else { ui.Insets.xy(16.0, 10.0) }
     let st = v.style(ui.Style {
         bg: .Some(bg),
-        hover_bg: .Some(hover),
-        pressed_bg: .Some(pressed_bg_c),
-        border_w: if kind is BtnKind.Secondary { 1.0 } else { 0.0 },
-        border: .Some(border_control()),
-        radius: 8.0,
+        hover_bg: if interactive { .Some(hover_bg_c) } else { .None },
+        pressed_bg: if interactive { .Some(pressed_bg_c) } else { .None },
+        border_w: if has_border { 1.0 } else { 0.0 },
+        border: .Some(if is_primary { accent_base() } else { border_control() }),
+        hover_border: if interactive && !is_primary && !is_link { .Some(border_hover()) } else { .None },
+        pressed_border: if interactive && !is_primary && !is_link { .Some(border_hover()) } else { .None },
+        radius: 10.0,
         pad: pad_inset,
         color: .Some(fg),
+        hover_color: if is_link { .Some(hover_fg) } else { .None },
+        pressed_color: if is_link { .Some(pressed_fg) } else { .None },
         font: btn_font(kind),
-        opacity: if disabled { 0.35 } else { 1.0 },
-        scale: if pressed && !disabled && !reduce { ANIM_PRESS_SCALE } else { 1.0 },
-        animate: !reduce,
+        opacity: if disabled { 0.4 } else { 1.0 },
+        scale: if pressed && interactive && !reduce { ANIM_PRESS_SCALE } else { 1.0 },
+        animate: interactive && !reduce,
         transition: tween(reduce, .Curve(motion.Spring { duration: 0.12, bounce: 0.0 })),
     })
     if disabled {
@@ -784,48 +795,58 @@ fn anim_enter_style(mut v: ui.View<Msg>, reduce: bool, duration_ms: u64, rise: f
 
 fn paint_progress_line(mut c: ui.canvas.Ctx) {
     let st = ui.canvas.StrokeStyle {
-        width: 2.0, ink: accent_bright(), s1: 0.32,
+        width: 2.0, ink: accent_base(), s1: 0.30,
         caps: ui.CAP_ROUND,
         drift: ui.canvas.Drift.Slide { period_ns: ANIM_LINE_PERIOD_NS },
     }
-    c.line(ui.canvas.Pt.new(1.5, 1.5), ui.canvas.Pt.new(138.5, 1.5), st)
+    c.line(ui.canvas.Pt.new(1.0, 1.0), ui.canvas.Pt.new(671.0, 1.0), st)
 }
 
+/// One calm running row: label line, then a full-width 2 pt track with the moving accent
+/// segment underneath. A finished row keeps the track slot and fades in its time on the right.
 fn draw_tool_row(mut v: ui.View<Msg>, key: str, label: str, done: bool, ok: bool, ms: u64, t: ui.Theme, reduce: bool) {
     let label_st = v.style(ui.Style { font: sans(14.0, ui.FACE_MEDIUM), color: .Some(t.text) })
     let state_st = v.style(ui.Style { font: sans(14.0, ui.FACE_REGULAR), color: .Some(t.muted) })
     let time_st = v.style(ui.Style { font: tabular(14.0, ui.FACE_MEDIUM), color: .Some(t.text) })
     let ok_st = v.style(ui.Style { font: sans(13.0, ui.FACE_SEMIBOLD), color: .Some(success()) })
     let warn_st = v.style(ui.Style { font: sans(14.0, ui.FACE_MEDIUM), color: .Some(warning()) })
+    let rail_st = v.style(ui.Style { bg: .Some(border_subtle()), corners: .Capsule })
     // A finished row fades its time in over 180 ms (120 ms under reduced motion).
     let fade_dur = if reduce { ANIM_STATE_MS_REDUCED } else { ANIM_ROW_MS }
     let done_st = v.style(ui.Style {
         fade_enter: true,
         transition: .Curve(motion.Spring { duration: fade_dur.to_f32() / 1000.0, bounce: 0.0 }),
     })
-    v.row(key, ui.Box { w: .Fill, h: .Fixed(42.0), align: .Center, gap: 10.0 }, |mut v| {
-        v.text("label", label, label_st)
-        if done {
-            v.row("resolved", ui.Box { w: .Hug, align: .Center, gap: 10.0, style: done_st }, |mut v| {
-                v.text("state", "—", state_st)
+    v.col(key, ui.Box { w: .Fill, gap: S8 }, |mut v| {
+        v.row("top", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: S8 }, |mut v| {
+            v.text("label", label, label_st)
+            if done {
+                v.row("resolved", ui.Box { w: .Hug, align: .Center, gap: S8, style: done_st }, |mut v| {
+                    v.text("state", "—", state_st)
+                })
                 v.space()
-                if ok { v.text("mark", "✓", ok_st) } else { v.text("mark", "stopped", warn_st) }
-                v.row("time-box", ui.Box { w: .Fixed(66.0), justify: .End }, |mut v| {
-                    v.text("time", duration_label(ms), time_st)
+                v.row("resolved-right", ui.Box { w: .Hug, align: .Center, gap: S8, style: done_st }, |mut v| {
+                    if ok { v.text("mark", "✓", ok_st) } else { v.text("mark", "stopped", warn_st) }
+                    v.row("time-box", ui.Box { w: .Fixed(68.0), justify: .End }, |mut v| {
+                        v.text("time", duration_label(ms), time_st)
+                    })
                 })
-            })
-        } else {
-            v.text("state", "— planning…", state_st)
-            v.space()
-            if reduce {
-                v.text("planning", "Planning…", warn_st)
             } else {
-                let track_st = v.style(ui.Style { bg: .Some(border_control()), corners: .Capsule })
-                v.stack("line-box", ui.Box { w: .Fixed(140.0), h: .Fixed(3.0), align: .Center }, |mut v| {
-                    v.rect("line-track", ui.Box { w: .Fill, h: .Fixed(2.0), style: track_st })
-                    v.canvas("line", ui.Size { w: 140.0, h: 3.0 }, |mut c, _| { paint_progress_line(mut c) })
-                })
+                v.text("state", "— planning…", state_st)
+                v.space()
+                if reduce {
+                    v.text("planning", "Planning…", warn_st)
+                }
             }
+        })
+        if done || reduce {
+            // Keep the track slot so resolving a row never shifts the layout.
+            v.spacer("track-slot", .Fill, .Fixed(2.0))
+        } else {
+            v.stack("track", ui.Box { w: .Fill, h: .Fixed(2.0) }, |mut v| {
+                v.rect("rail", ui.Box { w: .Fill, h: .Fixed(2.0), style: rail_st })
+                v.canvas("line", ui.Size { w: 672.0, h: 2.0 }, |mut c, _| { paint_progress_line(mut c) })
+            })
         }
     })
 }
@@ -836,10 +857,10 @@ fn draw_repo_header(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
     let meta_st = v.style(ui.Style { font: sans(12.5, ui.FACE_REGULAR), color: .Some(t.muted) })
     let sep_st = v.style(ui.Style { font: sans(12.5, ui.FACE_REGULAR), color: .Some(t.subtle) })
     let pkg_word = if c.repo_packages == 1u64 { "package" } else { "packages" }
-    v.row("repo-header", ui.Box { w: .Fill, gap: 12.0, align: .Center }, |mut v| {
-        v.col("repo-id", ui.Box { w: .Fill, gap: 2.0 }, |mut v| {
+    v.row("repo-header", ui.Box { w: .Fill, gap: S12, align: .Center }, |mut v| {
+        v.col("repo-id", ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
             v.text("repo-name", c.repo_name, name_st)
-            v.row("repo-meta", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
+            v.row("repo-meta", ui.Box { w: .Fill, gap: S8, align: .Center }, |mut v| {
                 v.text("repo-path", short_path(c.repo, c.home), meta_st)
                 if c.repo_packages > 0u64 {
                     v.text("repo-sep", "·", sep_st)
@@ -857,48 +878,54 @@ fn draw_task_picker(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme, enabled: 
     let label_st = v.style(ui.Style { font: sans(12.0, ui.FACE_MEDIUM), color: .Some(t.muted) })
     let empty_st = v.style(ui.Style { font: sans(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
     if c.tasks.is_empty() {
-        v.text("task-empty", "No tasks were found in turbo.json.", empty_st)
+        v.col("task-picker", ui.Box { w: .Fill, gap: S8 }, |mut v| {
+            v.text("task-label", "Task", label_st)
+            v.text("task-empty", "No tasks were found in turbo.json.", empty_st)
+        })
         return
     }
-    v.col("task-picker", ui.Box { w: .Fill, gap: 8.0 }, |mut v| {
+    let rows = task_rows(c.tasks, 712.0)
+    v.col("task-picker", ui.Box { w: .Fill, gap: S8 }, |mut v| {
         v.text("task-label", "Task", label_st)
-        let tracks: [ui.GridTrack; 4] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
-        v.grid("task-grid", ui.Box { w: .Fill, gap: 8.0 }, tracks, |mut v| {
-            let n = if c.tasks.len() > 8u64 { 8u64 } else { c.tasks.len() }
-            for i in 0..n {
-                let name = c.tasks[i].clone()
-                let active = name == c.task
-                let bg = if active { selected() } else { inset() }
-                let hover = if active { ui.Color.over_srgb(selected(), accent_bright(), 0.12) } else { ui.Color.over_srgb(inset(), text_primary(), 0.06) }
-                let press = if active { ui.Color.over_srgb(selected(), accent_bright(), 0.20) } else { ui.Color.over_srgb(inset(), text_primary(), 0.12) }
-                let fg = if active { text_primary() } else { text_secondary() }
-                let border = if active { accent_base() } else { border_control() }
-                let font = ui.Font.sized(13.0, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
-                let st = v.style(ui.Style {
-                    bg: .Some(bg),
-                    hover_bg: .Some(hover),
-                    pressed_bg: .Some(press),
-                    border_w: 1.0,
-                    border: .Some(border),
-                    radius: 7.0,
-                    pad: ui.Insets.xy(10.0, 7.0),
-                    color: .Some(fg),
-                    font,
-                    opacity: if enabled { 1.0 } else { 0.5 },
-                    animate: !reduce,
-                    transition: tween(reduce, .Curve(motion.Spring { duration: 0.15, bounce: 0.0 })),
-                })
-                let label_st = v.style(ui.Style { color: .Some(fg), font })
-                let key = "task-chip-${i}"
-                if enabled {
-                    v.button_styled(key, name, st, Msg.TaskPick { task: name.clone() })
-                } else {
-                    v.row(key, ui.Box { style: st, align: .Center, justify: .Center, w: .Hug }, |mut v| {
-                        v.text("label", name, label_st)
+        for r in 0..rows.len() {
+            v.row("task-row-${r}", ui.Box { w: .Fill, gap: S8, align: .Center }, |mut v| {
+                let indices = rows[r]
+                for k in 0..indices.len() {
+                    let idx = indices[k]
+                    let name = c.tasks[idx].clone()
+                    let active = name == c.task
+                    let fg = if active { text_primary() } else { text_secondary() }
+                    let bg = if active { selected() } else { inset() }
+                    let border = if active { accent_base() } else { border_control() }
+                    let font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
+                    let st = v.style(ui.Style {
+                        bg: .Some(bg),
+                        hover_bg: if enabled { .Some(if active { ui.Color.over_srgb(selected(), accent_bright(), 0.10) } else { inset() }) } else { .None },
+                        pressed_bg: if enabled { .Some(if active { ui.Color.over_srgb(selected(), accent_bright(), 0.18) } else { ui.Color.over_srgb(inset(), text_primary(), 0.06) }) } else { .None },
+                        border_w: 1.0,
+                        border: .Some(border),
+                        hover_border: if enabled && !active { .Some(border_hover()) } else if enabled { .Some(accent_hover()) } else { .None },
+                        pressed_border: if enabled && !active { .Some(border_hover()) } else if enabled { .Some(accent_base()) } else { .None },
+                        radius: 8.0,
+                        pad: ui.Insets.xy(14.0, 7.0),
+                        color: .Some(fg),
+                        font,
+                        opacity: if enabled { 1.0 } else { 0.4 },
+                        animate: enabled && !reduce,
+                        transition: tween(reduce, .Curve(motion.Spring { duration: 0.15, bounce: 0.0 })),
                     })
+                    let key = "task-chip-${idx}"
+                    if enabled {
+                        v.button_styled(key, name, st, Msg.TaskPick { task: name.clone() })
+                    } else {
+                        let label_st = v.style(ui.Style { color: .Some(fg), font })
+                        v.row(key, ui.Box { style: st, align: .Center, justify: .Center, w: .Hug }, |mut v| {
+                            v.text("label", name, label_st)
+                        })
+                    }
                 }
-            }
-        })
+            })
+        }
     })
 }
 
@@ -932,9 +959,9 @@ fn draw_bars(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
     let turbo_fill = v.style(ui.Style { bg: .Some(text_tertiary()), corners: .Capsule })
     let hemo_fill = v.style(ui.Style { bg: .Some(accent_base()), corners: .Capsule })
     let cols: [ui.GridTrack; 3] = [.Fixed { pt: 88.0 }, .Fr { n: 1.0 }, .Fixed { pt: 58.0 }]
-    v.col("bars", ui.Box { w: .Fill, gap: 10.0 }, |mut v| {
+    v.col("bars", ui.Box { w: .Fill, gap: S12 }, |mut v| {
         // Both bars share the same track columns, so their lengths compare directly.
-        v.grid("bar-turbo", ui.Box { w: .Fill, gap: 14.0, align: .Center }, cols, |mut v| {
+        v.grid("bar-turbo", ui.Box { w: .Fill, gap: S12, align: .Center }, cols, |mut v| {
             v.text("bar-turbo-label", "Turborepo", label_t)
             v.col("bar-turbo-track", ui.Box { w: .Fill, h: .Fixed(10.0), style: track_st }, |mut v| {
                 let w = wt
@@ -949,7 +976,7 @@ fn draw_bars(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
                 v.text("bar-turbo-time", duration_label(d.turbo_ms), time_t)
             })
         })
-        v.grid("bar-hemo", ui.Box { w: .Fill, gap: 14.0, align: .Center }, cols, |mut v| {
+        v.grid("bar-hemo", ui.Box { w: .Fill, gap: S12, align: .Center }, cols, |mut v| {
             v.text("bar-hemo-label", APP_NAME, label_c)
             v.col("bar-hemo-track", ui.Box { w: .Fill, h: .Fixed(10.0), style: track_st }, |mut v| {
                 let w = wc
@@ -973,15 +1000,21 @@ fn draw_result(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
         bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 12.0,
         pad: ui.Insets.all(24.0),
     })
-    let hero_st = v.style(ui.Style { font: tabular(52.0, ui.FACE_SEMIBOLD), color: .Some(accent_bright()) })
+    let matched = d.diff.identical
+    let about = about_same(d.hemo_ms, d.turbo_ms)
+    let faster = d.hemo_ms < d.turbo_ms
+    // Red only for a matching plan where hemo is actually faster; slower, "about the same"
+    // and mismatching plans keep a neutral hero, and mismatches use a smaller size.
+    let loud = hero_loud(matched, d.hemo_ms, d.turbo_ms)
+    let hero_font = tabular(if matched { 52.0 } else { 32.0 }, ui.FACE_SEMIBOLD)
+    let hero_st = v.style(ui.Style { font: hero_font, color: .Some(if loud { accent_bright() } else { text_primary() }) })
+    let differ_st = v.style(ui.Style { font: sans(13.0, ui.FACE_MEDIUM), color: .Some(warning()) })
     let sub_st = v.style(ui.Style { font: sans(13.5, ui.FACE_REGULAR), color: .Some(t.muted) })
     let check_st = v.style(ui.Style { font: sans(14.0, ui.FACE_REGULAR), color: .Some(t.text) })
     let mark_st = v.style(ui.Style { font: sans(14.0, ui.FACE_SEMIBOLD), color: .Some(success()) })
     let dot_st = v.style(ui.Style { font: sans(14.0, ui.FACE_REGULAR), color: .Some(t.subtle) })
     let warn_st = v.style(ui.Style { font: sans(14.0, ui.FACE_MEDIUM), color: .Some(warning()) })
-    let about = about_same(d.hemo_ms, d.turbo_ms)
     let final_mult = speed_mult(d.hemo_ms, d.turbo_ms)
-    let faster = d.hemo_ms < d.turbo_ms
     let mid = c.mid_progress
     let shown_mult = if about {
         final_mult
@@ -993,8 +1026,9 @@ fn draw_result(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
         v.spring("hero-mult", hero_target_mult(c.anim_step, final_mult, false), count_token())
     }
     let verdict = hero_label(shown_mult, faster, about)
-    v.col("result", ui.Box { w: .Fill, gap: 20.0, style: panel_st }, |mut v| {
+    v.col("result", ui.Box { w: .Fill, gap: S16, style: panel_st }, |mut v| {
         v.col("hero", ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
+            if !matched { v.text("diff-label", "Plans differ", differ_st) }
             v.text("headline", verdict, hero_st)
             v.text("result-sub", "${APP_NAME} vs Turborepo on task ${c.task}", sub_st)
         })
@@ -1011,7 +1045,7 @@ fn draw_result(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
                         v.spring("check-${i}", if c.anim_step >= 3u8 + i.to_u8() { 1.0 } else { 0.0 }, motion.SNAP)
                     }
                     let item_st = v.style(ui.Style { opacity: alpha })
-                    v.row("check-${i}", ui.Box { w: .Hug, gap: 6.0, align: .Center, style: item_st }, |mut v| {
+                    v.row("check-${i}", ui.Box { w: .Hug, gap: S8, align: .Center, style: item_st }, |mut v| {
                         if i > 0u64 { v.text("check-dot-${i}", "·", dot_st) }
                         v.text("check-mark-${i}", "✓", mark_st)
                         v.text("checks-${i}", parts[i], check_st)
@@ -1019,16 +1053,16 @@ fn draw_result(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
                 }
             })
         } else {
-            v.row("checks-row", ui.Box { w: .Fill, gap: 12.0, align: .Center }, |mut v| {
+            v.row("checks-row", ui.Box { w: .Fill, gap: S12, align: .Center }, |mut v| {
                 v.text("checks", mismatch_line(d.diff), warn_st)
                 v.space()
                 blood_button(mut v, "see-differences", "See differences", BtnKind.Secondary, false, Msg.SeeDifferences, reduce, false)
             })
         }
-        v.row("result-actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
+        v.row("result-actions", ui.Box { w: .Fill, gap: S8, align: .Center }, |mut v| {
             blood_button(mut v, "compare-again", "Compare again", BtnKind.Primary, false, Msg.CompareDry, reduce, c.press_primary)
             blood_button(mut v, "copy-result", if c.copied == "result" { "Copied" } else { "Copy result" }, BtnKind.Secondary, false, Msg.CopyResult, reduce, false)
-            blood_button(mut v, "details-toggle", "Details ›", BtnKind.Ghost, false, Msg.ToggleDetails, reduce, false)
+            blood_button(mut v, "details-toggle", "Details ›", BtnKind.Link, false, Msg.ToggleDetails, reduce, false)
             v.space()
             if !c.note.is_empty() {
                 v.text("note", c.note, sub_st)
@@ -1088,7 +1122,7 @@ fn draw_details(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
     let mono = ui.FACE_MONO
     let panel_st = v.style(ui.Style {
         bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 12.0,
-        pad: ui.Insets.all(20.0), clip_children: true,
+        pad: ui.Insets.all(S24), clip_children: true,
     })
     let inner_st = v.style(ui.Style {
         bg: .Some(ground()), border: .Some(border_subtle()), border_w: 1.0, radius: 8.0,
@@ -1106,12 +1140,12 @@ fn draw_details(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
     let rule_st = v.style(ui.Style { bg: .Some(border_subtle()) })
     let run = c.busy == "real"
 
-    v.col("details", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: panel_st }, |mut v| {
-        v.row("details-head", ui.Box { w: .Fill, align: .Center, gap: 10.0 }, |mut v| {
+    v.col("details", ui.Box { w: .Fill, h: .Fill, gap: S12, style: panel_st }, |mut v| {
+        v.row("details-head", ui.Box { w: .Fill, align: .Center, gap: S12 }, |mut v| {
             v.text("details-title", if run { "Run for real" } else { "Details" }, title_st)
             v.text("details-sub", "${c.repo_name} · task ${c.task}", sub_st)
             v.space()
-            blood_button(mut v, "details-toggle", "‹ Back", BtnKind.Secondary, false, Msg.ToggleDetails, reduce, false)
+            blood_button(mut v, "details-toggle", "‹ Back", BtnKind.Link, false, Msg.ToggleDetails, reduce, false)
         })
         if !c.real_started {
             v.col("details-diff", ui.Box { w: .Fill, gap: 2.0 }, |mut v| {
@@ -1125,7 +1159,7 @@ fn draw_details(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
             })
             v.rect("details-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
             let raw_h: f32 = if consent_valid(c) { 84.0 } else { 112.0 }
-            v.row("raw-cols", ui.Box { h: .Fixed(raw_h), w: .Fill, gap: 14.0, align: .Start, style: inner_st }, |mut v| {
+            v.row("raw-cols", ui.Box { h: .Fixed(raw_h), w: .Fill, gap: S12, align: .Start, style: inner_st }, |mut v| {
                 raw_output_panel(mut v, "raw-turbo", "Turborepo dry-run output", d.turbo_raw, section_st, out_st, faint_st)
                 v.rect("raw-sep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
                 raw_output_panel(mut v, "raw-hemo", "${APP_NAME} dry-run output", d.hemo_raw, section_st, out_st, faint_st)
@@ -1137,7 +1171,7 @@ fn draw_details(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
                 w: .Fill, gap: 8.0, style: v.style(ui.Style {
                     bg: .Some(ui.Color.over_srgb(raised(), warn_c, 0.08)),
                     border: .Some(ui.Color.over_srgb(raised(), warn_c, 0.42)),
-                    border_w: 1.0, radius: 8.0, pad: ui.Insets.all(14.0),
+                    border_w: 1.0, radius: 8.0, pad: ui.Insets.all(S16),
                 }),
             }, |mut v| {
                 v.row("consent-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, |mut v| {
@@ -1155,7 +1189,7 @@ fn draw_details(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
                 })
             })
         } else if !c.real_started {
-            v.row("real-row", ui.Box { w: .Fill, align: .Center, gap: 10.0 }, |mut v| {
+            v.row("real-row", ui.Box { w: .Fill, align: .Center, gap: S12 }, |mut v| {
                 let has_result = c.dry is .Some(_)
                 blood_button(mut v, "compare-real", "Run for real…", BtnKind.Secondary, run || !has_result || c.repo.is_empty() || c.turbo_bin.is_empty() || c.hemo_bin.is_empty(), Msg.CompareReal, reduce, false)
                 v.text("real-help", "Runs turbo then ${APP_NAME} on the repository’s own scripts; asks for confirmation first.", faint_st)
@@ -1184,7 +1218,7 @@ fn draw_turbo_notice(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
     let notice_st = v.style(ui.Style {
         bg: .Some(ui.Color.over_srgb(raised(), amber, 0.08)),
         border: .Some(ui.Color.over_srgb(raised(), amber, 0.42)),
-        border_w: 1.0, radius: 12.0, pad: ui.Insets.all(16.0),
+        border_w: 1.0, radius: 12.0, pad: ui.Insets.all(S24),
         fade_enter: true, fade_exit: true,
         enter_dy: if reduce { 0.0 } else { ANIM_NOTICE_RISE },
         transition: .Curve(motion.Spring { duration: (if reduce { ANIM_STATE_MS_REDUCED } else { ANIM_NOTICE_MS }).to_f32() / 1000.0, bounce: 0.0 }),
@@ -1197,7 +1231,7 @@ fn draw_turbo_notice(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
     })
     let cmd_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MONO), color: .Some(t.text) })
     let sub_st = v.style(ui.Style { font: sans(12.5, ui.FACE_REGULAR), color: .Some(t.muted) })
-    v.col("turbo-notice", ui.Box { w: .Fill, gap: 12.0, style: notice_st }, |mut v| {
+    v.col("turbo-notice", ui.Box { w: .Fill, gap: S12, style: notice_st }, |mut v| {
         v.text("turbo-hint", "Turborepo is needed for the comparison.", title_st)
         v.row("turbo-fix", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
             v.row("turbo-cmd", ui.Box { w: .Hug, style: cmd_box_st }, |mut v| {
@@ -1209,7 +1243,7 @@ fn draw_turbo_notice(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
         if repo_turbo_offer(c) {
             v.row("repo-turbo-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
                 v.text("repo-turbo-label", "No system Turbo?", sub_st)
-                blood_button(mut v, "use-repo-turbo", "Use this repository’s own turbo (runs code from the repository)", BtnKind.Ghost, false, Msg.UseRepoTurbo, reduce, false)
+                blood_button(mut v, "use-repo-turbo", "Use this repository’s own turbo (runs code from the repository)", BtnKind.Link, false, Msg.UseRepoTurbo, reduce, false)
             })
         }
     })
@@ -1221,14 +1255,14 @@ fn draw_error_card(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme, compact: b
     let hint_st = v.style(ui.Style { font: sans(14.0, ui.FACE_REGULAR), color: .Some(t.muted) })
     let card_st = v.style(ui.Style {
         bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 12.0,
-        pad: ui.Insets.all(26.0),
+        pad: ui.Insets.all(S24),
         fade_enter: true, fade_exit: true,
         enter_dy: if reduce { 0.0 } else { ANIM_NOTICE_RISE },
         transition: .Curve(motion.Spring { duration: (if reduce { ANIM_STATE_MS_REDUCED } else { ANIM_NOTICE_MS }).to_f32() / 1000.0, bounce: 0.0 }),
     })
     let action = error_action(c)
     let raw = error_raw(c)
-    v.col("error-card", ui.Box { w: .Fill, max_w: if compact { 560.0 } else { 720.0 }, gap: 14.0, style: card_st }, |mut v| {
+    v.col("error-card", ui.Box { w: .Fill, max_w: if compact { 560.0 } else { 720.0 }, gap: S16, style: card_st }, |mut v| {
         v.text("error-title", error_title(c), title_st)
         v.text("error-hint", error_hint(c), hint_st)
         v.row("error-actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
@@ -1240,7 +1274,7 @@ fn draw_error_card(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme, compact: b
                 blood_button(mut v, "error-primary", "Compare again", BtnKind.Primary, false, Msg.CompareDry, reduce, c.press_primary)
             }
             if !raw.is_empty() {
-                blood_button(mut v, "details-toggle", if c.details_open { "Hide details" } else { "Details ›" }, BtnKind.Ghost, false, Msg.ToggleDetails, reduce, false)
+                blood_button(mut v, "details-toggle", if c.details_open { "Hide details" } else { "Details ›" }, BtnKind.Link, false, Msg.ToggleDetails, reduce, false)
             }
             v.space()
             if !c.note.is_empty() { v.text("note", c.note, hint_st) }
@@ -1274,27 +1308,30 @@ fn draw_empty(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
     let reduce = c.reduce_motion
     let card_st = v.style(ui.Style {
         bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 14.0,
-        pad: ui.Insets.all(32.0),
+        pad: ui.Insets.all(S24),
     })
     let title_st = v.style(ui.Style { font: sans(25.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let desc_st = v.style(ui.Style { font: ui.Font { line_height: 21.0, ..sans(14.0, ui.FACE_REGULAR) }, color: .Some(t.muted) })
     let alt_st = v.style(ui.Style { font: sans(12.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let empty = c.path.is_empty()
+    // The field's built-in empty label is the placeholder: tertiary while empty, primary once typed.
     let field_st = v.style(ui.Style {
         bg: .Some(inset()), border: .Some(border_control()), border_w: 1.0,
         radius: 8.0,
+        color: .Some(if empty { text_tertiary() } else { text_primary() }),
     })
-    v.col("empty-card", ui.Box { w: .Fill, max_w: 560.0, gap: 20.0, style: card_st }, |mut v| {
-        v.col("empty-copy", ui.Box { w: .Fill, gap: 8.0 }, |mut v| {
+    v.col("empty-card", ui.Box { w: .Fill, max_w: 560.0, gap: S24, style: card_st }, |mut v| {
+        v.col("empty-copy", ui.Box { w: .Fill, gap: S8 }, |mut v| {
             v.text("empty-title", "How fast would ${APP_NAME} be on your repo?", title_st)
             v.text("empty-desc", "Compares a dry run of Turborepo and ${APP_NAME} on your repository. Nothing is built or changed.", desc_st)
         })
         v.row("empty-action", ui.Box { w: .Fill }, |mut v| {
-            blood_button(mut v, "choose-folder", "Choose folder…", BtnKind.BigPrimary, false, Msg.ChooseFolder, reduce, c.press_primary)
+            blood_button(mut v, "choose-folder", "Choose folder…", BtnKind.Primary, false, Msg.ChooseFolder, reduce, c.press_primary)
         })
-        v.col("empty-alt", ui.Box { w: .Fill, gap: 8.0 }, |mut v| {
+        v.col("empty-alt", ui.Box { w: .Fill, gap: S8 }, |mut v| {
             v.text("paste-hint", "or paste a folder (⌘V) or a Git URL", alt_st)
-            v.row("url-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
-                v.field("url-field", "Git URL — https://github.com/org/repo", c.path, ui.FieldSpec { w: .Fill, h: .Fixed(40.0), font: .Some(sans(14.0, ui.FACE_REGULAR)), style: field_st }, |move text| Msg.UrlText { text: move text })
+            v.row("url-row", ui.Box { w: .Fill, gap: S8, align: .Center }, |mut v| {
+                v.field("url-field", if empty { "https://github.com/org/repo" } else { "" }, c.path, ui.FieldSpec { w: .Fill, h: .Fixed(40.0), font: .Some(sans(14.0, ui.FACE_REGULAR)), style: field_st }, |move text| Msg.UrlText { text: move text })
                 if looks_like_url(c.path) {
                     blood_button(mut v, "clone-go", "Clone", BtnKind.Primary, false, Msg.CloneGo, reduce, c.press_primary)
                 }
@@ -1307,12 +1344,12 @@ fn draw_clone_running(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
     let reduce = c.reduce_motion
     let card_st = v.style(ui.Style {
         bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 14.0,
-        pad: ui.Insets.all(28.0),
+        pad: ui.Insets.all(S24),
     })
     let title_st = v.style(ui.Style { font: sans(19.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let sub_st = v.style(ui.Style { font: sans(13.5, ui.FACE_REGULAR), color: .Some(t.muted) })
     v.col("clone-card", ui.Box { w: .Fill, max_w: 560.0, gap: 16.0, style: card_st }, |mut v| {
-        v.col("clone-copy", ui.Box { w: .Fill, gap: 3.0 }, |mut v| {
+        v.col("clone-copy", ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
             v.text("clone-title", "Cloning the repository…", title_st)
             v.text("clone-url", c.path, sub_st)
         })
@@ -1320,8 +1357,8 @@ fn draw_clone_running(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
             v.canvas("clone-line", ui.Size { w: 120.0, h: 2.0 }, |mut c, _| { paint_progress_line(mut c) })
         }
         v.text("clone-desc", "Shallow clone into a temp folder. Nothing is built or changed.", sub_st)
-        v.row("clone-actions", ui.Box { w: .Fill, align: .Center, gap: 10.0 }, |mut v| {
-            blood_button(mut v, "compare-stop", "Stop", BtnKind.BigPrimary, false, Msg.StopCompare, reduce, c.press_primary)
+        v.row("clone-actions", ui.Box { w: .Fill, align: .Center, gap: S12 }, |mut v| {
+            blood_button(mut v, "compare-stop", "Stop", BtnKind.Secondary, false, Msg.StopCompare, reduce, c.press_primary)
             v.space()
             if !c.note.is_empty() { v.text("note", c.note, sub_st) }
         })
@@ -1334,7 +1371,7 @@ fn draw_footer(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
     let ver_st = v.style(ui.Style { font: sans(11.5, ui.FACE_REGULAR), color: .Some(t.subtle) })
     let dev_st = v.style(ui.Style { font: sans(11.5, ui.FACE_REGULAR), color: .Some(t.muted) })
     if versions.is_empty() && note.is_empty() { return }
-    v.col("footer", ui.Box { w: .Fill, gap: 3.0, align: .Center }, |mut v| {
+    v.col("footer", ui.Box { w: .Fill, gap: 4.0, align: .Center }, |mut v| {
         if !versions.is_empty() { v.text("versions", versions, ver_st) }
         if !note.is_empty() { v.text("dev-note", note, dev_st) }
     })
@@ -1352,9 +1389,9 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
     let meta_st = v.style(ui.Style { font: sans(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
     let doc_st = v.style(ui.Style { font: sans(12.5, ui.FACE_REGULAR), color: .Some(t.muted) })
 
-    v.col("root", ui.Box { h: .Fill, w: .Fill, style: root_st, pad: ui.Insets { left: 28.0, right: 28.0, top: 22.0, bottom: 16.0 } }, |mut v| {
+    v.col("root", ui.Box { h: .Fill, w: .Fill, style: root_st, pad: ui.Insets.all(S24) }, |mut v| {
         v.row("center", ui.Box { w: .Fill, h: .Fill, justify: .Center }, |mut v| {
-            v.col("column", ui.Box { w: .Fill, max_w: 720.0, h: .Fill, gap: 16.0 }, |mut v| {
+            v.col("column", ui.Box { w: .Fill, max_w: 720.0, h: .Fill, gap: S16 }, |mut v| {
                 v.row("header", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center }, |mut v| {
                     v.text("brand", APP_NAME, brand_st)
                     v.space()
@@ -1363,7 +1400,7 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
                 v.col("body", ui.Box { w: .Fill, h: .Fill }, |mut v| {
                     let st = anim_enter_style(mut v, reduce, ANIM_STATE_MS, ANIM_STATE_RISE)
                     if s.busy == "clone" {
-                        v.col("stage-cloning", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, style: st }, |mut v| {
+                        v.col("stage-cloning", ui.Box { w: .Fill, h: .Fill, gap: S16, style: st }, |mut v| {
                             draw_clone_running(s, mut v, t)
                         })
                     } else if !s.repo.is_empty() && busy && s.busy == "dry" {
@@ -1372,16 +1409,16 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
                             draw_task_picker(s, mut v, t, false)
                             let run_st = v.style(ui.Style {
                                 bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 12.0,
-                                pad: ui.Insets.xy(20.0, 8.0),
+                                pad: ui.Insets.all(S24),
                             })
                             let rule_st = v.style(ui.Style { bg: .Some(border_subtle()) })
-                            v.col("running", ui.Box { w: .Fill, gap: 0.0, style: run_st }, |mut v| {
+                            v.col("running", ui.Box { w: .Fill, gap: S12, style: run_st }, |mut v| {
                                 draw_tool_row(mut v, "row-turbo", "Turborepo", s.turbo_done_ms > 0u64, s.turbo_done_ok, s.turbo_done_ms, t, reduce)
                                 v.rect("run-rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
                                 draw_tool_row(mut v, "row-hemo", APP_NAME, s.hemo_done_ms > 0u64, s.hemo_done_ok, s.hemo_done_ms, t, reduce)
                             })
                             v.row("run-actions", ui.Box { w: .Fill, align: .Center, gap: 12.0 }, |mut v| {
-                                blood_button(mut v, "compare-stop", "Stop", BtnKind.BigPrimary, false, Msg.StopCompare, reduce, s.press_primary)
+                                blood_button(mut v, "compare-stop", "Stop", BtnKind.Secondary, false, Msg.StopCompare, reduce, s.press_primary)
                                 v.text("run-hint", "Dry run only — nothing is built or changed.", doc_st)
                                 v.space()
                                 if !s.note.is_empty() { v.text("note", s.note, meta_st) }
@@ -1411,20 +1448,20 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
                         } else {
                             v.col("stage-error", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: st }, |mut v| {
                                 draw_repo_header(s, mut v, t)
-                                v.col("error-wrap", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }, |mut v| {
+                                v.col("error-wrap", ui.Box { w: .Fill, gap: S16 }, |mut v| {
                                     draw_error_card(s, mut v, t, false)
                                 })
                             })
                         }
                     } else if !s.repo.is_empty() {
-                        v.col("stage-repo", ui.Box { w: .Fill, h: .Fill, gap: 16.0, justify: .Center, style: st }, |mut v| {
+                        v.col("stage-repo", ui.Box { w: .Fill, h: .Fill, gap: S16, style: st }, |mut v| {
                             draw_repo_header(s, mut v, t)
                             draw_task_picker(s, mut v, t, true)
                             if s.turbo_bin.is_empty() {
                                 draw_turbo_notice(s, mut v, t)
                             } else {
                                 v.row("repo-actions", ui.Box { w: .Fill, align: .Center, gap: 12.0 }, |mut v| {
-                                    blood_button(mut v, "compare-go", "Compare", BtnKind.BigPrimary, s.hemo_bin.is_empty(), Msg.CompareDry, reduce, s.press_primary)
+                                    blood_button(mut v, "compare-go", "Compare", BtnKind.Primary, s.hemo_bin.is_empty(), Msg.CompareDry, reduce, s.press_primary)
                                     v.text("compare-hint", "Dry run only — nothing is built or changed.", doc_st)
                                     v.space()
                                     if !s.note.is_empty() { v.text("note", s.note, meta_st) }
@@ -1432,7 +1469,7 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
                             }
                         })
                     } else if !s.repo_error.is_empty() {
-                        v.col("stage-error", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, style: st }, |mut v| {
+                        v.col("stage-error", ui.Box { w: .Fill, h: .Fill, gap: S16, style: st }, |mut v| {
                             draw_error_card(s, mut v, t, true)
                         })
                     } else {

@@ -137,3 +137,8 @@ pub fn row_token() -> motion.Token {
         exit: motion.Spring { duration: ANIM_STATE_MS.to_f32() / 1000.0, bounce: 0.0 },
     }
 }
+
+/// True only when the hero may use the red accent: plans match and hemo is clearly faster.
+pub fn hero_loud(identical: bool, hemo_ms: u64, turbo_ms: u64) -> bool {
+    identical && hemo_ms > 0u64 && turbo_ms > 0u64 && hemo_ms < turbo_ms && !about_same(hemo_ms, turbo_ms)
+}

@@ -459,8 +459,9 @@ test "repo state shows header, task picker and one Compare button" {
     assert scene.rect_of(header.child("repo-change")) is .Some(_)
     let picker = body.child("task-picker")
     assert scene.rect_of(picker.child("task-label")) is .Some(_)
-    assert scene.rect_of(picker.child("task-grid").child("task-chip-0")) is .Some(_)
-    assert scene.rect_of(picker.child("task-grid").child("task-chip-4")) is .Some(_)
+    assert scene.rect_of(picker.child("task-row-0").child("task-chip-0")) is .Some(_)
+    assert scene.rect_of(picker.child("task-row-0").child("task-chip-4")) is .Some(_)
+    assert scene.rect_of(picker.child("task-row-1")) is .None
     assert scene.rect_of(body.child("repo-actions").child("compare-go")) is .Some(_)
     assert scene.rect_of(body.child("turbo-notice")) is .None
     assert scene.rect_of(body.child("result")) is .None
@@ -527,8 +528,10 @@ test "running state swaps Compare for Stop in place and shows two calm rows" {
     partial.compare.turbo_done_ok = true
     let scene2 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
     let _ = scene2.step_with(partial, mut shell, ui.OutlineText {}, draw)
-    assert scene2.rect_of(running.child("row-turbo").child("resolved").child("time-box").child("time")) is .Some(_)
-    assert scene2.rect_of(running.child("row-hemo").child("resolved")) is .None
+    assert scene2.rect_of(running.child("row-turbo").child("top").child("resolved-right").child("time-box").child("time")) is .Some(_)
+    assert scene2.rect_of(running.child("row-turbo").child("track")) is .None
+    assert scene2.rect_of(running.child("row-hemo").child("top").child("resolved")) is .None
+    assert scene2.rect_of(running.child("row-hemo").child("track")) is .Some(_)
 }
 
 test "faster result shows the hero number, scaled bars, checks and actions" {
@@ -563,7 +566,10 @@ test "slower and about-the-same results are worded honestly" {
     let slower_state = initial_state()
     slower_state.compare = demo_compare("result-slower")
     match slower_state.compare.dry {
-        .Some(d) => assert speed_label(d.hemo_ms, d.turbo_ms) == "1.1× slower",
+        .Some(d) => {
+            assert speed_label(d.hemo_ms, d.turbo_ms) == "1.2× slower"
+            assert !hero_loud(d.diff.identical, d.hemo_ms, d.turbo_ms)
+        },
         .None => assert false,
     }
     let root = ui.key("root")
@@ -733,7 +739,7 @@ test "demo seeds all required states with realistic data and no process setup" {
         }
         if name == "result-slower" {
             match c.dry {
-                .Some(d) => assert speed_label(d.hemo_ms, d.turbo_ms) == "1.1× slower",
+                .Some(d) => assert speed_label(d.hemo_ms, d.turbo_ms) == "1.2× slower",
                 .None => assert false,
             }
         }
@@ -958,15 +964,15 @@ test "reduced motion swaps the progress line for static Planning text and settle
     let shell = ui.FakeShell {}
     let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
     let _ = scene.step_with(calm, mut shell, ui.OutlineText {}, draw)
-    assert scene.rect_of(running.child("row-turbo").child("planning")) is .Some(_)
-    assert scene.rect_of(running.child("row-turbo").child("line-box")) is .None
+    assert scene.rect_of(running.child("row-turbo").child("top").child("planning")) is .Some(_)
+    assert scene.rect_of(running.child("row-turbo").child("track")) is .None
 
     let normal = initial_state()
     normal.compare = demo_compare("running")
     let scene2 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
     let _ = scene2.step_with(normal, mut shell, ui.OutlineText {}, draw)
-    assert scene2.rect_of(running.child("row-turbo").child("line-box").child("line")) is .Some(_)
-    assert scene2.rect_of(running.child("row-turbo").child("planning")) is .None
+    assert scene2.rect_of(running.child("row-turbo").child("track").child("line")) is .Some(_)
+    assert scene2.rect_of(running.child("row-turbo").child("top").child("planning")) is .None
 
     let mid = initial_state()
     mid.compare = demo_compare("result-faster-mid")
@@ -976,4 +982,35 @@ test "reduced motion swaps the progress line for static Planning text and settle
     let result = root.child("center").child("column").child("body").child("stage-result").child("result")
     assert scene3.rect_of(result.child("hero").child("headline")) is .Some(_)
     assert scene3.rect_of(result.child("bars").child("bar-hemo")) is .Some(_)
+}
+
+test "task chips sit in one left-aligned row until it is really full" {
+    let five: Vec<str> = ["build", "lint", "test", "typecheck", "dev"]
+    let rows = task_rows(five, 712.0)
+    assert rows.len() == 1u64
+    assert rows[0].len() == 5u64 && rows[0][0] == 0u64 && rows[0][4] == 4u64
+    let many: Vec<str> = ["build-all-packages", "lint-everything", "test-unit", "test-integration", "typecheck", "bundle-web", "bundle-native", "docs", "format", "clean"]
+    let wrapped = task_rows(many, 712.0)
+    assert wrapped.len() > 1u64
+    // Every task appears exactly once, in original order, and no row is empty.
+    let seen = 0u64
+    for r in 0..wrapped.len() {
+        assert !wrapped[r].is_empty()
+        for ix in wrapped[r] {
+            assert ix == seen
+            seen += 1u64
+        }
+    }
+    assert seen == many.len()
+    assert task_rows(Vec.new<str>(), 712.0).is_empty()
+    assert task_chip_width("build") == 30.0 + 5.0 * 7.8
+}
+
+test "hero is red only for a matching, clearly faster plan" {
+    assert hero_loud(true, 810u64, 2140u64)
+    assert !hero_loud(false, 810u64, 2140u64)
+    assert !hero_loud(true, 1000u64, 820u64)
+    assert !hero_loud(true, 1000u64, 1020u64)
+    assert !hero_loud(true, 1000u64, 1050u64)
+    assert !hero_loud(true, 0u64, 800u64)
 }
