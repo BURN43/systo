@@ -17,11 +17,13 @@
 # (/home/systo/node for Node 22 + pnpm, /home/systo/.blood for Blood), so
 # nothing writes Mac dotfiles or builds in the shared repo directory.
 #
-# Env: SYSTO_LINUX_MACHINE (default systo-linux), KIRI (default ~/.kiri/bin/kiri).
+# Env: SYSTO_LINUX_MACHINE (default systo-linux), SYSTO_LINUX_USER (default
+# systo; an older machine may still use clot), KIRI (default ~/.kiri/bin/kiri).
 set -eu
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MACHINE="${SYSTO_LINUX_MACHINE:-systo-linux}"
+LUSER="${SYSTO_LINUX_USER:-systo}"
 KIRI="${KIRI:-$HOME/.kiri/bin/kiri}"
 [ -x "$KIRI" ] || { echo "check-linux: kiri not found at $KIRI" >&2; exit 2; }
 
@@ -58,7 +60,7 @@ trap 'exit 130' INT TERM
 # $1 repo path (same path inside, /Users is mounted), $2 HEAD, $3 base or "".
 inner='
 set -eu
-dest=/home/systo/systo-check
+dest="$HOME/systo-check"
 rm -rf "$dest"
 git clone -q "$1" "$dest"
 cd "$dest"
@@ -74,8 +76,8 @@ exec sh scripts/check-local.sh "$@"
 
 set +e
 "$KIRI" machine shell "$MACHINE" -- env -i \
-  HOME=/home/systo USER=systo LANG=C.UTF-8 TMPDIR=/tmp TERM=dumb \
-  PATH=/home/systo/node/bin:/home/systo/.blood/bin:/usr/local/bin:/usr/bin:/bin \
+  HOME=/home/$LUSER USER=$LUSER LANG=C.UTF-8 TMPDIR=/tmp TERM=dumb \
+  PATH=/home/$LUSER/node/bin:/home/$LUSER/.blood/bin:/usr/local/bin:/usr/bin:/bin \
   sh -c "$inner" sh "$repo" "$head" "$base" "$@"
 rc=$?
 set -e
