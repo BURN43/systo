@@ -132,6 +132,15 @@ priv fn dir_size(path: str) -> u64 needs { std.sys.Fs } {
     total
 }
 
+priv fn set_mode(path: str, mode: u32) needs { std.sys.Fs } fails { systo.Error } {
+    let fd = std.sys.Fs.open(path, .WriteOnly) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "open $path: $kind" },
+    }
+    let r = try std.sys.set_file_mode(fd, mode)
+    std.sys.Fs.close_quiet(fd)
+    if r is .Err(std.sys.IoError { kind, .. }) { fail systo.Error { message: "chmod $path: $kind" } }
+}
+
 priv fn mode_of(path: str) -> u64 needs { std.sys.Fs } {
     let st = std.sys.Fs.lstat(path) catch {
         std.sys.IoError { .. } => return 0,
@@ -276,6 +285,45 @@ test "hit restores a file changed with same size and mtime" {
             assert changed.len == st.len && changed.modified.ns == st.modified.ns
             assert restore(p)? is .Some(_)
             assert text("$root/pkg/dist/a.txt")? == "hello\n"
+        }
+        t.close()?
+        r?
+    }
+}
+
+test "hit restores a file whose content matches but whose mode lost +x" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-cache")?
+        let root = t.path()
+        let r = try {
+            put("$root/pkg/dist/run.sh", "#!/bin/sh\necho hi\n")?
+            set_mode("$root/pkg/dist/run.sh", 0o755)?
+            let p = plan(root, "hit4", ["dist/**"])
+            store(p, log_of(""))?
+            set_mode("$root/pkg/dist/run.sh", 0o644)?
+            assert restore(p)? is .Some(_)
+            assert (mode_of("$root/pkg/dist/run.sh") & 0o777) == 0o755
+            assert text("$root/pkg/dist/run.sh")? == "#!/bin/sh\necho hi\n"
+        }
+        t.close()?
+        r?
+    }
+}
+
+test "hit still restores a symlink output" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-cache")?
+        let root = t.path()
+        let r = try {
+            put("$root/pkg/dist/real.txt", "real\n")?
+            io(try std.sys.Fs.symlink("real.txt", "$root/pkg/dist/link.txt"))?
+            let p = plan(root, "hit5", ["dist/**"])
+            store(p, log_of(""))?
+            io(try std.sys.Fs.remove("$root/pkg/dist/link.txt"))?
+            io(try std.sys.Fs.symlink("elsewhere.txt", "$root/pkg/dist/link.txt"))?
+            assert restore(p)? is .Some(_)
+            assert kind("$root/pkg/dist/link.txt") == .Some(std.sys.FileKind.Symlink)
+            assert (std.sys.Fs.read_link("$root/pkg/dist/link.txt") ?? "") == "real.txt"
         }
         t.close()?
         r?

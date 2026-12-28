@@ -10,8 +10,9 @@ pre-release.
 ### Changed
 
 - **Cached runs skip restoring outputs that already match.** On a cache hit,
-  output files whose size and BLAKE3 content equal the cached manifest are
-  left untouched; only missing or different files are written. Entries
+  output files whose size, mode and BLAKE3 content equal the cached manifest
+  are left untouched; only missing, different or mode-changed files are
+  written. Entries
   stored before per-file hashes existed fall back to a full restore.
 
 ### Added

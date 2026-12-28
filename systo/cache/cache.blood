@@ -120,7 +120,7 @@ pub fn restore(p: Plan) -> Option<Vec<u8>> needs { std.sys.Fs } fails { systo.Er
         if it.kind == "file" && it.hash != "" {
             if kind_of(to)? == .Some(std.sys.FileKind.File) {
                 let st = try std.sys.Fs.lstat(to)
-                if st is .Ok(s) && s.len == it.size && (systo.hash.file(to, .File) ?? "") == it.hash {
+                if st is .Ok(s) && s.len == it.size && (s.mode.to_u64() & 0o7777) == (it.mode & 0o7777) && (systo.hash.file(to, .File) ?? "") == it.hash {
                     continue
                 }
             }
@@ -207,7 +207,7 @@ priv fn fill(tmp: str, p: Plan, entries: Vec<systo.inputs.Entry>, log: Vec<u8>) 
             } else {
                 let r = try std.sys.Fs.copy_file(from, std.path.join(files, "$i"))
                 if r is .Err(std.sys.IoError { kind, path }) { fail systo.Error { message: "cannot store $from: $path: $kind" } }
-                items.push(Item { path: en.path.clone(), kind: "file", target: "", size: st.len, hash: file_hash })
+                items.push(Item { path: en.path.clone(), kind: "file", target: "", mode: st.mode.to_u64(), size: st.len, hash: file_hash })
             }
         } else if en.kind == std.sys.FileKind.Dir {
             items.push(Item { path: en.path.clone(), kind: "dir", target: "" })
