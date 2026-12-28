@@ -1,0 +1,14 @@
+{
+  "name": "systo",
+  "version": "0.0.0",
+  "description": "systo: a Turborepo-compatible monorepo task runner. Installs the prebuilt systo binary for your platform.",
+  "keywords": ["monorepo", "task-runner", "turborepo", "build", "cache"],
+  "license": "MIT",
+  "homepage": "https://github.com/BURN43/systo#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/BURN43/systo.git", "directory": "npm/systo" },
+  "bugs": "https://github.com/BURN43/systo/issues",
+  "bin": { "systo": "bin/systo.js" },
+  "files": ["bin/systo.js", "README.md", "LICENSE", "THIRD-PARTY-NOTICES.md"],
+  "engines": { "node": ">=18" },
+  "optionalDependencies": {}
+}

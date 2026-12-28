@@ -44,17 +44,17 @@ fn demo_raw(tool: str) -> str {
     out
 }
 
-fn demo_dry(turbo_ms: u64, hemo_ms: u64) -> DryView {
+fn demo_dry(turbo_ms: u64, systo_ms: u64) -> DryView {
     let t = demo_summary()
     let c = demo_summary()
     let d = diff_dry(t, c)
     DryView {
-        turbo_ok: true, hemo_ok: true, turbo_ms, hemo_ms, turbo_exit: 0, hemo_exit: 0,
-        turbo_err: "", hemo_err: "", turbo_raw: demo_raw("turbo"), hemo_raw: demo_raw("hemo"), diff: d,
+        turbo_ok: true, systo_ok: true, turbo_ms, systo_ms, turbo_exit: 0, systo_exit: 0,
+        turbo_err: "", systo_err: "", turbo_raw: demo_raw("turbo"), systo_raw: demo_raw("systo"), diff: d,
     }
 }
 
-fn demo_dry_mismatch(turbo_ms: u64, hemo_ms: u64) -> DryView {
+fn demo_dry_mismatch(turbo_ms: u64, systo_ms: u64) -> DryView {
     let t = demo_summary()
     let c = demo_summary()
     for i in 0..c.tasks.len() {
@@ -72,8 +72,8 @@ fn demo_dry_mismatch(turbo_ms: u64, hemo_ms: u64) -> DryView {
     }
     let d = diff_dry(t, c)
     DryView {
-        turbo_ok: true, hemo_ok: true, turbo_ms, hemo_ms, turbo_exit: 0, hemo_exit: 0,
-        turbo_err: "", hemo_err: "", turbo_raw: demo_raw("turbo"), hemo_raw: demo_raw("hemo"), diff: d,
+        turbo_ok: true, systo_ok: true, turbo_ms, systo_ms, turbo_exit: 0, systo_exit: 0,
+        turbo_err: "", systo_err: "", turbo_raw: demo_raw("turbo"), systo_raw: demo_raw("systo"), diff: d,
     }
 }
 
@@ -89,7 +89,7 @@ fn demo_base() -> CompareState {
     c.turbo_sys_bin = "turbo"
     c.turbo_bin = "turbo"
     c.turbo_version = DEMO_TURBO_VERSION
-    c.hemo_bin = "hemo"
+    c.systo_bin = "systo"
     c
 }
 
@@ -102,7 +102,7 @@ fn demo_error() -> CompareState {
     c.turbo_sys_bin = "turbo"
     c.turbo_bin = "turbo"
     c.turbo_version = DEMO_TURBO_VERSION
-    c.hemo_bin = "hemo"
+    c.systo_bin = "systo"
     c
 }
 
@@ -153,7 +153,7 @@ pub fn demo_compare(name: str) -> CompareState {
             c.turbo_sys_bin = "turbo"
             c.turbo_bin = "turbo"
             c.turbo_version = DEMO_TURBO_VERSION
-            c.hemo_bin = "hemo"
+            c.systo_bin = "systo"
             c
         },
     }

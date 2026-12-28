@@ -1,0 +1,378 @@
+namespace systo.cache
+
+/// How a task's output shows (`outputLogs` in turbo.json, `--output-logs`), as in Turborepo 2.11:
+/// - `Full`: everything, live and replayed on a hit;
+/// - `HashOnly`: only the `cache miss, executing <hash>` / `cache hit, suppressing logs` line;
+/// - `NewOnly`: output of tasks that run, the hash line only for hits;
+/// - `ErrorsOnly`: nothing unless the task fails, then all of its output;
+/// - `None`: nothing.
+@derive(std.Eq, std.Show, Copy)
+pub enum LogMode { Full, HashOnly, NewOnly, ErrorsOnly, None }
+
+/// `full`, `hash-only`, `new-only`, `errors-only` or `none`; `what` names the source in errors.
+pub fn parse_log_mode(v: str, what: str) -> LogMode fails { systo.Error } {
+    if v == "full" { return .Full }
+    if v == "hash-only" { return .HashOnly }
+    if v == "new-only" { return .NewOnly }
+    if v == "errors-only" { return .ErrorsOnly }
+    if v == "none" { return .None }
+    fail systo.Error { message: "$what: `$v`: expected full, hash-only, new-only, errors-only or none" }
+}
+
+/// What the executor does with the cache for one task.
+pub struct Plan {
+    /// the cache directory, absolute
+    pub dir: str,
+    /// the task hash: the entry's name
+    pub hash: str,
+    /// look the entry up and restore it instead of running (off with `--force`, `cache: false`,
+    /// `--cache=local:w`)
+    pub read: bool,
+    /// store the outputs and the log after the script succeeded (off with `cache: false` and
+    /// `--cache=local:r`)
+    pub write: bool,
+    /// `--force`: an existing entry is replaced by the new one
+    pub force: bool = false,
+    /// workspace root, absolute
+    pub root: str,
+    /// the package directory, absolute
+    pub package_dir: str,
+    /// the task's `outputs` globs
+    pub outputs: Vec<str>,
+    pub logs: LogMode,
+    /// store output files zstd-compressed (entry format version 2)
+    pub compress: bool = false,
+    /// after storing, prune least-recently-used entries until the cache is at most this many
+    /// bytes (absent: no limit)
+    pub max_bytes: Option<u64> = .None,
+}
+
+/// Versions of the entry layout; entries of another version are misses.
+pub const FORMAT_PLAIN: u64 = 1
+pub const FORMAT_ZSTD: u64 = 2
+priv const MANIFEST: str = "manifest.json"
+priv const LOG: str = "log"
+priv const FILES: str = "f"
+
+/// One output in an entry. `kind` is `file` (its bytes are `f/<index>`), `dir` (restored even
+/// when empty) or `symlink` (`target` is the link's text). `mode` and `size` are used by
+/// compressed (version 2) entries: the file's permission bits and uncompressed byte count.
+@derive(std.Json, std.Show)
+priv struct Item {
+    path: str,
+    kind: str,
+    target: str,
+    mode: u64 = 0,
+    size: u64 = 0,
+}
+
+/// An entry's `manifest.json`, written last: an entry without one is incomplete.
+@derive(std.Json, std.Show)
+priv struct Manifest {
+    version: u64,
+    entries: Vec<Item>,
+}
+
+/// Whether the cache has a complete entry for the plan's hash.
+pub fn has(p: Plan) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(std.path.join(entry_dir(p), MANIFEST)) ?? false
+}
+
+/// Restores the outputs stored for the plan's hash into the package (files byte-identical with
+/// their permission bits, empty directories, symlinks as symlinks) and answers the stored log;
+/// `.None` when there is no complete entry. Whatever is in the way of an output (a file, a
+/// symlink, a directory of the other kind) is replaced; other files are left alone, as in
+/// Turborepo. A damaged entry fails: the caller runs the task instead.
+pub fn restore(p: Plan) -> Option<Vec<u8>> needs { std.sys.Fs } fails { systo.Error } {
+    let e = entry_dir(p)
+    let mpath = std.path.join(e, MANIFEST)
+    let text = std.sys.Fs.read_text(mpath) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound {
+            return .None
+        } else {
+            fail systo.Error { message: "cannot read $mpath: $kind" }
+        },
+        std.Malformed { .. } => fail systo.Error { message: "$mpath: not valid UTF-8" },
+    }
+    let m = std.json.decode<Manifest>(text) catch {
+        _ => fail systo.Error { message: "$mpath: not a systo cache manifest" },
+    }
+    if m.version != FORMAT_PLAIN && m.version != FORMAT_ZSTD { return .None }
+    let log = std.sys.Fs.read(std.path.join(e, LOG)) catch {
+        std.sys.IoError { kind, path } => fail systo.Error { message: "cannot read $path: $kind" },
+    }
+    for i in 0..m.entries.len() {
+        let it = m.entries[i].clone()
+        let to = std.path.normalize(std.path.join(p.package_dir, it.path))
+        if !to.starts_with("${p.root}/") {
+            fail systo.Error { message: "$mpath: output `${it.path}` leaves the repository" }
+        }
+        if it.kind == "dir" {
+            if kind_of(to)? != .Some(std.sys.FileKind.Dir) {
+                clear(to)?
+                io(try std.sys.Fs.make_dir_all(to))?
+            }
+            continue
+        }
+        io(try std.sys.Fs.make_dir_all(std.path.parent(to) ?? "/"))?
+        clear(to)?
+        if it.kind == "file" {
+            let from = std.path.join(std.path.join(e, FILES), "$i")
+            if m.version == FORMAT_ZSTD {
+                restore_compressed(from, to, it.size, it.mode, mpath)?
+            } else {
+                let r = try std.sys.Fs.copy_file(from, to)
+                if r is .Err(std.sys.IoError { kind, path }) { fail systo.Error { message: "cannot restore $to from $path: $kind" } }
+            }
+        } else if it.kind == "symlink" {
+            io(try std.sys.Fs.symlink(it.target, to))?
+        } else {
+            fail systo.Error { message: "$mpath: unknown kind `${it.kind}`" }
+        }
+    }
+    // rewrite the manifest atomically to mark the entry recently used for cache pruning
+    std.sys.Fs.write_atomic(mpath, std.bytes.of_str(text)) ?? ()
+    .Some(log)
+}
+
+/// Restores one zstd-compressed file and its permission bits.
+priv fn restore_compressed(from: str, to: str, size: u64, mode: u64, mpath: str) needs { std.sys.Fs } fails { systo.Error } {
+    let z = std.sys.Fs.read(from) catch {
+        std.sys.IoError { kind, path } => fail systo.Error { message: "cannot restore $to from $path: $kind" },
+    }
+    let raw = std.compress.zstd.decompress(z, size) catch {
+        _ => fail systo.Error { message: "$mpath: damaged compressed output" },
+    }
+    if raw.len() != size { fail systo.Error { message: "$mpath: damaged compressed output" } }
+    io(try std.sys.Fs.write(to, raw))?
+    if mode != 0 {
+        let fd = std.sys.Fs.open(to, .WriteOnly) catch {
+            std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot restore $to: $kind" },
+        }
+        let r = try std.sys.set_file_mode(fd, mode.to_u32())
+        std.sys.Fs.close_quiet(fd)
+        if r is .Err(std.sys.IoError { kind, .. }) { fail systo.Error { message: "cannot restore $to: $kind" } }
+    }
+}
+
+/// Stores the task's outputs (`systo.inputs.outputs` of the plan's globs) and `log` under the
+/// plan's hash. The entry is built in a fresh temporary directory next to the entries and moved
+/// into place with one rename, so a reader (another systo run included) sees a complete entry or
+/// none. When an entry is there already it is kept, unless `force` (or it is incomplete): then
+/// the new one replaces it.
+pub fn store(p: Plan, log: Vec<u8>) needs { std.sys.Fs, std.sys.Clock } fails { systo.Error } {
+    let entries = systo.inputs.outputs(p.root, p.package_dir, p.outputs)?
+    io(try std.sys.Fs.make_dir_all(p.dir))?
+    let tmp = fresh_dir(p.dir, ".tmp-${p.hash}")?
+    let r = try fill(tmp, p, entries, log)
+    if r is .Err(e) {
+        discard(tmp)
+        fail e
+    }
+    publish(p, tmp)?
+    if p.max_bytes is .Some(limit) { let _ = prune(p.dir, limit) }
+}
+
+/// Copies the outputs and writes the log, then the manifest.
+priv fn fill(tmp: str, p: Plan, entries: Vec<systo.inputs.Entry>, log: Vec<u8>) needs { std.sys.Fs } fails { systo.Error } {
+    let files = std.path.join(tmp, FILES)
+    io(try std.sys.Fs.create_dir(files))?
+    let items: Vec<Item> = []
+    for i in 0..entries.len() {
+        let en = entries[i].clone()
+        let from = std.path.normalize(std.path.join(p.package_dir, en.path))
+        if en.kind == std.sys.FileKind.File {
+            if p.compress {
+                let st = std.sys.Fs.lstat(from) catch {
+                    std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot store $from: $kind" },
+                }
+                let raw = std.sys.Fs.read(from) catch {
+                    std.sys.IoError { kind, path } => fail systo.Error { message: "cannot store $from: $path: $kind" },
+                }
+                let z = std.compress.zstd.compress(raw)
+                io(try std.sys.Fs.write(std.path.join(files, "$i"), z))?
+                items.push(Item { path: en.path.clone(), kind: "file", target: "", mode: st.mode.to_u64(), size: raw.len() })
+            } else {
+                let r = try std.sys.Fs.copy_file(from, std.path.join(files, "$i"))
+                if r is .Err(std.sys.IoError { kind, path }) { fail systo.Error { message: "cannot store $from: $path: $kind" } }
+                items.push(Item { path: en.path.clone(), kind: "file", target: "" })
+            }
+        } else if en.kind == std.sys.FileKind.Dir {
+            items.push(Item { path: en.path.clone(), kind: "dir", target: "" })
+        } else if en.kind == std.sys.FileKind.Symlink {
+            let target = std.sys.Fs.read_link(from) catch {
+                std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read the symlink $from: $kind" },
+            }
+            items.push(Item { path: en.path.clone(), kind: "symlink", target })
+        } else {
+            fail systo.Error { message: "cannot cache $from: not a file, directory or symlink" }
+        }
+    }
+    io(try std.sys.Fs.write(std.path.join(tmp, LOG), log))?
+    let version = if p.compress { FORMAT_ZSTD } else { FORMAT_PLAIN }
+    let m = Manifest { version, entries: items }
+    io(try std.sys.Fs.write(std.path.join(tmp, MANIFEST), std.bytes.of_str(std.json.encode(m))))?
+}
+
+/// Moves the finished entry `tmp` to its place.
+priv fn publish(p: Plan, tmp: str) needs { std.sys.Fs, std.sys.Clock } fails { systo.Error } {
+    let dest = entry_dir(p)
+    let r = try std.sys.Fs.rename(tmp, dest)
+    let .Err(std.sys.IoError { kind, path }) = r else { return }
+    if !(kind is .Exists || kind is .NotEmpty) {
+        discard(tmp)
+        fail systo.Error { message: "cannot store the cache entry $path: $kind" }
+    }
+    if !p.force && has(p) {
+        // another run stored this hash first: keep its entry
+        discard(tmp)
+        return
+    }
+    // replace: move the old entry aside (readers see it or none), then move the new one in
+    let old = fresh_name(p.dir, ".old-${p.hash}")
+    std.sys.Fs.rename(dest, old) ?? () // fails when already gone: the rename below decides
+    let again = try std.sys.Fs.rename(tmp, dest)
+    discard(old)
+    if again is .Err(_) {
+        // yet another run won the race; its entry is as good as ours
+        discard(tmp)
+    }
+}
+
+priv fn entry_dir(p: Plan) -> str {
+    std.path.join(p.dir, p.hash)
+}
+
+/// Removes least-recently-used entries under `dir` until their total size is at most
+/// `max_bytes` and answers the bytes removed. A run holds `.prune.lock` while pruning so
+/// concurrent runs serialize; removals are best effort (a damaged or disappearing entry is
+/// skipped, and 0 is answered when the lock or directory cannot be used).
+pub fn prune(dir: str, max_bytes: u64) -> u64 needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(dir) ?? false) { return 0 }
+    let lock = std.path.join(dir, ".prune.lock")
+    std.sys.Fs.with_lock(lock, std.os.FlockMode.Exclusive) {
+        prune_locked(dir, max_bytes)
+    } catch {
+        std.sys.IoError { .. } => 0,
+    }
+}
+
+priv fn prune_locked(dir: str, max_bytes: u64) -> u64 needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { .. } => return 0,
+    }
+    let names: Vec<str> = []
+    let sizes: Vec<u64> = []
+    let times: Vec<i64> = []
+    let total: u64 = 0
+    for e in entries {
+        if e.kind != std.sys.FileKind.Dir || e.name.starts_with(".") { continue }
+        let path = std.path.join(dir, e.name)
+        let mpath = std.path.join(path, MANIFEST)
+        let st = std.sys.Fs.lstat(mpath) catch {
+            std.sys.IoError { .. } => continue,
+        }
+        let sz = tree_size(path)
+        names.push(e.name.clone())
+        sizes.push(sz)
+        times.push(st.modified.ns)
+        total += sz
+    }
+    if total <= max_bytes { return 0 }
+    // sort oldest (least recently used) first
+    let order: Vec<u64> = []
+    for i in 0..names.len() { order.push(i) }
+    for i in 1..order.len() {
+        let key = order[i]
+        let j = i
+        while j > 0 && times[order[j - 1]] > times[key] {
+            order[j] = order[j - 1]
+            j -= 1
+        }
+        order[j] = key
+    }
+    let removed: u64 = 0
+    for k in order {
+        if total <= max_bytes { break }
+        let path = std.path.join(dir, names[k])
+        std.sys.Fs.remove_tree(path) catch {
+            std.sys.IoError { .. } => continue,
+        }
+        if total > sizes[k] {
+            total -= sizes[k]
+            removed += sizes[k]
+        } else {
+            removed += total
+            total = 0
+        }
+    }
+    removed
+}
+
+/// Total bytes of the regular files under `path` (symlinks are not followed).
+priv fn tree_size(path: str) -> u64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { .. } => return 0,
+    }
+    if st.kind == std.sys.FileKind.Dir {
+        let total: u64 = 0
+        let entries = std.sys.Fs.list(path) catch {
+            std.sys.IoError { .. } => return total,
+        }
+        for e in entries {
+            total += tree_size(std.path.join(path, e.name))
+        }
+        return total
+    }
+    st.len
+}
+
+/// A new, empty directory `<dir>/<stem>-<n>` no other run uses (creating it is the claim).
+priv fn fresh_dir(dir: str, stem: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { systo.Error } {
+    for k in 0..1000 {
+        let path = fresh_name(dir, "$stem-$k")
+        let r = try std.sys.Fs.create_dir(path)
+        match r {
+            .Ok(_) => return path,
+            .Err(std.sys.IoError { kind, .. }) => if !(kind is .Exists) {
+                fail systo.Error { message: "cannot create $path: $kind" }
+            },
+        }
+    }
+    fail systo.Error { message: "cannot create a temporary directory in $dir" }
+}
+
+priv fn fresh_name(dir: str, stem: str) -> str needs { std.sys.Clock } {
+    std.path.join(dir, "$stem-${std.sys.Clock.wall().ns}")
+}
+
+/// What is at `path` without following a symlink; `.None` when nothing is.
+priv fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { systo.Error } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound {
+            return .None
+        } else {
+            fail systo.Error { message: "cannot read $path: $kind" }
+        },
+    }
+    .Some(st.kind)
+}
+
+/// Removes whatever is at `path` (a directory with its contents); nothing there is fine.
+priv fn clear(path: str) needs { std.sys.Fs } fails { systo.Error } {
+    let .Some(k) = kind_of(path)? else { return }
+    if k == std.sys.FileKind.Dir {
+        io(try std.sys.Fs.remove_tree(path))?
+    } else {
+        io(try std.sys.Fs.remove(path))?
+    }
+}
+
+/// Best-effort removal of a temporary entry: a leftover is harmless.
+priv fn discard(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove_tree(path) ?? ()
+}
+
+priv fn io(r: Result<(), std.sys.IoError>) fails { systo.Error } {
+    if r is .Err(std.sys.IoError { kind, path }) { fail systo.Error { message: "$path: $kind" } }
+}

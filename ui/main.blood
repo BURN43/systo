@@ -1,4 +1,4 @@
-/// hemo public app: one screen that answers "How fast would hemo be on my repo?".
+/// systo public app: one screen that answers "How fast would systo be on my repo?".
 /// Internal checks live in scripts/check-local.sh; the app only compares dry-run plans
 /// and asks explicitly before running repository scripts.
 namespace checkui
@@ -134,7 +134,7 @@ fn on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> n
         },
         .CopyResult => {
             let summary = match s.compare.dry {
-                .Some(d) => result_summary(d.hemo_ms, d.turbo_ms, d.diff),
+                .Some(d) => result_summary(d.systo_ms, d.turbo_ms, d.diff),
                 .None => "",
             }
             let ok = !summary.is_empty() && copy_text(summary)
@@ -162,11 +162,11 @@ fn path_exists(path: str) -> bool needs { std.sys.Fs } {
 
 fn find_root() -> str needs { std.sys.Fs, std.sys.FsSys } {
     let cwd: str = try { std.sys.cwd()? } catch { std.sys.IoError { .. } => "." }
-    if path_exists(std.path.join(cwd, "hemo/package.blood")) { return cwd }
+    if path_exists(std.path.join(cwd, "systo/package.blood")) { return cwd }
     let up = std.path.join(cwd, "..")
-    if path_exists(std.path.join(up, "hemo/package.blood")) { return std.path.normalize(up) }
+    if path_exists(std.path.join(up, "systo/package.blood")) { return std.path.normalize(up) }
     let up2 = std.path.join(up, "..")
-    if path_exists(std.path.join(up2, "hemo/package.blood")) { return std.path.normalize(up2) }
+    if path_exists(std.path.join(up2, "systo/package.blood")) { return std.path.normalize(up2) }
     cwd
 }
 
@@ -217,7 +217,7 @@ pub fn main() -> u8 {
                 .Some(c) => c,
                 .None => demo_compare(name),
             }
-            // Demo mode stays process-free; reduced motion is forced with HEMO_REDUCE_MOTION=1.
+            // Demo mode stays process-free; reduced motion is forced with SYSTO_REDUCE_MOTION=1.
             state.compare.reduce_motion = env_reduce_motion()
             if state.compare.reduce_motion { state.compare.anim_step = 5u8 }
         } else {
@@ -226,9 +226,9 @@ pub fn main() -> u8 {
             state.compare.home = std.sys.Env.var("HOME") ?? ""
             if state.compare.home.is_empty() { state.compare.home = std.sys.Env.var("USERPROFILE") ?? "" }
             let app_dir = exe_dir()
-            let hemo_pick = find_hemo(app_dir, root)
-            state.compare.hemo_bin = hemo_pick.path
-            state.compare.hemo_hint = hemo_pick.hint
+            let systo_pick = find_systo(app_dir, root)
+            state.compare.systo_bin = systo_pick.path
+            state.compare.systo_hint = systo_pick.hint
             let turbo_pick = find_turbo(root)
             state.compare.turbo_sys_bin = turbo_pick.path
             state.compare.turbo_sys_hint = turbo_pick.hint

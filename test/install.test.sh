@@ -5,8 +5,8 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 INSTALL="$ROOT/install.sh"
-SH="${HEMO_TEST_SH:-sh}" # shell that runs install.sh, e.g. HEMO_TEST_SH=dash
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/hemo-install-test.XXXXXX")"
+SH="${SYSTO_TEST_SH:-sh}" # shell that runs install.sh, e.g. SYSTO_TEST_SH=dash
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/systo-install-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 pass=0
 fail=0
@@ -23,16 +23,16 @@ sha256() {
 REL="$WORK/release"
 mkdir -p "$REL"
 for t in macos-arm64 linux-x64 linux-arm64; do
-  printf '#!/bin/sh\necho "fake hemo %s"\n' "$t" > "$REL/hemo-$t"
-  chmod +x "$REL/hemo-$t"
+  printf '#!/bin/sh\necho "fake systo %s"\n' "$t" > "$REL/systo-$t"
+  chmod +x "$REL/systo-$t"
 done
-(cd "$REL" && for f in hemo-*; do printf '%s  %s\n' "$(sha256 "$f")" "$f"; done > SHA256SUMS)
+(cd "$REL" && for f in systo-*; do printf '%s  %s\n' "$(sha256 "$f")" "$f"; done > SHA256SUMS)
 BASE="file://$REL"
 
 # run_install NAME UNAME_S UNAME_M [args...]: runs install.sh with a faked platform.
 run_install() {
   name="$1"; s="$2"; m="$3"; shift 3
-  HEMO_INSTALL_BASE_URL="$BASE" HEMO_UNAME_S="$s" HEMO_UNAME_M="$m" HOME="$WORK/home-$name" \
+  SYSTO_INSTALL_BASE_URL="$BASE" SYSTO_UNAME_S="$s" SYSTO_UNAME_M="$m" HOME="$WORK/home-$name" \
     $SH "$INSTALL" "$@" > "$WORK/$name.out" 2>&1
 }
 
@@ -41,10 +41,10 @@ for case in "Darwin arm64 macos-arm64" "Linux x86_64 linux-x64" "Linux amd64 lin
             "Linux aarch64 linux-arm64" "Linux arm64 linux-arm64"; do
   set -- $case
   name="detect-$3-$2"
-  if run_install "$name" "$1" "$2" && out="$("$WORK/home-$name/.local/bin/hemo")" && [ "$out" = "fake hemo $3" ]; then
-    ok "$1/$2 installs hemo-$3 to ~/.local/bin"
+  if run_install "$name" "$1" "$2" && out="$("$WORK/home-$name/.local/bin/systo")" && [ "$out" = "fake systo $3" ]; then
+    ok "$1/$2 installs systo-$3 to ~/.local/bin"
   else
-    not_ok "$1/$2 installs hemo-$3 to ~/.local/bin" "$(cat "$WORK/$name.out")"
+    not_ok "$1/$2 installs systo-$3 to ~/.local/bin" "$(cat "$WORK/$name.out")"
   fi
 done
 
@@ -54,7 +54,7 @@ for case in "Darwin x86_64" "Linux i686" "MINGW64_NT x86_64" "FreeBSD amd64"; do
   name="unsupported-$1-$2"
   if run_install "$name" "$1" "$2"; then
     not_ok "$1/$2 is refused" "exit 0"
-  elif [ -e "$WORK/home-$name/.local/bin/hemo" ]; then
+  elif [ -e "$WORK/home-$name/.local/bin/systo" ]; then
     not_ok "$1/$2 is refused" "a binary was installed"
   elif grep -q "unsupported platform" "$WORK/$name.out"; then
     ok "$1/$2 is refused"
@@ -64,27 +64,27 @@ for case in "Darwin x86_64" "Linux i686" "MINGW64_NT x86_64" "FreeBSD amd64"; do
 done
 
 # --- --prefix installs to PREFIX/bin ---
-if run_install prefix Linux x86_64 --prefix "$WORK/pfx" && [ -x "$WORK/pfx/bin/hemo" ] \
-   && [ ! -e "$WORK/home-prefix/.local/bin/hemo" ]; then
-  ok "--prefix DIR installs to DIR/bin/hemo"
+if run_install prefix Linux x86_64 --prefix "$WORK/pfx" && [ -x "$WORK/pfx/bin/systo" ] \
+   && [ ! -e "$WORK/home-prefix/.local/bin/systo" ]; then
+  ok "--prefix DIR installs to DIR/bin/systo"
 else
-  not_ok "--prefix DIR installs to DIR/bin/hemo" "$(cat "$WORK/prefix.out")"
+  not_ok "--prefix DIR installs to DIR/bin/systo" "$(cat "$WORK/prefix.out")"
 fi
 
-# --- checksum mismatch: refuse, install nothing, keep an existing hemo ---
+# --- checksum mismatch: refuse, install nothing, keep an existing systo ---
 BAD="$WORK/bad"
 cp -R "$REL" "$BAD"
-printf '#!/bin/sh\necho tampered\n' > "$BAD/hemo-linux-x64"
+printf '#!/bin/sh\necho tampered\n' > "$BAD/systo-linux-x64"
 mkdir -p "$WORK/home-bad/.local/bin"
-printf '#!/bin/sh\necho previous\n' > "$WORK/home-bad/.local/bin/hemo"
-chmod +x "$WORK/home-bad/.local/bin/hemo"
-if HEMO_INSTALL_BASE_URL="file://$BAD" HEMO_UNAME_S=Linux HEMO_UNAME_M=x86_64 HOME="$WORK/home-bad" \
+printf '#!/bin/sh\necho previous\n' > "$WORK/home-bad/.local/bin/systo"
+chmod +x "$WORK/home-bad/.local/bin/systo"
+if SYSTO_INSTALL_BASE_URL="file://$BAD" SYSTO_UNAME_S=Linux SYSTO_UNAME_M=x86_64 HOME="$WORK/home-bad" \
      $SH "$INSTALL" > "$WORK/bad.out" 2>&1; then
   not_ok "checksum mismatch is refused" "exit 0"
-elif [ "$("$WORK/home-bad/.local/bin/hemo")" != previous ]; then
-  not_ok "checksum mismatch is refused" "existing hemo was replaced"
+elif [ "$("$WORK/home-bad/.local/bin/systo")" != previous ]; then
+  not_ok "checksum mismatch is refused" "existing systo was replaced"
 elif grep -q "checksum mismatch" "$WORK/bad.out"; then
-  ok "checksum mismatch is refused, existing hemo kept"
+  ok "checksum mismatch is refused, existing systo kept"
 else
   not_ok "checksum mismatch is refused" "$(cat "$WORK/bad.out")"
 fi
@@ -92,11 +92,11 @@ fi
 # --- asset missing from SHA256SUMS: refuse ---
 NOSUM="$WORK/nosum"
 cp -R "$REL" "$NOSUM"
-grep -v 'hemo-linux-arm64$' "$REL/SHA256SUMS" > "$NOSUM/SHA256SUMS"
-if HEMO_INSTALL_BASE_URL="file://$NOSUM" HEMO_UNAME_S=Linux HEMO_UNAME_M=aarch64 HOME="$WORK/home-nosum" \
+grep -v 'systo-linux-arm64$' "$REL/SHA256SUMS" > "$NOSUM/SHA256SUMS"
+if SYSTO_INSTALL_BASE_URL="file://$NOSUM" SYSTO_UNAME_S=Linux SYSTO_UNAME_M=aarch64 HOME="$WORK/home-nosum" \
      $SH "$INSTALL" > "$WORK/nosum.out" 2>&1; then
   not_ok "asset without a checksum is refused" "exit 0"
-elif [ -e "$WORK/home-nosum/.local/bin/hemo" ]; then
+elif [ -e "$WORK/home-nosum/.local/bin/systo" ]; then
   not_ok "asset without a checksum is refused" "a binary was installed"
 else
   ok "asset without a checksum is refused"
@@ -104,8 +104,8 @@ fi
 
 # --- truncated download (no final main call): defines functions only, installs nothing ---
 sed '$d' "$INSTALL" > "$WORK/truncated.sh"
-if HEMO_INSTALL_BASE_URL="$BASE" HEMO_UNAME_S=Linux HEMO_UNAME_M=x86_64 HOME="$WORK/home-trunc" \
-     $SH "$WORK/truncated.sh" > "$WORK/trunc.out" 2>&1 && [ ! -e "$WORK/home-trunc/.local/bin/hemo" ]; then
+if SYSTO_INSTALL_BASE_URL="$BASE" SYSTO_UNAME_S=Linux SYSTO_UNAME_M=x86_64 HOME="$WORK/home-trunc" \
+     $SH "$WORK/truncated.sh" > "$WORK/trunc.out" 2>&1 && [ ! -e "$WORK/home-trunc/.local/bin/systo" ]; then
   ok "a truncated script installs nothing"
 else
   not_ok "a truncated script installs nothing" "$(cat "$WORK/trunc.out")"

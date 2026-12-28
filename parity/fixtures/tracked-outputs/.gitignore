@@ -1,4 +1,4 @@
 node_modules/
 .turbo/
-.hemo/
+.systo/
 .parity-exec.log

@@ -25,8 +25,8 @@ The simplicity of Turborepo. Without the JavaScript limitation. Language-agnosti
 
 ## Social preview
 
-Text card, same as the tagline: dark background, a single small hemo mark on
-the left, **"hemo"** in a plain sans-serif, the tagline "The simplicity of
+Text card, same as the tagline: dark background, a single small systo mark on
+the left, **"systo"** in a plain sans-serif, the tagline "The simplicity of
 Turborepo. Without the JavaScript limitation." in smaller type, and "MIT ·
 single binary · macOS & Linux" as a footer. No benchmark numbers in the image
 so it does not need updating when results change. 1280×640 px.

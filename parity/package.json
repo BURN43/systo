@@ -1,8 +1,8 @@
 {
-  "name": "hemo-parity",
+  "name": "systo-parity",
   "private": true,
   "type": "module",
-  "description": "Parity harness: runs fixture scenarios against turbo and hemo and compares task graphs and cache hits/misses.",
+  "description": "Parity harness: runs fixture scenarios against turbo and systo and compares task graphs and cache hits/misses.",
   "packageManager": "pnpm@10.4.1",
   "engines": {
     "node": ">=22.18"

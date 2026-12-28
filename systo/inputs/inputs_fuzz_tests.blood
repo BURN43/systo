@@ -1,0 +1,40 @@
+namespace systo.inputs
+
+priv fn gf_bases() -> Vec<str> {
+    [
+        "dist/**", "!dist/*.map", "src/**/*.ts", "**", "*", "a/**/b", "a[0-9]", "a[!0-9]", "a{b,c}",
+        "!", "/abs/**", "../up", "./rel", "a//b", "**/**/**", "[", "]", "{", "}", "\\", "$$TURBO_ROOT$$/x",
+        "node_modules/", ".git/**", "a*?[]{}", "**/.*",
+    ]
+}
+
+priv fn gf_input(mut t: std.Tape) -> str {
+    let k = t.pick(3u64)
+    if k == 0u64 { return t.ascii(40u64) }
+    let bases = gf_bases()
+    let base = bases[t.pick(bases.len())].clone()
+    let op = t.pick(3u64)
+    if op == 0u64 && base.len() > 0u64 {
+        let at = t.pick(base.len() + 1u64)
+        return base[0..at].clone()
+    }
+    if op == 1u64 {
+        let at = t.pick(base.len() + 1u64)
+        return "${base[0..at]}${t.ascii(3u64)}${base[at..base.len()]}"
+    }
+    base
+}
+
+test "fuzz glob matching and gitignore rules never trap" (seed: u64, mut t: std.Tape) {
+    let pat = gf_input(mut t)
+    let path = gf_input(mut t)
+    let _ = walk.glob_at_bytes(pat, std.bytes.of_str(path), .Sensitive)
+    let g = walk.Glob.parse(pat)
+    let _ = g.matches(path, .File)
+    let rule = gf_input(mut t)
+    let ig = walk.Ignore.empty()
+    ig.add("", rule)
+    let _ = ig.ignored(path, .File)
+    let _ = ig.verdict(path, .File)
+    assert pat.len() >= 0u64
+}

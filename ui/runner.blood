@@ -33,7 +33,7 @@ pub enum Msg {
     CloneOutput { text: str }
     CloneDone { ok: bool, exit_code: i64, ms: u64, output: str, stopped: bool }
     DryStep { which: u8, ok: bool, ms: u64 }
-    DryDone { turbo: ToolRun, hemo: ToolRun }
+    DryDone { turbo: ToolRun, systo: ToolRun }
     RealStart { which: u8 }
     RealOutput { which: u8, text: str }
     RealDone { which: u8, ok: bool, exit_code: i64, ms: u64, stopped: bool }

@@ -1,0 +1,312 @@
+namespace systo.cli
+
+/// `--dry`: print what would run instead of running it (`--dry` alone is text).
+@derive(std.Eq, std.Show, Copy)
+pub enum DryMode { Off, Json, Text }
+
+/// Options of `systo run`.
+@derive(std.Eq, std.Show)
+pub struct RunOptions {
+    /// `build`, or `web#build`
+    pub tasks: Vec<str>,
+    /// `--summarize`: write a run summary to `.systo/runs/`
+    pub summarize: bool,
+    pub dry: DryMode,
+    /// `--cache-dir`: where the local cache lives
+    pub cache_dir: Option<str>,
+    /// `--force`: run every task even on a cache hit (results are still stored)
+    pub force: bool = false,
+    /// `--cache=local:r…`: whether the local cache is read
+    pub cache_read: bool = true,
+    /// `--cache=local:…w`: whether the local cache is written
+    pub cache_write: bool = true,
+    /// `--cache-compression=zstd`: store output files compressed in the local cache
+    pub cache_compress: bool = false,
+    /// `--output-logs`: overrides every task's `outputLogs`
+    pub output_logs: Option<systo.cache.LogMode> = .None,
+    /// `--color` (`Always`) / `--no-color` (`Never`); auto honors NO_COLOR and the terminal
+    pub color: Option<std.sys.ColorMode> = .None,
+    /// `--continue`: keep going after a failure
+    pub continue_on_error: bool,
+    /// `-v` (1): notes such as ignored turbo.json keys; `-vv` (2) and up: trace logging
+    pub verbosity: u64 = 0,
+    /// `--filter`/`-F` values in the order given (see `systo.filter`)
+    pub filters: Vec<str>,
+    /// `--concurrency`: most tasks running at once
+    pub concurrency: u64,
+    /// `--concurrency` was given: it overrides the root turbo.json's `concurrency`
+    pub concurrency_given: bool = false,
+    /// `--env-mode`: overrides the root turbo.json's `envMode`
+    pub env_mode: Option<systo.env.Mode> = .None,
+    /// `--framework-inference`: hash and pass the variables of a package's framework
+    /// (`NEXT_PUBLIC_*` for Next.js); default on
+    pub framework_inference: bool = true,
+    /// `--watch`: rerun affected tasks when input files change, until Ctrl-C
+    pub watch: bool = false,
+}
+
+@derive(std.Eq, std.Show)
+pub enum Command {
+    Help,
+    Version,
+    Run(RunOptions),
+}
+
+pub const HELP: str = """
+systo: a Turborepo-compatible monorepo task runner
+
+Usage:
+  systo run <task>... [options]
+  systo <task>... [options]        (shorthand for `systo run`)
+
+Tasks are names from turbo.json (`build`) or one package's task (`web#build`).
+
+Options:
+  --summarize          write a JSON run summary to .systo/runs/
+  --dry[=text|json]    print the tasks that would run, with hashes and inputs; run nothing
+  --continue           keep running after a task fails
+  -F, --filter=<sel>   run only in the selected packages: `web`, `lib-*`, `web...` (with its
+                       dependencies), `...lib` (with its dependents), `^` (without the
+                       package itself), `!docs` (exclude), `./apps/*` (by directory),
+                       `[main...HEAD]` (packages changed between merge-base and HEAD),
+                       `[HEAD^1]` (also uncommitted changes), `web{apps/*}` (by directory);
+                       repeatable
+  --concurrency=<n>    run at most n tasks at once (default: turbo.json's
+                       "concurrency", else 10)
+  --env-mode=<mode>    `strict` (default): tasks see only Turborepo's built-in variables and
+                       the ones turbo.json declares; `loose`: tasks see every variable
+  --framework-inference[=false]
+                       hash and pass a framework's variables (NEXT_PUBLIC_*, VITE_*, ...);
+                       on by default
+  --cache-dir=<dir>    cache directory (default .systo/cache, or `cacheDir` in turbo.json)
+  --force              run every task, ignoring cache hits; results are still stored
+  --cache=<spec>       `local:rw` (default), `local:r` (read only), `local:w` (write only),
+                       `local:` (off); systo has no remote cache, so `remote:` parts do nothing
+  --cache-compression=<mode>
+                       `none` (default): store output files as they are; `zstd`: compress
+                       them in the local cache (restored transparently)
+  --output-logs=<mode> `full` (default), `hash-only`, `new-only`, `errors-only` or `none`;
+                       overrides `outputLogs` from turbo.json
+  --watch              run once, then rerun affected tasks when input files change until Ctrl-C
+  --color, --no-color  force or suppress colored task prefixes (default: auto; honors
+                       NO_COLOR, FORCE_COLOR, and disables color when stdout is not a tty)
+  -v, -vv              verbose: -v prints notes (e.g. ignored turbo.json keys); -vv also
+                       traces cache lookups, outputs, task timing and env summaries to stderr
+  -h, --help           show this help
+  --version            show the version
+"""
+
+/// Turborepo flags systo knows but does not implement yet: refused by name, never ignored.
+priv fn not_yet(flag: str) -> bool {
+    let known: Vec<str> = ["--parallel", "--affected", "--graph", "--only", "--log-order", "--log-prefix", "--profile", "--remote-only", "--global-deps", "--single-package", "--ui", "--token", "--team", "--api", "--daemon", "--no-daemon", "--cwd", "--root-turbo-json", "--pkg-inference-root", "--anon-profile", "--summarize-format"]
+    known.contains(flag)
+}
+
+/// Parses systo's arguments (without the program name).
+pub fn parse(args: Vec<str>) -> Command fails { systo.Error } {
+    if args.is_empty() { return .Help }
+    let first = args[0].clone()
+    if first == "--version" || first == "-V" { return .Version }
+    if first == "--help" || first == "-h" || first == "help" { return .Help }
+    let rest: Vec<str> = []
+    let watch_word = first == "watch"
+    if first == "run" || watch_word {
+        for i in 1..args.len() { rest.push(args[i].clone()) }
+    } else {
+        rest = args.clone()
+    }
+    let o = RunOptions { tasks: [], summarize: false, dry: .Off, cache_dir: .None, continue_on_error: false, filters: [], concurrency: systo.exec.DEFAULT_CONCURRENCY, watch: watch_word }
+    let i: u64 = 0
+    while i < rest.len() {
+        let a = rest[i].clone()
+        let (flag, value) = split_flag(a)
+        if a == "--" {
+            fail systo.Error { message: "passing arguments to scripts after `--` is not supported yet" }
+        } else if flag == "--help" || flag == "-h" {
+            return .Help
+        } else if flag == "--summarize" {
+            o.summarize = bool_value(flag, value)?
+        } else if flag == "--watch" {
+            o.watch = bool_value(flag, value)?
+        } else if flag == "--continue" {
+            o.continue_on_error = continue_value(value)?
+        } else if flag == "--concurrency" {
+            o.concurrency_given = true
+            if value is .Some(v) {
+                o.concurrency = concurrency_value(v)?
+            } else if i + 1 < rest.len() {
+                o.concurrency = concurrency_value(rest[i + 1])?
+                i += 1
+            } else {
+                fail systo.Error { message: "`--concurrency` needs a number" }
+            }
+        } else if flag == "--dry" || flag == "--dry-run" {
+            let mode = value ?? "text"
+            if mode == "json" {
+                o.dry = .Json
+            } else if mode == "text" {
+                o.dry = .Text
+            } else {
+                fail systo.Error { message: "`$flag=$mode`: expected `text` or `json`" }
+            }
+        } else if flag == "--cache-dir" {
+            if value is .Some(v) {
+                o.cache_dir = .Some(v)
+            } else if i + 1 < rest.len() {
+                o.cache_dir = .Some(rest[i + 1].clone())
+                i += 1
+            } else {
+                fail systo.Error { message: "`--cache-dir` needs a directory" }
+            }
+        } else if flag == "--force" {
+            o.force = bool_value(flag, value)?
+        } else if flag == "--color" || flag == "--no-color" {
+            let on = if flag == "--color" { bool_value(flag, value)? } else { !bool_value(flag, value)? }
+            o.color = .Some(if on { std.sys.ColorMode.Always } else { std.sys.ColorMode.Never })
+        } else if flag == "--cache" {
+            let v = if value is .Some(v) {
+                v
+            } else if i + 1 < rest.len() {
+                i += 1
+                rest[i].clone()
+            } else {
+                fail systo.Error { message: "`--cache` needs a value, like `--cache=local:r`" }
+            }
+            let (r, w) = cache_value(v)?
+            o.cache_read = r
+            o.cache_write = w
+        } else if flag == "--cache-compression" {
+            let v = if value is .Some(v) {
+                v
+            } else if i + 1 < rest.len() {
+                i += 1
+                rest[i].clone()
+            } else {
+                fail systo.Error { message: "`--cache-compression` needs `zstd` or `none`" }
+            }
+            if v == "zstd" {
+                o.cache_compress = true
+            } else if v == "none" {
+                o.cache_compress = false
+            } else {
+                fail systo.Error { message: "`--cache-compression=$v`: expected `zstd` or `none`" }
+            }
+        } else if flag == "--output-logs" {
+            let v = if value is .Some(v) {
+                v
+            } else if i + 1 < rest.len() {
+                i += 1
+                rest[i].clone()
+            } else {
+                fail systo.Error { message: "`--output-logs` needs a mode, like `--output-logs=new-only`" }
+            }
+            o.output_logs = .Some(systo.cache.parse_log_mode(v, "`--output-logs`")?)
+        } else if a == "-v" || a == "-vv" || a == "-vvv" {
+            o.verbosity = a.len() - 1
+        } else if flag == "--verbosity" {
+            let v = value ?? ""
+            o.verbosity = std.text.parse_u64(v) catch {
+                _ => fail systo.Error { message: "`--verbosity=$v`: expected a number" },
+            }
+        } else if flag == "--env-mode" {
+            // bare `--env-mode` is strict, as in Turborepo; a separate value is taken only when
+            // it is one
+            let v = if value is .Some(v) {
+                v
+            } else if i + 1 < rest.len() && (rest[i + 1] == "strict" || rest[i + 1] == "loose") {
+                i += 1
+                rest[i].clone()
+            } else {
+                "strict"
+            }
+            o.env_mode = .Some(systo.env.parse_mode(v, "`--env-mode`")?)
+        } else if flag == "--framework-inference" {
+            if value is .Some(_) {
+                o.framework_inference = bool_value(flag, value)?
+            } else if i + 1 < rest.len() && (rest[i + 1] == "true" || rest[i + 1] == "false") {
+                i += 1
+                o.framework_inference = rest[i] == "true"
+            } else {
+                o.framework_inference = true
+            }
+        } else if flag == "--filter" || flag == "-F" {
+            if value is .Some(v) {
+                o.filters.push(v)
+            } else if i + 1 < rest.len() {
+                o.filters.push(rest[i + 1].clone())
+                i += 1
+            } else {
+                fail systo.Error { message: "`$flag` needs a filter, like `$flag=web`" }
+            }
+        } else if a.starts_with("-") {
+            if not_yet(flag) {
+                fail systo.Error { message: "`$flag` is not supported yet" }
+            }
+            fail systo.Error { message: "unknown option `$flag` (see `systo --help`)" }
+        } else {
+            o.tasks.push(a)
+        }
+        i += 1
+    }
+    if o.tasks.is_empty() {
+        fail systo.Error { message: "no task given: `systo run <task>...` (see `systo --help`)" }
+    }
+    .Run(o)
+}
+
+/// `("--dry", .Some("json"))` from `--dry=json`.
+priv fn split_flag(a: str) -> (str, Option<str>) {
+    if !a.starts_with("-") { return (a.clone(), .None) }
+    let .Ok(kv) = try std.text.split_once(a, "=") else { return (a.clone(), .None) }
+    (kv.before, .Some(kv.after))
+}
+
+priv fn bool_value(flag: str, value: Option<str>) -> bool fails { systo.Error } {
+    let .Some(v) = value else { return true }
+    if v == "true" { return true }
+    if v == "false" { return false }
+    fail systo.Error { message: "`$flag=$v`: expected true or false" }
+}
+
+/// `--cache=local:rw,remote:r` as in Turborepo 2.11: (read, write) of the local cache; the local
+/// cache is off when the value leaves it out. `remote:` parts are checked but do nothing.
+priv fn cache_value(v: str) -> (bool, bool) fails { systo.Error } {
+    let read = false
+    let write = false
+    for part in std.text.split(v, ",") {
+        let .Ok(kv) = try std.text.split_once(part, ":") else {
+            fail systo.Error { message: "`--cache=$v`: expected `local:` or `remote:` with r, w or rw" }
+        }
+        let perms = kv.after.clone()
+        if !(perms == "" || perms == "r" || perms == "w" || perms == "rw" || perms == "wr") || !(kv.before == "local" || kv.before == "remote") {
+            fail systo.Error { message: "`--cache=$v`: expected `local:` or `remote:` with r, w or rw" }
+        }
+        if kv.before == "local" {
+            read = perms.contains("r")
+            write = perms.contains("w")
+        }
+    }
+    (read, write)
+}
+
+/// Turborepo 2.x: bare `--continue` is `always`; `never` turns it off.
+priv fn continue_value(value: Option<str>) -> bool fails { systo.Error } {
+    let .Some(v) = value else { return true }
+    if v == "always" || v == "true" { return true }
+    if v == "never" || v == "false" { return false }
+    fail systo.Error { message: "`--continue=$v` is not supported yet" }
+}
+
+/// `--concurrency=<n>`: a whole number, at least 1 (percentages are not supported yet).
+priv fn concurrency_value(v: str) -> u64 fails { systo.Error } {
+    if v.ends_with("%") {
+        fail systo.Error { message: "`--concurrency=$v`: percentages are not supported yet" }
+    }
+    let n = std.num.parse_u64(v) catch {
+        _e => fail systo.Error { message: "`--concurrency=$v`: expected a number of tasks" },
+    }
+    if n == 0 {
+        fail systo.Error { message: "`--concurrency=$v`: must be at least 1" }
+    }
+    n
+}

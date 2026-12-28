@@ -83,10 +83,10 @@ pub fn hero_label(shown: f32, faster: bool, about: bool) -> str {
 }
 
 /// Final multiplier of the faster tool over the slower one (1.0 when timings are missing).
-pub fn speed_mult(hemo_ms: u64, turbo_ms: u64) -> f32 {
-    if hemo_ms == 0u64 || turbo_ms == 0u64 { return 1.0 }
-    let big = if hemo_ms > turbo_ms { hemo_ms } else { turbo_ms }
-    let small = if hemo_ms > turbo_ms { turbo_ms } else { hemo_ms }
+pub fn speed_mult(systo_ms: u64, turbo_ms: u64) -> f32 {
+    if systo_ms == 0u64 || turbo_ms == 0u64 { return 1.0 }
+    let big = if systo_ms > turbo_ms { systo_ms } else { turbo_ms }
+    let small = if systo_ms > turbo_ms { turbo_ms } else { systo_ms }
     big.to_f32() / small.to_f32()
 }
 
@@ -138,7 +138,7 @@ pub fn row_token() -> motion.Token {
     }
 }
 
-/// True only when the hero may use the red accent: plans match and hemo is clearly faster.
-pub fn hero_loud(identical: bool, hemo_ms: u64, turbo_ms: u64) -> bool {
-    identical && hemo_ms > 0u64 && turbo_ms > 0u64 && hemo_ms < turbo_ms && !about_same(hemo_ms, turbo_ms)
+/// True only when the hero may use the red accent: plans match and systo is clearly faster.
+pub fn hero_loud(identical: bool, systo_ms: u64, turbo_ms: u64) -> bool {
+    identical && systo_ms > 0u64 && turbo_ms > 0u64 && systo_ms < turbo_ms && !about_same(systo_ms, turbo_ms)
 }

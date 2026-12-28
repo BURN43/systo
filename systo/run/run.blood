@@ -1,0 +1,229 @@
+namespace systo.run
+
+/// Runs systo with `args` (without the program name) from directory `cwd` and answers the exit
+/// status: 0 on success; when tasks failed, the largest exit code among them (as Turborepo);
+/// 130/143 when Ctrl-C/SIGTERM stopped the run; 1 when systo refused the input (the reason is
+/// printed as `systo: ...` on stderr).
+pub fn execute(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env, std.os.Libc } {
+    let r = try dispatch(args, cwd)
+    match r {
+        .Ok(code) => code,
+        .Err(e) => {
+            std.sys.Stdio.eprintln("systo: ${e.message}")
+            1
+        },
+    }
+}
+
+priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env, std.os.Libc } fails { systo.Error } {
+    match systo.cli.parse(args)? {
+        .Help => {
+            say(systo.cli.HELP)?
+            0
+        },
+        .Version => {
+            say("${systo.VERSION}\n")?
+            0
+        },
+        .Run(opts) => if opts.watch {
+            systo.watch.watch_loop(opts, args, cwd)?
+        } else {
+            run_tasks(opts, args, cwd)?
+        },
+    }
+}
+
+pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { systo.Error } {
+    let root = match systo.v2.detect(cwd)? {
+        .V2(r) => return systo.v2.run_tasks(opts, args, r)?,
+        .V1 => systo.workspace.find_root(cwd)?,
+    }
+    let ws = systo.workspace.load(root)?
+    if !systo.inputs.in_git_repo(root)? {
+        std.sys.Stdio.eprintln("systo: warning: not a git repository: inputs are the files on disk not matched by .gitignore")
+    }
+    let turbo = load_turbo(root, ws, opts.verbosity)?
+    // the cache layer stores under this directory (relative to `root` unless absolute)
+    let cache_dir = systo.config.cache_dir(opts.cache_dir, turbo)
+    if opts.verbosity > 0 {
+        std.sys.Stdio.eprintln("systo: note: cache directory: $cache_dir")
+    }
+    let g = if opts.filters.is_empty() {
+        systo.graph.build(ws, turbo, opts.tasks)?
+    } else {
+        systo.graph.build_scoped(ws, turbo, opts.tasks, systo.filter.select(ws, opts.filters)?)?
+    }
+    let concurrency = if opts.concurrency_given { opts.concurrency } else { systo.config.concurrency(turbo)? ?? opts.concurrency }
+    // as Turborepo: a dry run checks the dependencies on persistent tasks, not the concurrency
+    systo.graph.check_persistent(g, if opts.dry == systo.cli.DryMode.Off { .Some(concurrency) } else { .None })?
+    let info = systo.summary.RunInfo {
+        id: run_id(),
+        command: "systo ${std.text.join(args, " ")}",
+        package_manager: ws.package_manager.command(),
+        exit_code: 0,
+    }
+    let envs = systo.env.graph(ws, g, systo.env.current()?, systo.env.settings(turbo, opts.env_mode, opts.framework_inference)?)
+    let hashes = systo.hash.graph(ws, turbo, g, envs)?
+    let max_bytes = systo.config.cache_max_size(turbo)?
+    let plans = cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)), max_bytes)?
+    let trace = opts.verbosity >= 2
+    if trace {
+        for i in 0..g.nodes.len() {
+            let n = g.nodes[i].clone()
+            let h = hashes[i].hash.clone()
+            std.sys.Stdio.eprintln("systo: trace: ${n.id}: hash $h")
+            std.sys.Stdio.eprintln("systo: trace: ${n.id}: cache key $h")
+            std.sys.Stdio.eprintln("systo: trace: ${n.id}: cache lookup ${cache_status(plans.get_cloned(i) ?? .None)}")
+            std.sys.Stdio.eprintln(systo.summary.env_line(n.id, envs[i]))
+        }
+    }
+    let facts = task_facts(g, hashes, plans)
+    if opts.dry == systo.cli.DryMode.Json {
+        say(systo.summary.encode(systo.summary.with_facts(systo.summary.of_dry(g, info), facts)))?
+        return 0
+    }
+    if opts.dry == systo.cli.DryMode.Text {
+        say(systo.summary.encode_text(systo.summary.with_facts(systo.summary.of_dry(g, info), facts)))?
+        return 0
+    }
+    let color = systo.summary.color_enabled(opts.color ?? std.sys.ColorMode.Auto, 1)
+    let exec_opts = systo.exec.Options {
+        root: root.clone(),
+        command: systo.exec.script_command(ws.package_manager),
+        continue_on_error: opts.continue_on_error,
+        concurrency,
+        env: child_envs(envs, hashes),
+        cache: plans,
+        color,
+        trace,
+    }
+    let report = systo.exec.run(g, exec_opts)?
+    let results = report.results
+    let code = systo.exec.exit_code_of(report)
+    if opts.summarize {
+        info.exit_code = code
+        // what really happened: a predicted hit whose entry could not be restored ran
+        for i in 0..g.nodes.len() {
+            let .Some(f) = facts.lookup(g.nodes[i].id) else { continue }
+            let actual = f.clone()
+            actual.cache_status = if results[i].cache_hit { "HIT" } else { "MISS" }
+            facts.insert(g.nodes[i].id.clone(), actual)
+        }
+        let path = systo.summary.write(root, systo.summary.with_facts(systo.summary.of_run(g, results, info), facts))?
+        std.sys.Stdio.eprintln("systo: run summary: $path")
+    }
+    code
+}
+
+/// Each task's process environment, by node index: its filtered environment plus `TURBO_HASH`.
+pub fn child_envs(envs: Vec<systo.env.TaskEnv>, hashes: Vec<systo.hash.TaskHash>) -> Vec<Option<Vec<str>>> {
+    let out: Vec<Option<Vec<str>>> = []
+    for i in 0..envs.len() {
+        out.push(.Some(systo.env.with_hash(envs[i], hashes[i].hash)))
+    }
+    out
+}
+
+/// Hash, inputs and predicted cache status of every task, keyed by task id. Hashes are taken
+/// before anything runs, as Turborepo does.
+pub fn task_facts(g: systo.graph.TaskGraph, hashes: Vec<systo.hash.TaskHash>, plans: Vec<Option<systo.cache.Plan>>) -> Map<str, systo.summary.TaskFacts> needs { std.sys.Fs } {
+    let facts: Map<str, systo.summary.TaskFacts> = Map.new()
+    for i in 0..g.nodes.len() {
+        let h = hashes[i].clone()
+        let inputs: Vec<str> = []
+        for f in h.files { inputs.push(f.path.clone()) }
+        facts.insert(g.nodes[i].id.clone(), systo.summary.TaskFacts { hash: h.hash.clone(), inputs, cache_status: cache_status(plans.get_cloned(i) ?? .None) })
+    }
+    facts
+}
+
+/// `HIT` when the task may read the cache and it has an entry for the task's hash, else `MISS`.
+priv fn cache_status(plan: Option<systo.cache.Plan>) -> str needs { std.sys.Fs } {
+    if plan is .Some(p) && p.read && systo.cache.has(p) { "HIT" } else { "MISS" }
+}
+
+/// Each task's cache plan, by node index, as Turborepo 2.11 decides: `cache: false` neither
+/// reads nor writes; `--force` doesn't read but writes; `--cache=local:…` limits both; the log
+/// mode is `--output-logs`, else the task's `outputLogs`, else `full`. `cache_dir` is absolute.
+/// Persistent tasks are not special-cased: Turborepo stores and replays one that exits 0.
+pub fn cache_plans(g: systo.graph.TaskGraph, hashes: Vec<systo.hash.TaskHash>, opts: systo.cli.RunOptions, root: str, cache_dir: str, max_bytes: Option<u64> = .None) -> Vec<Option<systo.cache.Plan>> fails { systo.Error } {
+    let out: Vec<Option<systo.cache.Plan>> = []
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i].clone()
+        let cacheable = n.definition.cache != .Some(false)
+        let logs = if opts.output_logs is .Some(m) {
+            m
+        } else if n.definition.output_logs is .Some(v) {
+            systo.cache.parse_log_mode(v, "`outputLogs` of ${n.id}")?
+        } else {
+            systo.cache.LogMode.Full
+        }
+        out.push(.Some(systo.cache.Plan {
+            dir: cache_dir.clone(),
+            hash: hashes[i].hash.clone(),
+            read: cacheable && opts.cache_read && !opts.force,
+            write: cacheable && opts.cache_write,
+            force: opts.force,
+            root: root.clone(),
+            package_dir: systo.workspace.join_rel(root, n.dir),
+            outputs: n.definition.outputs.clone() ?? [],
+            logs,
+            compress: opts.cache_compress,
+            max_bytes,
+        }))
+    }
+    out
+}
+
+/// The root `turbo.json` with the package `turbo.json` files merged in (`systo.config.resolve`).
+/// Notes about ignored keys go to stderr from verbosity 1 on.
+pub fn load_turbo(root: str, ws: systo.workspace.Workspace, verbosity: u64) -> systo.config.TurboJson needs { std.sys.Fs, std.sys.Stdio } fails { systo.Error } {
+    let path = systo.workspace.join_rel(root, "turbo.json")
+    let .Some(text) = read_optional(path)? else {
+        fail systo.Error { message: "no turbo.json in $root" }
+    }
+    let notes: Vec<str> = []
+    let turbo = if verbosity > 0 {
+        let parsed = systo.config.parse_root(text, path)?
+        for n in parsed.notes.clone() { notes.push(n.clone()) }
+        parsed.turbo.clone()
+    } else {
+        systo.config.parse_turbo(text, path)?
+    }
+    let packages: Vec<systo.config.PackageConfig> = []
+    for p in ws.packages {
+        let rel = systo.workspace.join_rel(p.dir, "turbo.json")
+        let .Some(src) = read_optional(systo.workspace.join_rel(ws.root, rel))? else { continue }
+        let pp = systo.config.parse_package(src, rel)?
+        for n in pp.notes { notes.push(n.clone()) }
+        packages.push(systo.config.PackageConfig { name: p.name.clone(), path: rel, turbo: pp.turbo })
+    }
+    if verbosity > 0 {
+        for n in notes { std.sys.Stdio.eprintln("systo: note: $n") }
+    }
+    systo.config.resolve(turbo, packages)?
+}
+
+/// The text of `path`, or `.None` when there is no such file.
+priv fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } fails { systo.Error } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound {
+            return .None
+        } else {
+            fail systo.Error { message: "cannot read $path: $kind" }
+        },
+        std.Malformed { .. } => fail systo.Error { message: "$path: not valid UTF-8" },
+    }
+    .Some(text)
+}
+
+/// Unique enough for one repo: wall-clock nanoseconds.
+pub fn run_id() -> str needs { std.sys.Clock } {
+    "${std.sys.Clock.wall().ns}"
+}
+
+pub fn say(s: str) needs { std.sys.Stdio } fails { systo.Error } {
+    std.sys.Stdio.write_out(s) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot write to stdout: $kind" },
+    }
+}

@@ -1,0 +1,206 @@
+namespace systo.workspace
+
+@derive(std.Eq, std.Show, Copy)
+pub enum PackageManager { Npm, Pnpm, Yarn, Bun }
+
+/// The command that runs package scripts, e.g. `pnpm`.
+pub fn PackageManager.command(pm: PackageManager) -> str {
+    match pm {
+        .Npm => "npm",
+        .Pnpm => "pnpm",
+        .Yarn => "yarn",
+        .Bun => "bun",
+    }
+}
+
+/// One workspace package. `dir` is relative to the workspace root (`/`-separated, `""` for the
+/// root package); `deps` are the names of workspace packages it depends on, sorted.
+@derive(std.Eq, std.Show)
+pub struct Package {
+    pub name: str,
+    pub dir: str,
+    pub scripts: Map<str, str>,
+    pub deps: Vec<str>,
+    /// External dependency names (workspace packages left out), for framework inference.
+    pub external_deps: Vec<str>,
+}
+
+/// Name of the root package in task ids (`//#build`), as in Turborepo.
+pub const ROOT_NAME: str = "//"
+
+/// A discovered workspace. `packages` excludes the root package and is sorted by name.
+@derive(std.Show)
+pub struct Workspace {
+    pub root: str,
+    pub package_manager: PackageManager,
+    pub root_package: Package,
+    pub packages: Vec<Package>,
+}
+
+/// The package named `name` (`//` is the root package), without copying it.
+pub fn Workspace.package_view(ws: Workspace, name: str) -> Option<view Package> {
+    if name == ROOT_NAME { return .Some(ws.root_package) }
+    for i in 0..ws.packages.len() {
+        if ws.packages[i].name == name { return ws.packages.get_view(i) }
+    }
+    .None
+}
+
+/// Reads the workspace rooted at `root` (an absolute directory).
+pub fn load(root: str) -> Workspace needs { std.sys.Fs } fails { systo.Error } {
+    let root_manifest = read_manifest(join_rel(root, "package.json"))?
+    let pm = detect_package_manager(root, root_manifest)?
+    let globs: Vec<str> = []
+    let link = true
+    if pm == PackageManager.Pnpm {
+        let path = join_rel(root, "pnpm-workspace.yaml")
+        if !exists(path)? {
+            fail systo.Error { message: "$root: pnpm workspace without pnpm-workspace.yaml" }
+        }
+        let pw = parse_pnpm_workspace(read_text(path)?, path)?
+        globs = pw.packages
+        link = pw.link_workspace_packages ?? npmrc_link(root)? ?? pnpm_links_by_default(root_manifest.package_manager)
+    } else {
+        globs = root_manifest.workspaces.clone() ?? []
+    }
+    let dirs = package_dirs(root, globs)?
+    let manifests: Vec<Manifest> = []
+    let members: Vec<Member> = []
+    let by_name: Map<str, str> = Map.new()
+    for dir in dirs {
+        let path = join_rel(root, join_rel(dir, "package.json"))
+        let m = read_manifest(path)?
+        let .Some(name) = m.name.clone() else {
+            fail systo.Error { message: "$path: package has no \"name\"" }
+        }
+        if by_name.lookup(name) is .Some(other) {
+            fail systo.Error { message: "two packages are named \"$name\": $other and $dir" }
+        }
+        by_name.insert(name.clone(), dir.clone())
+        members.push(Member { name, dir: dir.clone(), version: m.version.clone() })
+        manifests.push(m)
+    }
+    let packages: Vec<Package> = []
+    for i in 0..members.len() {
+        let me = members[i].clone()
+        let deps = internal_deps(manifests[i], me, members, link)
+        let external = external_dep_names(manifests[i], deps)
+        packages.push(Package {
+            name: me.name.clone(),
+            dir: me.dir.clone(),
+            scripts: manifests[i].scripts.clone(),
+            deps,
+            external_deps: external,
+        })
+    }
+    packages.sort_by { a, b => a.name.cmp(b.name) }
+    let root_member = Member { name: ROOT_NAME, dir: "", version: root_manifest.version.clone() }
+    let root_deps = internal_deps(root_manifest, root_member, members, link)
+    let root_external = external_dep_names(root_manifest, root_deps)
+    Workspace {
+        root: root.clone(),
+        package_manager: pm,
+        root_package: Package {
+            name: ROOT_NAME,
+            dir: "",
+            scripts: root_manifest.scripts.clone(),
+            deps: root_deps,
+            external_deps: root_external,
+        },
+        packages,
+    }
+}
+
+/// `m`'s dependency names that are not workspace packages, in file order.
+priv fn external_dep_names(m: Manifest, internal: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in m.framework_deps {
+        if !internal.contains(name) { out.push(name.clone()) }
+    }
+    out
+}
+
+priv fn internal_deps(m: Manifest, me: Member, members: Vec<Member>, link: bool) -> Vec<str> {
+    let found: Set<str> = Set.new()
+    for pair in m.dependencies {
+        let (name, spec) = pair
+        if resolve_dependency(name, spec, me.dir, members, link) is .Some(target) {
+            if target != me.name { found.insert(target) }
+        }
+    }
+    let out: Vec<str> = []
+    for n in found.items_view() { out.push(n.clone()) }
+    out.sort()
+    out
+}
+
+/// pnpm 9 and later don't link workspace packages unless asked; older versions do.
+priv fn pnpm_links_by_default(package_manager: Option<str>) -> bool {
+    let .Some(pm) = package_manager else { return false }
+    let .Ok(kv) = try std.text.split_once(pm, "@") else { return false }
+    let major = std.text.split(kv.after, ".")[0].clone()
+    let n = std.num.parse_u64(major) ?? 9
+    n < 9
+}
+
+priv fn npmrc_link(root: str) -> Option<bool> needs { std.sys.Fs } fails { systo.Error } {
+    let path = join_rel(root, ".npmrc")
+    if !exists(path)? { return .None }
+    npmrc_link_workspace_packages(read_text(path)?)
+}
+
+/// From the root `package.json` `packageManager` field, else from the lockfile present, else
+/// pnpm when `pnpm-workspace.yaml` exists.
+pub fn detect_package_manager(root: str, m: Manifest) -> PackageManager needs { std.sys.Fs } fails { systo.Error } {
+    if m.package_manager is .Some(field) {
+        let name = package_manager_name(field)
+        if name == "pnpm" { return .Pnpm }
+        if name == "npm" { return .Npm }
+        if name == "yarn" { return .Yarn }
+        if name == "bun" { return .Bun }
+        fail systo.Error { message: "$root/package.json: unknown packageManager \"$field\"" }
+    }
+    if exists(join_rel(root, "pnpm-lock.yaml"))? { return .Pnpm }
+    if exists(join_rel(root, "package-lock.json"))? || exists(join_rel(root, "npm-shrinkwrap.json"))? { return .Npm }
+    if exists(join_rel(root, "yarn.lock"))? { return .Yarn }
+    if exists(join_rel(root, "bun.lock"))? || exists(join_rel(root, "bun.lockb"))? { return .Bun }
+    if exists(join_rel(root, "pnpm-workspace.yaml"))? { return .Pnpm }
+    if m.workspaces is .Some(_) { return .Npm }
+    fail systo.Error { message: "$root: cannot tell the package manager (no packageManager field and no lockfile)" }
+}
+
+/// The workspace root at or above `start`: the first directory with a `pnpm-workspace.yaml` or
+/// a `package.json` that has `workspaces`.
+pub fn find_root(start: str) -> str needs { std.sys.Fs } fails { systo.Error } {
+    let dir = std.path.normalize(start)
+    loop {
+        if exists(join_rel(dir, "pnpm-workspace.yaml"))? { return dir }
+        let manifest = join_rel(dir, "package.json")
+        if exists(manifest)? {
+            if read_manifest(manifest)?.workspaces is .Some(_) { return dir }
+        }
+        let .Ok(up) = try std.path.parent(dir) else { break }
+        if up == dir || up == "" { break }
+        dir = up
+    }
+    fail systo.Error { message: "no workspace found at or above $start (looked for pnpm-workspace.yaml or a package.json with \"workspaces\")" }
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } fails { systo.Error } {
+    std.sys.Fs.exists(path) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
+    }
+}
+
+priv fn read_text(path: str) -> str needs { std.sys.Fs } fails { systo.Error } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
+        std.Malformed { .. } => fail systo.Error { message: "$path: not valid UTF-8" },
+    }
+}
+
+/// `pnpm` from `pnpm@10.4.1+sha512...`.
+priv fn package_manager_name(field: str) -> str {
+    let .Ok(kv) = try std.text.split_once(field, "@") else { return field.clone() }
+    kv.before
+}

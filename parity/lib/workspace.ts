@@ -7,7 +7,7 @@ import { join } from "node:path";
 export const EXEC_LOG = ".parity-exec.log";
 
 /** Paths never reported as artifacts: runner state, installs and the exec log. */
-const NOT_ARTIFACTS = [/(^|\/)\.turbo\//, /(^|\/)\.hemo\//, /(^|\/)node_modules\//, /^\.parity-exec\.log$/];
+const NOT_ARTIFACTS = [/(^|\/)\.turbo\//, /(^|\/)\.systo\//, /(^|\/)node_modules\//, /^\.parity-exec\.log$/];
 
 /** Env that makes git deterministic and independent of the user's config. */
 export const GIT_ENV: Record<string, string> = {
@@ -41,7 +41,7 @@ export function materialize(fixtureDir: string, repoDir: string): string {
   mkdirSync(repoDir, { recursive: true });
   cpSync(fixtureDir, repoDir, {
     recursive: true,
-    filter: (src) => !/(^|\/)(node_modules|\.turbo|\.hemo|dist|out)(\/|$)/.test(src.slice(fixtureDir.length)),
+    filter: (src) => !/(^|\/)(node_modules|\.turbo|\.systo|dist|out)(\/|$)/.test(src.slice(fixtureDir.length)),
   });
   git(repoDir, ["init", "-q", "-b", "main"]);
   git(repoDir, ["add", "-A"]);

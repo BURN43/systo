@@ -9,8 +9,8 @@ pub struct CompareJob {
 
 pub enum CompareJobKind {
     Clone { url: str, dest: str, env: Vec<str> }
-    Dry { repo: str, task: str, turbo_bin: str, hemo_bin: str, t_cache: str, c_cache: str }
-    Real { repo: str, task: str, turbo_bin: str, hemo_bin: str, t_cache: str, c_cache: str }
+    Dry { repo: str, task: str, turbo_bin: str, systo_bin: str, t_cache: str, c_cache: str }
+    Real { repo: str, task: str, turbo_bin: str, systo_bin: str, t_cache: str, c_cache: str }
 }
 
 pub struct BinPick {
@@ -86,9 +86,9 @@ pub fn copy_text(text: str) -> bool needs { std.sys.Process } {
 }
 
 /// True when the user asked the system for reduced motion (macOS accessibility setting,
-/// or `HEMO_REDUCE_MOTION=1` anywhere). Checked once at startup.
+/// or `SYSTO_REDUCE_MOTION=1` anywhere). Checked once at startup.
 pub fn env_reduce_motion() -> bool needs { std.sys.Env } {
-    std.sys.Env.var("HEMO_REDUCE_MOTION") is .Some("1")
+    std.sys.Env.var("SYSTO_REDUCE_MOTION") is .Some("1")
 }
 
 pub fn detect_reduce_motion() -> bool needs { std.sys.Process, std.sys.Env } {
@@ -128,7 +128,7 @@ struct RunResult {
 }
 
 @derive(Copy, Eq)
-enum RunKind { Clone, RealTurbo, RealHemo }
+enum RunKind { Clone, RealTurbo, RealSysto }
 
 fn is_windows() -> bool {
     std.os.target() is .Windows
@@ -211,7 +211,7 @@ pub fn temp_root() -> str needs { std.sys.Env } {
     let b = if a.is_empty() { std.sys.Env.var("TEMP") ?? "" } else { a }
     let c = if b.is_empty() { std.sys.Env.var("TMP") ?? "" } else { b }
     let d = if c.is_empty() { if is_windows() { "." } else { "/tmp" } } else { c }
-    std.path.join(std.path.temp_base_of_in(std.path.host_flavor(), d), "hemo-compare")
+    std.path.join(std.path.temp_base_of_in(std.path.host_flavor(), d), "systo-compare")
 }
 
 pub fn last_path_file() -> str needs { std.sys.Env } {
@@ -364,12 +364,12 @@ pub fn exe_dir() -> str needs { std.sys.Env } {
     d ?? ""
 }
 
-/// hemo lookup order: next to the UI executable, then `$HEMO_BIN`, then `<repo>/out/hemo`.
-pub fn hemo_candidates(exe_dir: str, env_val: str, root: str) -> Vec<str> {
+/// systo lookup order: next to the UI executable, then `$SYSTO_BIN`, then `<repo>/out/systo`.
+pub fn systo_candidates(exe_dir: str, env_val: str, root: str) -> Vec<str> {
     let out = Vec.new<str>()
-    if !exe_dir.is_empty() { out.push(std.path.join(exe_dir, exe_name("hemo"))) }
+    if !exe_dir.is_empty() { out.push(std.path.join(exe_dir, exe_name("systo"))) }
     if !env_val.is_empty() { out.push(env_val.clone()) }
-    out.push(std.path.join(std.path.join(root, "out"), exe_name("hemo")))
+    out.push(std.path.join(std.path.join(root, "out"), exe_name("systo")))
     out
 }
 
@@ -403,21 +403,21 @@ pub fn find_turbo(root: str) -> BinPick needs { std.sys.Env, std.sys.Fs, std.sys
     BinPick { path: "", hint: "" }
 }
 
-/// Picks hemo in `hemo_candidates` order. The executable's own directory wins, so a shipped
-/// bundle with `hemo` next to the UI works from any working directory.
-pub fn find_hemo(exe_dir: str, root: str) -> BinPick needs { std.sys.Env, std.sys.Fs } {
-    let env = std.sys.Env.var("HEMO_BIN") ?? ""
-    let cands = hemo_candidates(exe_dir, env, root)
+/// Picks systo in `systo_candidates` order. The executable's own directory wins, so a shipped
+/// bundle with `systo` next to the UI works from any working directory.
+pub fn find_systo(exe_dir: str, root: str) -> BinPick needs { std.sys.Env, std.sys.Fs } {
+    let env = std.sys.Env.var("SYSTO_BIN") ?? ""
+    let cands = systo_candidates(exe_dir, env, root)
     let env_ix: Option<u64> = if env.is_empty() { .None } else if exe_dir.is_empty() { .Some(0u64) } else { .Some(1u64) }
     for i in 0..cands.len() {
         let cand = cands[i].clone()
         if env_ix is .Some(ix) && i == ix {
             if cmp_path_exists(cand) || !cand.contains("/") && !cand.contains("\\") { return BinPick { path: cand, hint: "" } }
-            return BinPick { path: "", hint: "HEMO_BIN points to a file that does not exist: ${env}" }
+            return BinPick { path: "", hint: "SYSTO_BIN points to a file that does not exist: ${env}" }
         }
         if cmp_path_exists(cand) { return BinPick { path: cand, hint: "" } }
     }
-    BinPick { path: "", hint: "hemo binary not found next to this app, via HEMO_BIN, or at out/hemo. Set HEMO_BIN to the hemo executable." }
+    BinPick { path: "", hint: "systo binary not found next to this app, via SYSTO_BIN, or at out/systo. Set SYSTO_BIN to the systo executable." }
 }
 
 /// The compared repo's own turbo (`<repo>/node_modules/.bin/turbo`), for explicit opt-in only.
@@ -463,7 +463,7 @@ fn notify_start(kind: RunKind, sink: std.sync.Sink<Msg>) {
     match kind {
         .Clone => {}
         .RealTurbo => cmp_notify(sink, Msg.RealStart { which: 0u8 })
-        .RealHemo => cmp_notify(sink, Msg.RealStart { which: 1u8 })
+        .RealSysto => cmp_notify(sink, Msg.RealStart { which: 1u8 })
     }
 }
 
@@ -471,7 +471,7 @@ fn notify_output(kind: RunKind, sink: std.sync.Sink<Msg>, text: str) {
     match kind {
         .Clone => cmp_notify(sink, Msg.CloneOutput { text: text.clone() }),
         .RealTurbo => cmp_notify(sink, Msg.RealOutput { which: 0u8, text: text.clone() }),
-        .RealHemo => cmp_notify(sink, Msg.RealOutput { which: 1u8, text: text.clone() }),
+        .RealSysto => cmp_notify(sink, Msg.RealOutput { which: 1u8, text: text.clone() }),
     }
 }
 
@@ -479,7 +479,7 @@ fn notify_done(kind: RunKind, sink: std.sync.Sink<Msg>, r: RunResult) {
     match kind {
         .Clone => cmp_notify(sink, Msg.CloneDone { ok: r.ok, exit_code: r.exit_code, ms: r.ms, output: r.output.clone(), stopped: r.stopped }),
         .RealTurbo => cmp_notify(sink, Msg.RealDone { which: 0u8, ok: r.ok, exit_code: r.exit_code, ms: r.ms, stopped: r.stopped }),
-        .RealHemo => cmp_notify(sink, Msg.RealDone { which: 1u8, ok: r.ok, exit_code: r.exit_code, ms: r.ms, stopped: r.stopped }),
+        .RealSysto => cmp_notify(sink, Msg.RealDone { which: 1u8, ok: r.ok, exit_code: r.exit_code, ms: r.ms, stopped: r.stopped }),
     }
 }
 
@@ -631,33 +631,33 @@ fn apply_job(job: CompareJob, sink: std.sync.Sink<Msg>, stop_box: u64) needs { s
                 cmp_notify(sink, Msg.CloneDone { ok: false, exit_code: r.exit_code, ms: r.ms, output: err, stopped: false })
             }
         },
-        .Dry { repo, task, turbo_bin, hemo_bin, t_cache, c_cache } => {
+        .Dry { repo, task, turbo_bin, systo_bin, t_cache, c_cache } => {
             let repo = repo.clone()
             let task = task.clone()
             let turbo_bin = turbo_bin.clone()
-            let hemo_bin = hemo_bin.clone()
+            let systo_bin = systo_bin.clone()
             let turbo = capture(turbo_bin, ["run", task.clone(), "--dry=json"], repo, stop_box)
             let turbo_plan_ok = turbo.ok && parse_dry(turbo.out).ok
             cmp_notify(sink, Msg.DryStep { which: 0u8, ok: turbo_plan_ok, ms: turbo.ms })
             let stopped = stop_requested(stop_box)
-            let hemo = if stopped {
+            let systo = if stopped {
                 ToolRun { ok: false, exit_code: -1, ms: 0, out: "", err: "Stopped." }
             } else {
-                capture(hemo_bin, ["run", task, "--dry=json", "--cache-dir=${c_cache}"], repo, stop_box)
+                capture(systo_bin, ["run", task, "--dry=json", "--cache-dir=${c_cache}"], repo, stop_box)
             }
             let _ = t_cache
-            cmp_notify(sink, Msg.DryDone { turbo: turbo, hemo: hemo })
+            cmp_notify(sink, Msg.DryDone { turbo: turbo, systo: systo })
         },
-        .Real { repo, task, turbo_bin, hemo_bin, t_cache, c_cache } => {
+        .Real { repo, task, turbo_bin, systo_bin, t_cache, c_cache } => {
             let repo = repo.clone()
             let task = task.clone()
             let turbo_bin = turbo_bin.clone()
-            let hemo_bin = hemo_bin.clone()
+            let systo_bin = systo_bin.clone()
             let tr = pump(.RealTurbo, turbo_bin, ["run", task.clone(), "--cache-dir=${t_cache}"], repo, .None, sink, stop_box)
             let stopped = tr.stopped || stop_requested(stop_box)
             let aborted = stopped
             if !stopped {
-                let cr = pump(.RealHemo, hemo_bin, ["run", task.clone(), "--cache-dir=${c_cache}"], repo, .None, sink, stop_box)
+                let cr = pump(.RealSysto, systo_bin, ["run", task.clone(), "--cache-dir=${c_cache}"], repo, .None, sink, stop_box)
                 aborted = cr.stopped
             }
             cmp_notify(sink, Msg.RealFinished { stopped: aborted })

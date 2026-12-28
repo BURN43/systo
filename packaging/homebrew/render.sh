@@ -2,10 +2,10 @@
 # Render the Homebrew formula for a release, filling in the version and the
 # sha256 of each platform binary from the release's SHA256SUMS.
 #
-#   sh packaging/homebrew/render.sh VERSION [BASE_URL] > hemo.rb
+#   sh packaging/homebrew/render.sh VERSION [BASE_URL] > systo.rb
 #
 # VERSION is X.Y.Z or vX.Y.Z. BASE_URL is where the release assets live
-# (default: https://github.com/BURN43/hemo/releases/download/vX.Y.Z).
+# (default: https://github.com/BURN43/systo/releases/download/vX.Y.Z).
 # file:// URLs work, which is how the test runs it. Needs curl.
 set -eu
 
@@ -17,7 +17,7 @@ case "$version" in
   [0-9]*.[0-9]*.[0-9]*) ;;
   *) die "version must be semver, got: $1" ;;
 esac
-base="${2:-https://github.com/BURN43/hemo/releases/download/v$version}"
+base="${2:-https://github.com/BURN43/systo/releases/download/v$version}"
 base="${base%/}"
 
 case "$base" in
@@ -26,10 +26,10 @@ case "$base" in
 esac
 
 here="$(cd "$(dirname "$0")" && pwd)"
-template="$here/hemo.rb.tmpl"
+template="$here/systo.rb.tmpl"
 [ -f "$template" ] || die "missing $template"
 
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/hemo-homebrew.XXXXXX")"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/systo-homebrew.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 
 fetch() {
@@ -56,9 +56,9 @@ sum_for() {
   printf '%s' "$s"
 }
 
-sha_macos_arm64="$(sum_for hemo-macos-arm64)"
-sha_linux_x64="$(sum_for hemo-linux-x64)"
-sha_linux_arm64="$(sum_for hemo-linux-arm64)"
+sha_macos_arm64="$(sum_for systo-macos-arm64)"
+sha_linux_x64="$(sum_for systo-linux-x64)"
+sha_linux_arm64="$(sum_for systo-linux-arm64)"
 
 awk \
   -v version="$version" \
