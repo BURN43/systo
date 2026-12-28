@@ -31,6 +31,7 @@ pub struct MeasureView {
     pub cache_hits: u64
     pub cache_total: u64
     pub outputs_missing: bool
+    pub scope_packages: u64
     pub work_dir: str
 }
 
@@ -911,7 +912,7 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
             if which == 4u8 { s.compare.measure_cold_ms = ms }
             if which == 5u8 { s.compare.measure_warm_ms = ms }
         },
-        .MeasureDone { baseline, cold, warm, config_json, config_path, failed_stage, stopped, dry_json, dry_json_after, cache_hits, cache_total, outputs_missing, work_dir } => {
+        .MeasureDone { baseline, cold, warm, config_json, config_path, failed_stage, stopped, dry_json, dry_json_after, cache_hits, cache_total, outputs_missing, scope_packages, work_dir } => {
             s.compare.busy = ""
             s.compare.phase = ""
             s.compare.measure_steps = 6u8
@@ -931,7 +932,7 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
                 s.compare.measure_result = .Some(MeasureView {
                     ok, stopped: false, failed_stage: failed_stage.clone(),
                     baseline, cold, warm, config_json, config_path, tasks,
-                    dry_json, dry_json_after, cache_hits, cache_total, outputs_missing, work_dir,
+                    dry_json, dry_json_after, cache_hits, cache_total, outputs_missing, scope_packages, work_dir,
                 })
                 s.compare.measure_failed = !failed_stage.is_empty()
                 s.compare.note = ""
@@ -2077,6 +2078,7 @@ fn draw_measure_result(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: 
                 v.text("measure-warning", "Outputs could not be learned — cached time not reliable", warn_st)
             }
             if m.tasks > 0u64 { v.text("measure-tasks", "${m.tasks} tasks", info_st) }
+            if m.scope_packages > 0u64 { v.text("measure-scope", "same packages as your build (${m.scope_packages})", info_st) }
         })
         draw_measure_bars(mut v, m, c, t)
         v.row("measure-actions", ui.Box { w: .Fill, gap: 12.0, align: .Center }, |mut v| {

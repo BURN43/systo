@@ -248,6 +248,7 @@ fn demo_measure_view(ok: bool, move stage: str) -> MeasureView {
         cache_hits: if ok { 8u64 } else { 0u64 },
         cache_total: if ok { 8u64 } else { 0u64 },
         outputs_missing: false,
+        scope_packages: 0u64,
         work_dir: "/tmp/systo-measure",
     }
 }
@@ -299,7 +300,7 @@ fn demo_single_view() -> MeasureView {
         warm: ToolRun { ok: true, exit_code: 0, ms: 2100u64, out: "Cached: yes\nTime: 2.1s\n", err: "" },
         config_json: demo_turbo_config(), config_path: "/tmp/systo-measure/turbo.json",
         tasks: 6u64, dry_json: "", dry_json_after: "", cache_hits: 6u64, cache_total: 6u64,
-        outputs_missing: false, work_dir: "/tmp/systo-measure",
+        outputs_missing: false, scope_packages: 0u64, work_dir: "/tmp/systo-measure",
     }
 }
 
@@ -403,6 +404,7 @@ pub fn demo_compare(name: str) -> CompareState {
             view.tasks = 30u64
             view.cache_hits = 12u64
             view.cache_total = 30u64
+            view.scope_packages = 10u64
             c.measure_result = .Some(view)
             c
         },
