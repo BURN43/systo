@@ -27,13 +27,14 @@ No task runner yet? `npx systo init` suggests a `turbo.json`.
 
 ## Why systo
 
-1. **Up to 5.10× less runner overhead.** Planning, hashing and cache replay are
-   faster than Turborepo 2.11.17: on create-t3-turbo a dry run takes 9.7 ms vs
-   49.4 ms and a fully cached run 10.6 ms vs 47.0 ms. On a private 21-package
+1. **Up to 5.5× less runner overhead.** Planning, hashing and cache replay are
+   faster than Turborepo 2.11.17: on create-t3-turbo a dry run takes 8.3 ms vs
+   17.1 ms and a fully cached run 10.3 ms vs 15.9 ms. On a private 21-package
    Next.js monorepo with 156 MB of build outputs, a fully cached run takes 81 ms
-   with systo vs 150 ms with Turborepo, with 4× less memory (21 tasks,
-   hyperfine 10 runs). Losses stay visible: cold runs on create-t3-turbo are
-   1.04× slower, and peak memory is higher on several public repos.
+   with systo vs 150 ms with Turborepo (21 tasks, hyperfine 10 runs). Losses
+   stay visible: cold runs on create-t3-turbo are 1.19× slower, cached runs on
+   astro are 1.09× slower, and peak memory is higher on monorepo-benchmarks
+   (192 vs 94 MiB cached) but lower on 10 of 11 public repos.
    [Chart](docs/images/bench.svg) · [Numbers and method](docs/benchmarks.md).
    On big public repos, astro (1 238 tasks) and n8n match Turborepo's task graph
    and invalidation exactly; the rest, including open findings, are in
@@ -57,7 +58,7 @@ No task runner yet? `npx systo init` suggests a `turbo.json`.
 4. **Built for coding agents.** Agents build and test constantly; cached
    results save time and tokens. [docs/agents.md](docs/agents.md) lists the
    commands, `--dry=json` fields, exit codes and rules, with a copyable prompt.
-5. **Built with Blood.** One ~3 MB native binary (Turborepo's install tree is
+5. **Built with Blood.** One ~3.3 MB native binary (Turborepo's install tree is
    ~55 MB), no Node.js runtime, no daemon, written in Blood. The Compare app is
    a native macOS app on Blood's UI library. [Sizes](docs/benchmarks.md).
 
@@ -155,17 +156,21 @@ snapshot, 2026-12-28:
 
 | Repository (packages) | Dry run | Cold run | Fully cached | One-file change |
 |---|---|---|---|---|
-| create-t3-turbo (13) | 5.10x faster | 1.04x slower (loss) | 4.43x faster | 1.17x faster |
-| langfuse (14) | 1.33x faster | 1.63x faster | 2.02x faster | 2.35x faster |
-| documenso (16) | 1.23x faster | 1.26x faster | 1.49x faster | 2.27x faster |
-| ui (6) | 1.82x faster | 1.75x faster | 2.49x faster | 2.07x faster |
-| monorepo-benchmarks (110) | 1.09x faster | 1.63x faster | 1.25x faster | 2.11x faster |
-| turborepo (19) | 1.43x faster | 1.88x faster | 1.78x faster | 2.93x faster |
+| create-t3-turbo (13 packages) | 2.07x faster | 1.19x slower (loss) | 1.54x faster | 1.04x slower (loss) |
+| langfuse (14 packages) | 2.00x faster | 1.40x faster | 3.06x faster | 3.58x faster |
+| documenso (16 packages) | 1.37x faster | 1.11x faster | 2.19x faster | 2.77x faster |
+| ui (6 packages) | 4.92x faster | 1.59x faster | 4.72x faster | 2.90x faster |
+| monorepo-benchmarks (110 packages) | 2.89x faster | 1.22x faster | 3.53x faster | 4.74x faster |
+| turborepo (19 packages) | 1.98x faster | 1.67x faster | 2.46x faster | 3.83x faster |
+| nuxt (76 packages) | 1.78x faster | 1.12x slower (loss) | 2.25x faster | 1.60x faster |
+| astro (619 packages) | 2.20x faster | 1.11x slower (loss) | 1.09x slower (loss) | 1.13x slower (loss) |
+| prisma (137 packages) | 1.64x faster | 1.00x slower (loss) | 1.43x faster | 3.87x faster |
+| n8n (129 packages) | 2.42x faster | 1.20x faster | 2.44x faster | 5.47x faster |
 
-Where systo is slower, it is listed too: cold runs on create-t3-turbo are 4%
-slower, and peak memory is higher than Turborepo on several repositories
-(147 MiB vs 14 MiB on monorepo-benchmarks) while lower on others. Executable
-size is 1886 KiB vs 53873 KiB.
+Where systo is slower, it is listed too: cold runs on create-t3-turbo are 19%
+slower, cached runs on astro are 1.09× slower, and peak memory is higher than
+Turborepo on monorepo-benchmarks (192 MiB vs 94 MiB cached) while lower on the
+other ten repositories. Executable size is 3327 KiB vs 53873 KiB.
 
 These numbers measure runner overhead and skipped work, not build speed: real
 builds still spend their time in your scripts, which both tools invoke through

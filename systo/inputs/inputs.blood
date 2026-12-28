@@ -146,10 +146,13 @@ pub struct Cache {
     repo_indexes: Map<str, Vec<Tracked>>,
     sparse_cache: Map<str, Vec<Entry>>,
     walks: Map<str, Vec<Walked>>,
+    /// a directory already resolved to its git dir, reused for packages below it so
+    /// discovering a repository happens once per run
+    git_dirs: Map<str, str>,
 }
 
 pub fn Cache.new() -> Cache {
-    Cache { indexes: Map.new(), no_repo: Set.new(), repo_indexes: Map.new(), sparse_cache: Map.new(), walks: Map.new() }
+    Cache { indexes: Map.new(), no_repo: Set.new(), repo_indexes: Map.new(), sparse_cache: Map.new(), walks: Map.new(), git_dirs: Map.new() }
 }
 
 /// The root walk of the repository, filled once per run and shared by every package listing.
@@ -271,6 +274,14 @@ priv fn ensure_index(mut cache: Cache, dir: str) -> bool needs { std.sys.Fs } fa
     let key = std.path.normalize(dir)
     if cache.indexes.lookup(key) is .Some(_) { return true }
     if cache.no_repo.contains(key) { return false }
+    if find_repo(cache, key.clone()) is .Some((git_dir, prefix)) {
+        let out = if cache.repo_indexes.get_view(git_dir) is .Some(all) {
+            index_under(all.view_of(), prefix)
+        } else {
+            []
+        }
+        return finish_index(mut cache, dir, key.clone(), mut out)?
+    }
     let options = git.index.Options.all_with_oids()
     let repo = git.index.resolve(dir) catch {
         std.sys.IoError { kind, path } => fail systo.Error { message: "cannot read the git index for $dir: $path: $kind" },
@@ -281,6 +292,7 @@ priv fn ensure_index(mut cache: Cache, dir: str) -> bool needs { std.sys.Fs } fa
             fail systo.Error { message: "cannot read the git index for $dir: $e" }
         },
     }
+    cache.git_dirs.insert(key.clone(), repo.git_dir.clone())
     if !cache.repo_indexes.contains(repo.git_dir) {
         let (_, ix) = git.index.open_with(repo.root, options) catch {
             std.sys.IoError { kind, path } => fail systo.Error { message: "cannot read the git index for $dir: $path: $kind" },
@@ -312,11 +324,35 @@ priv fn ensure_index(mut cache: Cache, dir: str) -> bool needs { std.sys.Fs } fa
         all.sort_by { a, b => a.path.cmp(b.path) }
         cache.repo_indexes.insert(repo.git_dir.clone(), all)
     }
-    let out = if cache.repo_indexes.get_view(repo.git_dir) is .Some(all) {
+    let out = if cache.repo_indexes.get_view(repo.git_dir.clone()) is .Some(all) {
         index_under(all.view_of(), repo.prefix)
     } else {
         []
     }
+    finish_index(mut cache, dir, key.clone(), mut out)?
+}
+
+/// A cached repository this directory or one of its parents belongs to: its git dir and the
+/// prefix of `key` inside that parent directory. A `.git` entry on the way up is a repository
+/// (or submodule) boundary: only a cache entry for that exact boundary is reused.
+priv fn find_repo(cache: Cache, key: str) -> Option<(str, str)> needs { std.sys.Fs } {
+    let probe = key.clone()
+    loop () {
+        let has_git = std.sys.Fs.exists(std.path.join(probe.clone(), ".git")) ?? false
+        if cache.git_dirs.lookup(probe.clone()) is .Some(gd) {
+            let rel = if probe == key { "" } else { std.path.relative(probe, key) }
+            let prefix = if rel == "" { "" } else { "$rel/" }
+            return .Some((gd, prefix))
+        }
+        if has_git { return .None }
+        let .Ok(up) = try std.path.parent(probe) else { return .None }
+        if up == probe || up == "" { return .None }
+        probe = up
+    }
+}
+
+/// Records the index entries of `dir` (following checked-out submodules) under its cache key.
+priv fn finish_index(mut cache: Cache, dir: str, key: str, mut out: Vec<Tracked>) -> bool needs { std.sys.Fs } fails { systo.Error } {
     let submodules: Vec<str> = []
     for t in out {
         if t.mode == git.index.MODE_GITLINK { submodules.push(t.path.clone()) }
@@ -334,7 +370,7 @@ priv fn ensure_index(mut cache: Cache, dir: str) -> bool needs { std.sys.Fs } fa
             }
         }
     }
-    cache.indexes.insert(key, out)
+    cache.indexes.insert(key.clone(), out.clone())
     true
 }
 
