@@ -50,6 +50,15 @@ test "unsupported and unknown flags are refused by name" {
     assert parse_error(["build", "--dry=yaml"]).contains("--dry=yaml")
 }
 
+test "--cache-compression selects plain directories or zstd" {
+    assert !(run_opts(["build"])?.cache_compress)
+    assert run_opts(["build", "--cache-compression=zstd"])?.cache_compress
+    assert run_opts(["build", "--cache-compression", "zstd"])?.cache_compress
+    assert !(run_opts(["build", "--cache-compression=none"])?.cache_compress)
+    assert parse_error(["build", "--cache-compression=lz4"]).contains("expected `zstd` or `none`")
+    assert parse_error(["build", "--cache-compression"]).contains("--cache-compression")
+}
+
 test "--dry is text unless json is asked for" {
     assert run_opts(["build", "--dry"])?.dry == DryMode.Text
     assert run_opts(["build", "--dry=text"])?.dry == DryMode.Text

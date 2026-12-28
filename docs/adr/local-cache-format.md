@@ -31,8 +31,14 @@ One directory per task hash, not a `tar.zst` file as Turborepo writes:
 - Files are copied with `copy_file` (streams, keeps permission bits, clones
   on APFS) instead of being read into memory to build an archive.
 - The format is internal: hashes differ from Turborepo's anyway, so a turbo
-  cache directory can't be shared. Compression can come later behind a new
-  `version`.
+  cache directory can't be shared. Plain directories stay the default;
+  `--cache-compression=zstd` writes `version: 2` entries whose `f/<n>` files
+  are zstd-compressed, with each item's permission bits and original size in
+  the manifest. Version 1 entries remain readable.
+- `cacheMaxSize` (B/KB/MB/GB/TB, 1024-based, or raw bytes; "0" or absent means
+  no limit) prunes the least-recently-used entries after storing until the
+  cache is under the limit. Restoring an entry rewrites its manifest to mark
+  it recent; pruning holds `.prune.lock` so concurrent runs serialize.
 
 ## Behaviour matched (turbo 2.11.17)
 
@@ -49,6 +55,5 @@ One directory per task hash, not a `tar.zst` file as Turborepo writes:
   `HIT` only where a run would read the cache and an entry exists.
 - Persistent tasks are cached like any other (turbo does).
 
-Not done: Turborepo's `.turbo/turbo-<task>.log` file in the package, cache
-size limits / eviction, `TURBO_FORCE`/`TURBO_CACHE` environment variables,
-remote cache.
+Not done: Turborepo's `.turbo/turbo-<task>.log` file in the package,
+`TURBO_FORCE`/`TURBO_CACHE` environment variables, remote cache.

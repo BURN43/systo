@@ -57,7 +57,8 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
     }
     let envs = clot.env.graph(ws, g, clot.env.current()?, clot.env.settings(turbo, opts.env_mode, opts.framework_inference)?)
     let hashes = clot.hash.graph(ws, turbo, g, envs)?
-    let plans = cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)))?
+    let max_bytes = clot.config.cache_max_size(turbo)?
+    let plans = cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)), max_bytes)?
     let facts = task_facts(g, hashes, plans)
     if opts.dry == clot.cli.DryMode.Json {
         say(clot.summary.encode(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
@@ -124,7 +125,7 @@ priv fn cache_status(plan: Option<clot.cache.Plan>) -> str needs { std.sys.Fs } 
 /// reads nor writes; `--force` doesn't read but writes; `--cache=local:…` limits both; the log
 /// mode is `--output-logs`, else the task's `outputLogs`, else `full`. `cache_dir` is absolute.
 /// Persistent tasks are not special-cased: Turborepo stores and replays one that exits 0.
-priv fn cache_plans(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, opts: clot.cli.RunOptions, root: str, cache_dir: str) -> Vec<Option<clot.cache.Plan>> fails { clot.Error } {
+priv fn cache_plans(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, opts: clot.cli.RunOptions, root: str, cache_dir: str, max_bytes: Option<u64>) -> Vec<Option<clot.cache.Plan>> fails { clot.Error } {
     let out: Vec<Option<clot.cache.Plan>> = []
     for i in 0..g.nodes.len() {
         let n = g.nodes[i].clone()
@@ -146,6 +147,8 @@ priv fn cache_plans(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, op
             package_dir: clot.workspace.join_rel(root, n.dir),
             outputs: n.definition.outputs.clone() ?? [],
             logs,
+            compress: opts.cache_compress,
+            max_bytes,
         }))
     }
     out

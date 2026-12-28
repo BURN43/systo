@@ -120,6 +120,112 @@ test "a second store keeps the first entry, --force replaces it, and no temporar
     }
 }
 
+priv fn dir_size(path: str) -> u64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { .. } => return 0,
+    }
+    if st.kind != std.sys.FileKind.Dir { return st.len }
+    let total: u64 = 0
+    for e in std.sys.Fs.list(path) ?? [] {
+        total += dir_size(std.path.join(path, e.name))
+    }
+    total
+}
+
+priv fn mode_of(path: str) -> u64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { .. } => return 0,
+    }
+    st.mode.to_u64()
+}
+
+test "pruning evicts the least-recently-used entries until under the limit" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("clot-cache")?
+        let root = t.path()
+        let r = try {
+            for h in ["h1", "h2", "h3"] {
+                put("$root/pkg/dist/out.txt", "payload $h\n")?
+                store(plan(root, h, ["dist/**"]), log_of("log $h\n"))?
+            }
+            // h1 is restored, so it is now the most recently used; h2 is the oldest
+            assert restore(plan(root, "h1", ["dist/**"]))? is .Some(_)
+            let keep = dir_size("$root/cache/h1") + dir_size("$root/cache/h3")
+            prune("$root/cache", keep)
+            assert has(plan(root, "h1", []))
+            assert !has(plan(root, "h2", []))
+            assert has(plan(root, "h3", []))
+            // a full cache stays under the limit on the next run
+            prune("$root/cache", keep)
+            assert has(plan(root, "h1", [])) && has(plan(root, "h3", []))
+            put("$root/pkg/dist/out.txt", "payload h4\n")?
+            store(plan(root, "h4", ["dist/**"]), log_of("log h4\n"))?
+            prune("$root/cache", keep)
+            assert has(plan(root, "h1", []))
+            assert !has(plan(root, "h3", []))
+            assert has(plan(root, "h4", []))
+        }
+        t.close()?
+        r?
+    }
+}
+
+test "a store with max_bytes prunes after storing" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("clot-cache")?
+        let root = t.path()
+        let r = try {
+            put("$root/pkg/dist/out.txt", "one\n")?
+            store(plan(root, "old", ["dist/**"]), log_of(""))?
+            put("$root/pkg/dist/out.txt", "two\n")?
+            let p = plan(root, "new", ["dist/**"])
+            p.max_bytes = .Some(dir_size("$root/cache/old"))
+            store(p, log_of(""))?
+            assert !has(plan(root, "old", []))
+            assert has(plan(root, "new", []))
+        }
+        t.close()?
+        r?
+    }
+}
+
+test "zstd-compressed entries restore bytes and permission bits identically" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("clot-cache")?
+        let root = t.path()
+        let r = try {
+            outputs_fixture("$root/pkg")?
+            let fd = std.sys.Fs.open("$root/pkg/dist/index.js", .WriteOnly) catch {
+                std.sys.IoError { kind, .. } => fail clot.Error { message: "open: $kind" },
+            }
+            let mr = try std.sys.set_file_mode(fd, 0o755)
+            std.sys.Fs.close_quiet(fd)
+            if mr is .Err(std.sys.IoError { kind, .. }) { fail clot.Error { message: "chmod: $kind" } }
+            let p = plan(root, "zc", ["dist/**", "!dist/tmp/**"])
+            p.compress = true
+            store(p, log_of("built\n"))?
+            let manifest = text("$root/cache/zc/manifest.json")?
+            assert manifest.contains("\"version\":2")
+            let stored = std.sys.Fs.read("$root/cache/zc/f/0") ?? []
+            assert stored != std.bytes.of_str("console.log(1)\n")
+            io(try std.sys.Fs.remove_tree("$root/pkg/dist"))?
+            let .Some(log) = restore(p)? else { fail clot.Error { message: "no entry restored" } }
+            assert std.text.from_utf8_lossy(log) == "built\n"
+            assert text("$root/pkg/dist/index.js")? == "console.log(1)\n"
+            assert text("$root/pkg/dist/sub/deep.txt")? == "deep\n"
+            assert (std.sys.Fs.read("$root/pkg/dist/bin.dat") ?? []) == [0u8, 255u8, 10u8, 13u8, 0u8]
+            assert (mode_of("$root/pkg/dist/index.js") & 0o777) == 0o755
+            assert kind("$root/pkg/dist/empty") == .Some(std.sys.FileKind.Dir)
+            assert kind("$root/pkg/dist/link.js") == .Some(std.sys.FileKind.Symlink)
+            assert (std.sys.Fs.read_link("$root/pkg/dist/link.js") ?? "") == "index.js"
+            assert (std.sys.Fs.read_link("$root/pkg/dist/dangling") ?? "") == "nowhere"
+            assert kind("$root/pkg/dist/tmp") == .None
+        }
+        t.close()?
+        r?
+    }
+}
+
 test "no entry is no hit, and an entry from another format version is none either" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
         let t = std.test.TempDir.with_prefix("clot-cache")?

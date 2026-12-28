@@ -20,6 +20,8 @@ pub struct RunOptions {
     pub cache_read: bool = true,
     /// `--cache=local:…w`: whether the local cache is written
     pub cache_write: bool = true,
+    /// `--cache-compression=zstd`: store output files compressed in the local cache
+    pub cache_compress: bool = false,
     /// `--output-logs`: overrides every task's `outputLogs`
     pub output_logs: Option<clot.cache.LogMode> = .None,
     /// `--continue`: keep going after a failure
@@ -74,6 +76,9 @@ Options:
   --force              run every task, ignoring cache hits; results are still stored
   --cache=<spec>       `local:rw` (default), `local:r` (read only), `local:w` (write only),
                        `local:` (off); clot has no remote cache, so `remote:` parts do nothing
+  --cache-compression=<mode>
+                       `none` (default): store output files as they are; `zstd`: compress
+                       them in the local cache (restored transparently)
   --output-logs=<mode> `full` (default), `hash-only`, `new-only`, `errors-only` or `none`;
                        overrides `outputLogs` from turbo.json
   -v, -vv              verbose: also print notes (e.g. ignored turbo.json keys)
@@ -154,6 +159,22 @@ pub fn parse(args: Vec<str>) -> Command fails { clot.Error } {
             let (r, w) = cache_value(v)?
             o.cache_read = r
             o.cache_write = w
+        } else if flag == "--cache-compression" {
+            let v = if value is .Some(v) {
+                v
+            } else if i + 1 < rest.len() {
+                i += 1
+                rest[i].clone()
+            } else {
+                fail clot.Error { message: "`--cache-compression` needs `zstd` or `none`" }
+            }
+            if v == "zstd" {
+                o.cache_compress = true
+            } else if v == "none" {
+                o.cache_compress = false
+            } else {
+                fail clot.Error { message: "`--cache-compression=$v`: expected `zstd` or `none`" }
+            }
         } else if flag == "--output-logs" {
             let v = if value is .Some(v) {
                 v
