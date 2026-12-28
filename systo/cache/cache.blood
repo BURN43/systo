@@ -61,6 +61,8 @@ pub const FORMAT_ZSTD: u64 = 2
 priv const MANIFEST: str = "manifest.json"
 priv const LOG: str = "log"
 priv const FILES: str = "f"
+/// Access record (wall-clock ns) for LRU pruning; filesystem mtimes can tie on coarse clocks.
+priv const USED: str = ".used"
 
 /// One output in an entry. `kind` is `file` (its bytes are `f/<index>`), `dir` (restored even
 /// when empty) or `symlink` (`target` is the link's text). `mode` and `size` are used by
@@ -225,8 +227,13 @@ pub fn restore_traced(p: Plan, hashes: std.sync.Atomic<u64>) -> Option<Vec<u8>> 
     }
     // rewrite the manifest atomically to mark the entry recently used for cache pruning
     std.sys.Fs.write_atomic(mpath, std.bytes.of_str(text)) ?? ()
+    mark_used(e)
     if dirty { write_state(p, m.entries) }
     .Some(log)
+}
+
+priv fn mark_used(entry: str) needs { std.sys.Fs, std.sys.Clock } {
+    std.sys.Fs.write_atomic(std.path.join(entry, USED), std.bytes.of_str("${std.sys.Clock.wall().ns}")) ?? ()
 }
 
 priv fn state_path(p: Plan) -> str {
@@ -316,6 +323,7 @@ pub fn store(p: Plan, log: Vec<u8>) needs { std.sys.Fs, std.sys.Clock } fails { 
         },
     }
     publish(p, tmp)?
+    mark_used(entry_dir(p))
     write_state(p, items)
     if p.max_bytes is .Some(limit) { let _ = prune(p.dir, limit) }
 }
@@ -421,20 +429,21 @@ priv fn prune_locked(dir: str, max_bytes: u64) -> u64 needs { std.sys.Fs } {
         let st = std.sys.Fs.lstat(mpath) catch {
             std.sys.IoError { .. } => continue,
         }
+        let used_ns = used_stamp(std.path.join(path, USED), st.modified.ns)
         let sz = tree_size(path)
         names.push(e.name.clone())
         sizes.push(sz)
-        times.push(st.modified.ns)
+        times.push(used_ns)
         total += sz
     }
     if total <= max_bytes { return 0 }
-    // sort oldest (least recently used) first
+    // sort oldest (least recently used) first, ties by name
     let order: Vec<u64> = []
     for i in 0..names.len() { order.push(i) }
     for i in 1..order.len() {
         let key = order[i]
         let j = i
-        while j > 0 && times[order[j - 1]] > times[key] {
+        while j > 0 && (times[order[j - 1]] > times[key] || (times[order[j - 1]] == times[key] && names[order[j - 1]] > names[key])) {
             order[j] = order[j - 1]
             j -= 1
         }
@@ -456,6 +465,15 @@ priv fn prune_locked(dir: str, max_bytes: u64) -> u64 needs { std.sys.Fs } {
         }
     }
     removed
+}
+
+/// The entry's recorded access time, else the manifest mtime for older entries.
+priv fn used_stamp(path: str, fallback: i64) -> i64 needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return fallback,
+        std.Malformed { .. } => return fallback,
+    }
+    std.num.parse_i64(text) ?? fallback
 }
 
 /// Total bytes of the regular files under `path` (symlinks are not followed).
