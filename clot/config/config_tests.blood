@@ -1,0 +1,56 @@
+namespace clot.config
+
+test "jsonc comments and trailing commas parse" {
+    let src = """
+{
+  // line comment
+  "$$schema": "https://turborepo.com/schema.json",
+  /* block
+     comment */
+  "tasks": {
+    "build": { "dependsOn": ["^build",], "outputs": ["dist/**"], },
+    "lint": {},
+  },
+}
+"""
+    let t = parse_turbo(src, "turbo.json")?
+    assert t.tasks.len() == 2
+    let b = t.tasks.get("build")?
+    assert b.depends_on == .Some(["^build"])
+}
+
+test "turbo 1.x pipeline key is rejected with a migrate message" {
+    let src = "{ \"pipeline\": { \"build\": {} } }"
+    let msg = turbo_error(src)
+    assert msg.contains("pipeline")
+    assert msg.contains("tasks")
+    assert msg.contains("migrate")
+}
+
+test "comment markers inside strings are kept" {
+    let src = "{ \"tasks\": { \"//#clean\": { \"outputs\": [\"a\\\"//b\", \"http://x/*y*/\"] } } }"
+    let t = parse_turbo(src, "turbo.json")?
+    let d = t.tasks.get("//#clean")?
+    assert d.outputs == .Some(["a\"//b", "http://x/*y*/"])
+}
+
+test "a syntax error points at line and column of the original file" {
+    // the comment on line 2 must not shift the reported position
+    let src = "{\n  // c\n  \"tasks\": { \"build\": { \"cache\": nope } }\n}"
+    let msg = turbo_error(src)
+    assert msg.starts_with("turbo.json:3:")
+}
+
+test "a field of the wrong type names the field" {
+    let src = "{ \"tasks\": { \"build\": { \"dependsOn\": \"^build\" } } }"
+    let msg = turbo_error(src)
+    assert msg.contains("dependsOn") || msg.contains("depends_on")
+}
+
+/// The message `parse_turbo` fails with, or "" when it parses.
+priv fn turbo_error(src: str) -> str {
+    match try parse_turbo(src, "turbo.json") {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}

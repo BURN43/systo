@@ -1,0 +1,41 @@
+namespace clot.cli
+
+priv fn parse_error(args: Vec<str>) -> str {
+    match try parse(args) {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}
+
+priv fn run_opts(args: Vec<str>) -> RunOptions fails { clot.Error, NotFound } {
+    let c = parse(args)?
+    let .Run(o) = c else { fail NotFound {} }
+    o
+}
+
+test "run, shorthand and flags" {
+    let o = run_opts(["run", "build", "test", "--summarize", "--cache-dir=/tmp/c"])?
+    assert o.tasks == ["build", "test"]
+    assert o.summarize
+    assert o.cache_dir == .Some("/tmp/c")
+    assert o.dry == DryMode.Off
+    let s = run_opts(["build", "--dry=json", "--continue"])?
+    assert s.tasks == ["build"]
+    assert s.dry == DryMode.Json
+    assert s.continue_on_error
+    let spaced = run_opts(["lint", "--cache-dir", "x"])?
+    assert spaced.cache_dir == .Some("x")
+}
+
+test "version and help" {
+    assert parse(["--version"])? == Command.Version
+    assert parse(["--help"])? == Command.Help
+    assert parse(["run", "--help"])? == Command.Help
+}
+
+test "unsupported and unknown flags are refused by name" {
+    assert parse_error(["run", "build", "--filter=web"]).contains("--filter")
+    assert parse_error(["build", "--bogus"]).contains("--bogus")
+    assert parse_error(["run"]).contains("task")
+    assert parse_error(["build", "--dry=text"]).contains("--dry=text")
+}

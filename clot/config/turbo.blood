@@ -1,0 +1,56 @@
+namespace clot.config
+
+/// One entry of `tasks`. `.None` means the key is absent, which differs from an empty list
+/// when a package `turbo.json` extends the root one.
+@derive(std.Json, std.Show, std.Eq)
+@std.Json(rename_all: "camelCase")
+pub struct TaskDef {
+    pub depends_on: Option<Vec<str>> = .None,
+    pub inputs: Option<Vec<str>> = .None,
+    pub outputs: Option<Vec<str>> = .None,
+    pub cache: Option<bool> = .None,
+    pub env: Option<Vec<str>> = .None,
+    pub pass_through_env: Option<Vec<str>> = .None,
+    pub persistent: Option<bool> = .None,
+    pub interactive: Option<bool> = .None,
+    pub output_logs: Option<str> = .None,
+}
+
+/// A `turbo.json` (Turborepo 2.x format). `tasks` keeps file order.
+@derive(std.Json, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct TurboJson {
+    pub extends: Option<Vec<str>> = .None,
+    pub tasks: Map<str, TaskDef> = Map.new(),
+    pub global_dependencies: Option<Vec<str>> = .None,
+    pub global_env: Option<Vec<str>> = .None,
+    pub global_pass_through_env: Option<Vec<str>> = .None,
+    pub cache_dir: Option<str> = .None,
+    pub env_mode: Option<str> = .None,
+}
+
+/// Parses `src` (JSONC) as a turbo.json; `path` names the file in error messages.
+pub fn parse_turbo(src: str, path: str) -> TurboJson fails { clot.Error } {
+    let json = clot.jsonc.strip(src) catch {
+        std.Malformed { .. } => fail clot.Error { message: "$path: not valid UTF-8" },
+    }
+    let dom = std.json.Value.parse(json) catch {
+        std.json.Bad { at, expected, .. } => fail clot.Error { message: "$path:${clot.jsonc.position(src, at)}: invalid JSON: expected $expected" },
+    }
+    if !dom.is_object() {
+        fail clot.Error { message: "$path: expected a JSON object at the top level" }
+    }
+    if dom.get_view("pipeline") is .Some(_) {
+        fail clot.Error { message: "$path: the `pipeline` key is the Turborepo 1.x format, which clot does not read. Rename `pipeline` to `tasks` (Turborepo 2.x), for example with `npx @turbo/codemod migrate`." }
+    }
+    std.json.decode<TurboJson>(json) catch {
+        std.json.Bad { at, field, expected, .. } => fail clot.Error { message: "$path:${clot.jsonc.position(src, at)}: ${field_text(field)}expected $expected" },
+    }
+}
+
+priv fn field_text(f: Option<str>) -> str {
+    match f {
+        .Some(name) => "in `$name`: ",
+        .None => "",
+    }
+}

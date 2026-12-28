@@ -1,0 +1,103 @@
+namespace clot.graph
+
+priv fn pkg(name: str, scripts: Vec<str>, deps: Vec<str>) -> clot.workspace.Package {
+    let m: Map<str, str> = Map.new()
+    for s in scripts {
+        m.insert(s.clone(), "echo $s")
+    }
+    clot.workspace.Package { name: name.clone(), dir: "packages/$name", scripts: m, deps: deps.clone() }
+}
+
+priv fn ws(packages: Vec<clot.workspace.Package>) -> clot.workspace.Workspace {
+    clot.workspace.Workspace {
+        root: "/r",
+        package_manager: .Pnpm,
+        root_package: clot.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [] },
+        packages: packages.clone(),
+    }
+}
+
+priv fn turbo(src: str) -> clot.config.TurboJson fails { clot.Error } {
+    clot.config.parse_turbo(src, "turbo.json")?
+}
+
+priv fn ids(g: TaskGraph) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in g.nodes {
+        out.push(n.id.clone())
+    }
+    out
+}
+
+priv fn deps_of(g: TaskGraph, id: str) -> Vec<str> {
+    for n in g.nodes {
+        if n.id == id {
+            let out: Vec<str> = []
+            for d in n.deps {
+                out.push(g.nodes[d].id.clone())
+            }
+            return out
+        }
+    }
+    ["<missing $id>"]
+}
+
+priv fn graph_error(w: clot.workspace.Workspace, t: clot.config.TurboJson, tasks: Vec<str>) -> str {
+    match try build(w, t, tasks) {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}
+
+test "^build follows workspace dependencies, dependencies first" {
+    let w = ws([pkg("app", ["build"], ["ui"]), pkg("lib", ["build"], []), pkg("ui", ["build"], ["lib"])])
+    let g = build(w, turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] } } }")?, ["build"])?
+    assert ids(g) == ["lib#build", "ui#build", "app#build"]
+    assert deps_of(g, "app#build") == ["ui#build"]
+    assert deps_of(g, "lib#build").is_empty()
+}
+
+test "a task depending on its own package's task runs after it" {
+    let w = ws([pkg("app", ["build", "test"], ["lib"]), pkg("lib", ["build", "test"], [])])
+    let t = turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] }, \"test\": { \"dependsOn\": [\"build\"] } } }")?
+    let g = build(w, t, ["test"])?
+    assert ids(g) == ["lib#build", "app#build", "app#test", "lib#test"]
+    assert deps_of(g, "app#test") == ["app#build"]
+    assert deps_of(g, "app#build") == ["lib#build"]
+}
+
+test "pkg#task dependencies and pkg#task definitions" {
+    let w = ws([pkg("app", ["deploy"], []), pkg("lib", ["gen"], [])])
+    let t = turbo("{ \"tasks\": { \"gen\": {}, \"app#deploy\": { \"dependsOn\": [\"lib#gen\"] } } }")?
+    let g = build(w, t, ["deploy"])?
+    assert ids(g) == ["lib#gen", "app#deploy"]
+    assert deps_of(g, "app#deploy") == ["lib#gen"]
+}
+
+test "a package without the script stays in the graph as a no-op" {
+    let w = ws([pkg("app", ["build"], ["mid"]), pkg("lib", ["build"], []), pkg("mid", [], ["lib"])])
+    let g = build(w, turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] } } }")?, ["build"])?
+    assert ids(g) == ["lib#build", "mid#build", "app#build"]
+    assert g.nodes[1].script.is_none()
+    assert g.nodes[0].script == .Some("echo build")
+}
+
+test "a cycle is reported with its path" {
+    let w = ws([pkg("a", ["build"], ["b"]), pkg("b", ["build"], ["c"]), pkg("c", ["build"], ["a"])])
+    let msg = graph_error(w, turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] } } }")?, ["build"])
+    assert msg == "cyclic dependency detected: a#build -> b#build -> c#build -> a#build"
+}
+
+test "an unknown task is an error" {
+    let w = ws([pkg("a", ["build"], [])])
+    let msg = graph_error(w, turbo("{ \"tasks\": { \"build\": {} } }")?, ["deploy"])
+    assert msg.contains("deploy")
+}
+
+test "root tasks run only when declared as //#task" {
+    let w = ws([pkg("a", ["lint"], [])])
+    let g = build(w, turbo("{ \"tasks\": { \"lint\": {}, \"//#lint\": {} } }")?, ["lint"])?
+    assert ids(g) == ["//#lint", "a#lint"]
+    let g2 = build(w, turbo("{ \"tasks\": { \"lint\": {} } }")?, ["lint"])?
+    assert ids(g2) == ["a#lint"]
+}

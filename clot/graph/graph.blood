@@ -1,0 +1,249 @@
+namespace clot.graph
+
+/// One task of the run: `package#task`. `script` is `.None` when the package has no script of
+/// that name (a no-op node: it runs nothing, but its dependencies still order the graph, as in
+/// Turborepo). `deps` index into `TaskGraph.nodes`, sorted by id.
+@derive(std.Show)
+pub struct TaskNode {
+    pub id: str,
+    pub package: str,
+    pub task: str,
+    /// package directory relative to the workspace root (`""` for the root package)
+    pub dir: str,
+    pub script: Option<str>,
+    pub definition: clot.config.TaskDef,
+    pub deps: Vec<u64>,
+}
+
+/// The tasks of a run in topological order: every node comes after all its dependencies; ties
+/// are broken by id, so the order is stable.
+@derive(std.Show)
+pub struct TaskGraph {
+    pub nodes: Vec<TaskNode>,
+}
+
+/// Indices of the nodes that depend directly on `nodes[i]`.
+pub fn TaskGraph.dependents(g: TaskGraph, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for j in 0..g.nodes.len() {
+        if g.nodes[j].deps.contains(i) { out.push(j) }
+    }
+    out
+}
+
+/// Builds the task graph for running `tasks` (`build`, or `pkg#build`) in every package of
+/// `ws`, following `dependsOn` (`^task`, `task`, `pkg#task`). Fails on unknown tasks or
+/// packages and on cycles (the message shows the cycle).
+pub fn build(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, tasks: Vec<str>) -> TaskGraph fails { clot.Error } {
+    let b = Builder { ws: ws.clone(), turbo: turbo.clone(), ids: [], index: Map.new(), edges: [] }
+    for t in tasks {
+        if t.contains("#") {
+            let (p, name) = split_id(t)
+            b.require_package(p, t)?
+            if definition_for(turbo, p, name) is .None {
+                fail clot.Error { message: "could not find task `$t` in turbo.json" }
+            }
+            b.add(p, name)?
+        } else {
+            let any = false
+            if definition_for(turbo, clot.workspace.ROOT_NAME, t) is .Some(_) {
+                b.add(clot.workspace.ROOT_NAME, t)?
+                any = true
+            }
+            for p in ws.packages {
+                if definition_for(turbo, p.name, t) is .Some(_) {
+                    b.add(p.name, t)?
+                    any = true
+                }
+            }
+            if !any && !has_any_definition(turbo, t) {
+                fail clot.Error { message: "could not find task `$t` in turbo.json" }
+            }
+        }
+    }
+    b.finish()?
+}
+
+/// The definition that applies to `task` in `package`: `package#task`, else `task` (which the
+/// root package doesn't get: root tasks must be declared as `//#task`).
+pub fn definition_for(turbo: clot.config.TurboJson, package: str, task: str) -> Option<clot.config.TaskDef> {
+    if turbo.tasks.lookup("$package#$task") is .Some(d) { return .Some(d) }
+    if package == clot.workspace.ROOT_NAME { return .None }
+    turbo.tasks.lookup(task)
+}
+
+priv fn has_any_definition(turbo: clot.config.TurboJson, task: str) -> bool {
+    for k in turbo.tasks.keys_view() {
+        if k == task || k.ends_with("#$task") { return true }
+    }
+    false
+}
+
+/// `("web", "build")` from `web#build`; `("//", "lint")` from `//#lint`.
+priv fn split_id(id: str) -> (str, str) {
+    let .Ok(kv) = try std.text.rsplit_once(id, "#") else { return ("", id.clone()) }
+    (kv.before, kv.after)
+}
+
+priv struct Builder {
+    ws: clot.workspace.Workspace,
+    turbo: clot.config.TurboJson,
+    ids: Vec<str>,
+    index: Map<str, u64>,
+    /// edges[i] = ids node i depends on
+    edges: Vec<Vec<str>>,
+}
+
+priv fn Builder.require_package(b: Builder, name: str, context: str) fails { clot.Error } {
+    if b.ws.package(name) is .None {
+        fail clot.Error { message: "`$context` refers to package `$name`, which is not in the workspace" }
+    }
+}
+
+/// Adds `package#task` and, recursively, what it depends on.
+priv fn Builder.add(mut b: Builder, package: str, task: str) fails { clot.Error } {
+    let id = "$package#$task"
+    if b.index.contains(id) { return }
+    let .Some(def) = definition_for(b.turbo, package, task) else {
+        fail clot.Error { message: "could not find task `$task` for package `$package` in turbo.json" }
+    }
+    b.index.insert(id.clone(), b.ids.len())
+    b.ids.push(id.clone())
+    b.edges.push([])
+    let me = b.index.get(id) ?? 0
+    let wanted: Vec<(str, str)> = []
+    for dep in def.depends_on.clone() ?? [] {
+        if dep.starts_with("$") {
+            fail clot.Error { message: "task `$id`: dependsOn entry `$dep` uses the removed `$$ENV` syntax; use the `env` key instead" }
+        } else if dep.starts_with("^") {
+            let name = dep[1..dep.len()].clone()
+            let .Some(p) = b.ws.package(package) else { continue }
+            for d in p.deps {
+                if definition_for(b.turbo, d, name) is .Some(_) {
+                    wanted.push((d.clone(), name.clone()))
+                }
+            }
+        } else if dep.contains("#") {
+            let (p, name) = split_id(dep)
+            b.require_package(p, "$id -> $dep")?
+            wanted.push((p, name))
+        } else {
+            wanted.push((package.clone(), dep.clone()))
+        }
+    }
+    for w in wanted {
+        let (p, t) = w
+        b.add(p, t)?
+        let dep_id = "$p#$t"
+        if !b.edges[me].contains(dep_id) { b.edges[me].push(dep_id) }
+    }
+}
+
+/// Checks for cycles and orders the nodes.
+priv fn Builder.finish(b: Builder) -> TaskGraph fails { clot.Error } {
+    let n = b.ids.len()
+    let dep_idx: Vec<Vec<u64>> = []
+    for i in 0..n {
+        let ds: Vec<u64> = []
+        for d in b.edges[i] {
+            ds.push(b.index.get(d) ?? 0)
+        }
+        dep_idx.push(ds)
+    }
+    if find_cycle(b.ids, dep_idx) is .Some(path) {
+        fail clot.Error { message: "cyclic dependency detected: ${std.text.join(path, " -> ")}" }
+    }
+    // Kahn's algorithm, smallest id first
+    let remaining: Vec<u64> = []
+    for i in 0..n {
+        remaining.push(dep_idx[i].len())
+    }
+    let done: Vec<bool> = Vec.filled(n, false)
+    let order: Vec<u64> = []
+    let position: Vec<u64> = Vec.filled(n, 0)
+    while order.len() < n {
+        let pick: u64 = std.u64.MAX
+        for i in 0..n {
+            if !done[i] && remaining[i] == 0 {
+                if pick == std.u64.MAX || b.ids[i] < b.ids[pick] { pick = i }
+            }
+        }
+        done[pick] = true
+        position[pick] = order.len()
+        order.push(pick)
+        for j in 0..n {
+            if !done[j] && dep_idx[j].contains(pick) { remaining[j] -= 1 }
+        }
+    }
+    let nodes: Vec<TaskNode> = []
+    for i in order {
+        let (package, task) = split_id(b.ids[i])
+        let (dir, script) = dir_and_script(b.ws, package, task)
+        let deps: Vec<u64> = []
+        for d in dep_idx[i] {
+            deps.push(position[d])
+        }
+        deps.sort_by { x, y => b.ids[order[x]].cmp(b.ids[order[y]]) }
+        nodes.push(TaskNode {
+            id: b.ids[i].clone(),
+            package: package.clone(),
+            task: task.clone(),
+            dir,
+            script,
+            definition: definition_for(b.turbo, package, task) ?? clot.config.TaskDef {},
+            deps,
+        })
+    }
+    TaskGraph { nodes }
+}
+
+/// A dependency cycle as ids (first id repeated at the end), or `.None`.
+priv fn find_cycle(ids: Vec<str>, deps: Vec<Vec<u64>>) -> Option<Vec<str>> {
+    let n = ids.len()
+    // 0 = unvisited, 1 = on the current path, 2 = finished
+    let state: Vec<u8> = Vec.filled(n, 0)
+    for start in 0..n {
+        if state[start] != 0 { continue }
+        // iterative DFS: stack of (node, next dep index)
+        let stack: Vec<(u64, u64)> = [(start, 0)]
+        state[start] = 1
+        while !stack.is_empty() {
+            let top = stack.len() - 1
+            let (node, k) = stack[top]
+            if k < deps[node].len() {
+                stack[top] = (node, k + 1)
+                let next = deps[node][k]
+                if state[next] == 1 {
+                    let path: Vec<str> = []
+                    let on = false
+                    for f in stack {
+                        let (s, _) = f
+                        if s == next { on = true }
+                        if on { path.push(ids[s].clone()) }
+                    }
+                    path.push(ids[next].clone())
+                    return .Some(path)
+                }
+                if state[next] == 0 {
+                    state[next] = 1
+                    stack.push((next, 0))
+                }
+            } else {
+                state[node] = 2
+                let _ = stack.pop() ?? (0, 0)
+            }
+        }
+    }
+    .None
+}
+
+/// Directory of `package` and its script for `task`.
+priv fn dir_and_script(ws: clot.workspace.Workspace, package: str, task: str) -> (str, Option<str>) {
+    if package == clot.workspace.ROOT_NAME {
+        return (ws.root_package.dir.clone(), ws.root_package.scripts.lookup(task))
+    }
+    for p in ws.packages {
+        if p.name == package { return (p.dir.clone(), p.scripts.lookup(task)) }
+    }
+    ("", .None)
+}

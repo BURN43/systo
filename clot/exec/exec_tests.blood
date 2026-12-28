@@ -1,0 +1,77 @@
+namespace clot.exec
+
+/// A fake package manager: `sh -c CODE <script>` runs CODE with `$0` = the script name.
+priv fn fake_pm(code: str) -> Vec<str> {
+    ["sh", "-c", code.clone()]
+}
+
+priv fn node(id: str, script: bool, deps: Vec<u64>) -> clot.graph.TaskNode {
+    let kv = std.text.split_once(id, "#") ?? std.text.Pair { before: id.clone(), after: "" }
+    clot.graph.TaskNode {
+        id: id.clone(),
+        package: kv.before.clone(),
+        task: kv.after.clone(),
+        dir: "",
+        script: if script { .Some(kv.after.clone()) } else { .None },
+        definition: clot.config.TaskDef {},
+        deps: deps.clone(),
+    }
+}
+
+priv fn outcomes(rs: Vec<TaskResult>) -> Vec<Outcome> {
+    let out: Vec<Outcome> = []
+    for r in rs {
+        out.push(r.outcome)
+    }
+    out
+}
+
+test "tasks run in graph order with prefixed output" {
+    let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("app#build", true, [0])] }
+    let opts = Options { root: "/tmp", command: fake_pm("echo \"hello from $$0\"; printf 'tail'"), continue_on_error: false }
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+        let rs = run(g, opts)
+        assert outcomes(rs) == [Outcome.Succeeded, Outcome.Succeeded]
+        let out = std.sys.Stdio.CaptureControl.stdout_text()?
+        assert out == "lib:build: hello from build\nlib:build: tail\napp:build: hello from build\napp:build: tail\n"
+    }
+}
+
+test "a failure stops its dependents and every task not yet started" {
+    // lib#build fails; app#build depends on it; z#build is independent but comes later
+    let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("app#build", true, [0]), node("z#build", true, [])] }
+    let opts = Options { root: "/tmp", command: fake_pm("exit 3"), continue_on_error: false }
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+        let rs = run(g, opts)
+        assert outcomes(rs) == [Outcome.Failed, Outcome.Skipped, Outcome.Skipped]
+        assert rs[0].exit_code == .Some(3)
+    }
+}
+
+test "--continue runs dependents of a failed task" {
+    let g = clot.graph.TaskGraph { nodes: [node("lib#check", true, []), node("app#check", true, [0])] }
+    let opts = Options { root: "/tmp", command: fake_pm("echo \"$$0 fails\"; exit 1"), continue_on_error: true }
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+        assert outcomes(run(g, opts)) == [Outcome.Failed, Outcome.Failed]
+    }
+}
+
+test "a package without the script runs nothing and blocks nothing" {
+    let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("mid#build", false, [0]), node("app#build", true, [1])] }
+    let opts = Options { root: "/tmp", command: fake_pm("echo ran"), continue_on_error: false }
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+        assert outcomes(run(g, opts)) == [Outcome.Succeeded, Outcome.NoScript, Outcome.Succeeded]
+        assert std.sys.Stdio.CaptureControl.stdout_text()? == "lib:build: ran\napp:build: ran\n"
+    }
+}
+
+test "a background grandchild holding the pipe does not hang the task" {
+    let g = clot.graph.TaskGraph { nodes: [node("a#dev", true, [])] }
+    let opts = Options { root: "/tmp", command: fake_pm("sleep 30 & echo started; exit 0"), continue_on_error: false }
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+        let t0 = std.sys.Clock.now()
+        let rs = run(g, opts)
+        assert outcomes(rs) == [Outcome.Succeeded]
+        assert std.sys.Clock.now() - t0 < 5_000_000_000
+    }
+}
