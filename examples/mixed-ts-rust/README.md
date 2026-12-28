@@ -13,10 +13,12 @@ runs the Rust binary and writes the result into `dist/bundle.txt`.
 - Outputs (`dist/**`, `target/**`) are cached and restored.
 
 The Rust scripts use `cargo build --release` / `cargo test` when a working
-cargo toolchain is present. If cargo is missing or has no default toolchain,
-they write a shell stand-in binary with the same output. (This example was
-verified on a machine where rustup had no default toolchain, using that
-fallback.) TypeScript scripts run through Node's built-in type stripping,
+Rust toolchain is present (verified with Rust 1.99.1); a failing build fails
+the task. Only if no toolchain is usable do they print a `NOTE:` and write a
+shell stand-in with the same output, so the example still runs anywhere. If
+you select the toolchain with `RUSTUP_TOOLCHAIN`, pass it through
+(`--env-mode=loose` or `passThroughEnv`), since clot filters the environment
+in strict mode like Turborepo. TypeScript scripts run through Node's built-in type stripping,
 so Node 22.18+ is required; no npm dependencies are installed.
 
 ## Files
