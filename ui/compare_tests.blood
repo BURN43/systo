@@ -1671,3 +1671,89 @@ test "folder input is normalized: quotes, shell escapes, file URLs, ~ and traili
     assert normalize_folder_input("https://github.com/a/b", home) == "https://github.com/a/b"
     assert normalize_folder_input("", home) == ""
 }
+
+test "open_repo accepts an escaped path with spaces" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-path-space")?
+        let base = t.path()
+        let repo = std.path.join(base, "Acme App")
+        let patch = try { std.sys.EnvPatch.new().set("TMPDIR", base.clone())? } catch { std.Malformed { .. } => std.sys.EnvPatch.new() }
+        provide { std.sys.Env.Overlay(move patch) } {
+            let made: Option<bool> = try {
+                std.sys.Fs.create_dir(repo.clone())?
+                std.sys.Fs.create_dir(std.path.join(repo.clone(), "packages"))?
+                std.sys.Fs.create_dir(std.path.join(repo.clone(), "packages/web"))?
+                let turbo: [u8] = "{\"tasks\":{\"build\":{}}}"
+                let pkg: [u8] = "{\"name\":\"acme\",\"packageManager\":\"pnpm@9.1.0\",\"workspaces\":[\"packages/*\"]}"
+                let web: [u8] = "{\"name\":\"web\"}"
+                let ws: [u8] = "packages:\n  - packages/*\n"
+                std.sys.Fs.write_atomic(std.path.join(repo.clone(), "turbo.json"), turbo)?
+                std.sys.Fs.write_atomic(std.path.join(repo.clone(), "package.json"), pkg)?
+                std.sys.Fs.write_atomic(std.path.join(repo.clone(), "pnpm-workspace.yaml"), ws)?
+                std.sys.Fs.write_atomic(std.path.join(std.path.join(repo.clone(), "packages/web"), "package.json"), web)?
+                .Some(true)
+            } catch { std.sys.IoError { .. } => .None }
+            assert made is .Some(true)
+
+            let state = initial_state()
+            state.compare.path = "${repo.replace(" ", "\\ ")}/"
+            open_repo(mut state)
+            assert state.compare.repo == repo
+            assert state.compare.repo_error.is_empty()
+            assert !state.compare.no_runner
+        }
+        t.close()?
+    }
+}
+
+test "nonexistent folder error ends with the checked short path" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-path-missing")?
+        let base = t.path()
+        let missing = std.path.join(base, "No Such Folder")
+        let patch = try { std.sys.EnvPatch.new().set("TMPDIR", base.clone())? } catch { std.Malformed { .. } => std.sys.EnvPatch.new() }
+        provide { std.sys.Env.Overlay(move patch) } {
+            let home = std.sys.Env.var("HOME") ?? ""
+            let state = initial_state()
+            state.compare.path = missing.clone()
+            open_repo(mut state)
+            assert state.compare.repo.is_empty()
+            assert state.compare.repo_error.ends_with("(${short_path(missing.clone(), home)})")
+        }
+        t.close()?
+    }
+}
+
+test "open_repo accepts a no-runner repo at a path containing unicode" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-path-unicode")?
+        let base = t.path()
+        let repo = std.path.join(base, "Acme ä")
+        let patch = try { std.sys.EnvPatch.new().set("TMPDIR", base.clone())? } catch { std.Malformed { .. } => std.sys.EnvPatch.new() }
+        provide { std.sys.Env.Overlay(move patch) } {
+            let made: Option<bool> = try {
+                std.sys.Fs.create_dir(repo.clone())?
+                std.sys.Fs.create_dir(std.path.join(repo.clone(), "packages"))?
+                std.sys.Fs.create_dir(std.path.join(repo.clone(), "packages/web"))?
+                let pkg: [u8] = "{\"name\":\"acme\",\"packageManager\":\"pnpm@9.1.0\",\"workspaces\":[\"packages/*\"],\"scripts\":{\"build\":\"make\"}}"
+                let web: [u8] = "{\"name\":\"web\"}"
+                let ws: [u8] = "packages:\n  - packages/*\n"
+                std.sys.Fs.write_atomic(std.path.join(repo.clone(), "package.json"), pkg)?
+                std.sys.Fs.write_atomic(std.path.join(repo.clone(), "pnpm-workspace.yaml"), ws)?
+                std.sys.Fs.write_atomic(std.path.join(std.path.join(repo.clone(), "packages/web"), "package.json"), web)?
+                .Some(true)
+            } catch { std.sys.IoError { .. } => .None }
+            assert made is .Some(true)
+
+            let state = initial_state()
+            state.compare.path = repo.clone()
+            open_repo(mut state)
+            assert state.compare.repo == repo
+            assert state.compare.repo_error.is_empty()
+            assert state.compare.no_runner
+            assert state.compare.package_manager == "pnpm"
+            assert state.compare.baseline_cmd == "pnpm run build"
+        }
+        t.close()?
+    }
+}
