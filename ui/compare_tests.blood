@@ -1526,13 +1526,21 @@ test "a bare program name found only on the child's PATH starts (Finder launch h
 }
 
 test "measure trust guard counts dry cache hits, missing outputs and rounds ratios" {
-    let dry_hits = "{\"tasks\":[{\"taskId\":\"a\",\"cache\":{\"status\":\"HIT\"}},{\"taskId\":\"b\",\"cache\":{\"status\":\"HIT\"}},{\"taskId\":\"c\",\"cache\":{\"status\":\"MISS\"}}]}"
+    let dry_hits = "{\"tasks\":[{\"taskId\":\"a\",\"command\":\"next build\",\"cache\":{\"status\":\"HIT\"}},{\"taskId\":\"b\",\"command\":\"tsup\",\"cache\":{\"status\":\"HIT\"}},{\"taskId\":\"c\",\"command\":\"vite build\",\"cache\":{\"status\":\"MISS\"}}]}"
     let c = cache_hits_from_dry(dry_hits)
     assert c.0 == 2u64 && c.1 == 3u64
+    // Script-less tasks (empty or <NONEXISTENT> command) never cache and must not count against the run.
+    let with_noops = "{\"tasks\":[{\"taskId\":\"web#build\",\"command\":\"next build\",\"cache\":{\"status\":\"HIT\"}},{\"taskId\":\"ui#build\",\"command\":\"\",\"cache\":{\"status\":\"MISS\"}},{\"taskId\":\"ext#build\",\"command\":\"<NONEXISTENT>\",\"cache\":{\"status\":\"MISS\"}}]}"
+    let n = cache_hits_from_dry(with_noops)
+    assert n.0 == 1u64 && n.1 == 1u64
     assert cache_hits_from_dry("{}").0 == 0u64 && cache_hits_from_dry("not json").1 == 0u64
     assert build_task_missing_outputs("{\"tasks\":{\"build\":{\"dependsOn\":[\"^build\"]}}}", "build")
     assert !build_task_missing_outputs("{\"tasks\":{\"build\":{\"outputs\":[\"dist/**\"]}}}", "build")
     assert !build_task_missing_outputs("{\"tasks\":{\"lint\":{\"dependsOn\":[]}}}", "build")
+    // Root app (Shopify-style): outputs live on //#build, the generic build has none.
+    assert !build_task_missing_outputs("{\"tasks\":{\"build\":{\"dependsOn\":[\"^build\"]},\"//#build\":{\"outputs\":[\"build/**\"]}}}", "build")
+    assert !build_task_missing_outputs("{\"tasks\":{\"build\":{},\"@x/web#build\":{\"outputs\":[\".next/**\"]}}}", "build")
+    assert build_task_missing_outputs("{\"tasks\":{\"build\":{},\"//#build\":{\"dependsOn\":[]}}}", "build")
     assert measure_verdict_cache(2000u64, 900u64, 100u64, 3u64, 3u64) == "2.2× faster on the first run, 20× with cache"
     let partial = measure_verdict_cache(2000u64, 900u64, 100u64, 15u64, 21u64)
     assert partial == "2.2× faster on the first run · cached run: 15 of 21 tasks from cache"

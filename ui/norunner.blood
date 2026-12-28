@@ -257,6 +257,16 @@ pub fn cache_hits_from_dry(dry_json: str) -> (u64, u64) {
                 loop {
                     match it.next_elem()? {
                         .Some(el) => {
+                            // Tasks without a script (empty or "<NONEXISTENT>" command) run nothing and are
+                            // never cached; counting them would report a full cache as partial.
+                            let runs = match el.get_field("command")? {
+                                .Some(cmd) => if cmd.kind()? is .Str {
+                                    let text = cmd.as_str()?.trim()
+                                    !text.is_empty() && text != "<NONEXISTENT>"
+                                } else { false },
+                                .None => false,
+                            }
+                            if !runs { continue }
                             total += 1u64
                             match el.get_field("cache")? {
                                 .Some(cv) => match cv.get_field("status")? {
@@ -281,9 +291,12 @@ pub fn cache_hits_from_dry(dry_json: str) -> (u64, u64) {
     (hits, total)
 }
 
-/// True when the suggested config has a build-like task with no learned outputs.
+/// True when the suggested config has build-like tasks but none of them (generic `build`,
+/// `pkg#build` or root `//#build`) declares outputs, i.e. a cache hit could not restore files.
 pub fn build_task_missing_outputs(config_json: str, task: str) -> bool {
     let missing = false
+    let seen = false
+    let any_out = false
     let tu = std.text.upper(task)
     let _ = try {
         let c = std.json.Cursor.new(config_json)
@@ -293,7 +306,13 @@ pub fn build_task_missing_outputs(config_json: str, task: str) -> bool {
                 loop {
                     match it.next_field()? {
                         .Some(f) => {
-                            let u = std.text.upper(std.text.from_utf8_lossy(f.key_raw))
+                            let full = std.text.upper(std.text.from_utf8_lossy(f.key_raw))
+                            let u = try {
+                                let i = full.find("#")?
+                                full[i + 1u64..full.len()].clone()
+                            } catch {
+                                std.NotFound { .. } => full.clone(),
+                            }
                             if u == tu || u == "BUILD" || u == "COMPILE" || u.starts_with("BUILD-") {
                                 let has_out = match f.value.get_field("outputs")? {
                                     .Some(ov) => if ov.kind()? is .Array {
@@ -309,7 +328,8 @@ pub fn build_task_missing_outputs(config_json: str, task: str) -> bool {
                                     } else { false },
                                     .None => false,
                                 }
-                                if !has_out { missing = true }
+                                seen = true
+                                if has_out { any_out = true }
                             }
                         },
                         .None => break,
@@ -322,6 +342,7 @@ pub fn build_task_missing_outputs(config_json: str, task: str) -> bool {
     } catch {
         std.json.Bad { .. } => false,
     }
+    missing = seen && !any_out
     missing
 }
 
