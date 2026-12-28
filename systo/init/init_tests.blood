@@ -141,6 +141,30 @@ test "init detects npm, yarn and bun workspaces" {
     }
 }
 
+@timeout(ms: 120000)
+test "is_recursive_script recognises package-manager recursive forms" {
+    let yes: Vec<str> = [
+        "pnpm -r build", "pnpm --recursive build", "pnpm run -r build",
+        "pnpm run --recursive --parallel typecheck",
+        "pnpm run --filter=\"./packages/**/*\" build",
+        "pnpm run --filter ./packages/**/* build",
+        "pnpm --filter @x/app run build", "pnpm --filter=@x/app run build",
+        "pnpm -F @x/app run build", "pnpm -F@x/app run build", "pnpm --filter '@x/app' run build",
+        "npm run build --workspaces", "npm run build -ws", "npm run build --workspace=@x/app",
+        "npm run -ws build",
+        "yarn workspaces foreach -A run build",
+        "turbo run build", "systo run build", "nx run-many -t build", "lerna run build",
+        "bun --filter app run build",
+    ]
+    let no: Vec<str> = [
+        "pnpm build", "pnpm run build", "pnpm exec prettier .", "pnpm vitest run",
+        "npm run build", "npm test -- --watch", "npm run build --workspace-name x",
+        "yarn build", "node scripts/build.js", "echo pnpm -r build",
+    ]
+    for s in yes { assert is_recursive_script(s.clone()) }
+    for s in no { assert !is_recursive_script(s.clone()) }
+}
+
 priv fn file(path: str, size: u64, mtime: i64) -> Fingerprint {
     Fingerprint { path: path.clone(), size, mtime }
 }

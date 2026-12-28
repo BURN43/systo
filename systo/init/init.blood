@@ -306,12 +306,61 @@ fn json_str_list(items: Vec<str>) -> str {
 /// Scripts that already run every package (or the whole repo) and would double-run if
 /// emitted as a root task too.
 pub fn is_recursive_script(script: str) -> bool {
-    let patterns: Vec<str> = ["turbo ", "systo ", "pnpm -r", "pnpm --recursive", "pnpm --filter", "yarn workspaces", "lerna ", "nx ", "bun --filter"]
-    for pat in patterns {
-        if script.contains(pat) { return true }
+    let toks = script_tokens(script)
+    if toks.is_empty() { return false }
+    let parts = std.text.split(toks[0].clone(), "/")
+    let prog = parts[parts.len() - 1u64].clone()
+    if prog == "pnpm" {
+        for t in toks {
+            if t == "-r" || t == "--recursive" || t.starts_with("--filter") || t == "-F" || (t.starts_with("-F") && t.len() > 2u64) { return true }
+        }
+        return false
     }
-    if script.contains("npm run") && (script.contains("--workspaces") || script.contains(" -ws") || script.contains(" --workspace")) { return true }
+    if prog == "npm" {
+        let has_run = false
+        for t in toks {
+            if t == "run" { has_run = true }
+        }
+        if !has_run { return false }
+        for t in toks {
+            if t == "--workspaces" || t == "-ws" || t == "--workspace" || t.starts_with("--workspace=") { return true }
+        }
+        return false
+    }
+    let rest = std.text.join(toks, " ")
+    let patterns: Vec<str> = ["turbo ", "systo ", "yarn workspaces", "lerna ", "nx ", "bun --filter"]
+    for pat in patterns {
+        if rest.starts_with(pat) { return true }
+    }
     false
+}
+
+/// Shell-ish tokens: whitespace split, quotes stripped.
+priv fn script_tokens(script: str) -> Vec<str> {
+    let b: [u8] = script
+    let n = script.len()
+    let out: Vec<str> = []
+    let cur: Vec<u8> = []
+    let quote: u8 = 0
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        if quote != 0 {
+            if c == quote { quote = 0 } else { cur.push(c) }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            if cur.len() > 0 {
+                out.push(std.text.from_utf8_lossy(cur))
+                cur.clear()
+            }
+        } else {
+            cur.push(c)
+        }
+        i += 1
+    }
+    if cur.len() > 0 { out.push(std.text.from_utf8_lossy(cur)) }
+    out
 }
 
 /// The task names selected for `turbo.json`: the common scripts present in the root or any
