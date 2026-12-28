@@ -213,6 +213,29 @@ pub fn main() -> u8 {
             let _ = try { std.sys.Stdio.write_out(bytes.view_of())? } catch { std.sys.IoError { .. } => return 1u8 }
             return 0u8
         }
+        // Headless measure probe: resolve login PATH, inspect a single-app repo and run its
+        // baseline command by bare program name (e.g. "npm") through the real child runner.
+        if arg_value(probe_args, "--measure-probe") is .Some(dir) {
+            let home = std.sys.Env.var("HOME") ?? ""
+            let cur = std.sys.Env.var("PATH") ?? ""
+            let fallback = fallback_path(home.clone(), cur)
+            let shell_path = resolve_login_shell_path(std.sys.Env.var("SHELL") ?? "")
+            let merged = merge_with_shell(shell_path, fallback)
+            let env = env_with_path(merged.clone())
+            let info = inspect_repo(dir.clone())
+            let out = if !info.ok {
+                "repo_ok=false\nerror=${info.error}\n"
+            } else {
+                let stop = std.hot.box_new_shared<std.sync.Atomic<u32>>(std.sync.Atomic.new(0u32))
+                let r = capture(info.baseline_program.clone(), info.baseline_args.clone(), dir.clone(), env, stop)
+                std.hot.box_drop<std.sync.Atomic<u32>>(stop)
+                "repo_ok=true\nsingle_app=${info.single_app}\nbaseline_cmd=${info.baseline_cmd}\nresolved_program=${resolve_program(info.baseline_program, env_with_path(merged))}\nbaseline_ok=${r.ok}\nexit=${r.exit_code}\nout=${r.out.trim()}\nerr=${r.err.trim()}\n"
+            }
+            let bytes = std.bytes.of_str(out)
+            let _ = try { std.sys.Stdio.write_out(bytes.view_of())? } catch { std.sys.IoError { .. } => return 1u8 }
+            if info.ok { return 0u8 }
+            return 1u8
+        }
         let root = find_root()
         let inbox = std.sync.Channel.new<Msg>(1024u64)
         let inbox_sink = inbox.sink()
