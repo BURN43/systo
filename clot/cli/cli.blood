@@ -1,8 +1,8 @@
 namespace clot.cli
 
-/// `--dry`: print what would run instead of running it.
+/// `--dry`: print what would run instead of running it (`--dry` alone is text).
 @derive(std.Eq, std.Show, Copy)
-pub enum DryMode { Off, Json }
+pub enum DryMode { Off, Json, Text }
 
 /// Options of `clot run`.
 @derive(std.Eq, std.Show)
@@ -42,7 +42,7 @@ Tasks are names from turbo.json (`build`) or one package's task (`web#build`).
 
 Options:
   --summarize          write a JSON run summary to .clot/runs/
-  --dry=json           print the tasks that would run as JSON; run nothing
+  --dry[=text|json]    print the tasks that would run, with hashes and inputs; run nothing
   --continue           keep running after a task fails
   -F, --filter=<sel>   run only in the selected packages: `web`, `lib-*`, `web...` (with its
                        dependencies), `...lib` (with its dependents), `^` (without the
@@ -97,10 +97,13 @@ pub fn parse(args: Vec<str>) -> Command fails { clot.Error } {
             }
         } else if flag == "--dry" || flag == "--dry-run" {
             let mode = value ?? "text"
-            if mode != "json" {
-                fail clot.Error { message: "`$flag=$mode` is not supported yet; use `--dry=json`" }
+            if mode == "json" {
+                o.dry = .Json
+            } else if mode == "text" {
+                o.dry = .Text
+            } else {
+                fail clot.Error { message: "`$flag=$mode`: expected `text` or `json`" }
             }
-            o.dry = .Json
         } else if flag == "--cache-dir" {
             if value is .Some(v) {
                 o.cache_dir = .Some(v)

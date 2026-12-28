@@ -1,0 +1,169 @@
+namespace clot.inputs
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { clot.Error } {
+    let r = try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+    }
+    if r is .Err(std.sys.IoError { kind, .. }) { fail clot.Error { message: "write $path: $kind" } }
+}
+
+priv fn io(r: Result<(), std.sys.IoError>) fails { clot.Error } {
+    if r is .Err(std.sys.IoError { kind, path }) { fail clot.Error { message: "$path: $kind" } }
+}
+
+/// Runs `git <args>` in `dir` with a fixed identity and no user config, answers stdout.
+priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { clot.Error } {
+    let cmd = std.sys.command("git")
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = dir.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME=$dir", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid"])
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "git: $kind" },
+        std.sys.Nonzero { output } => fail clot.Error { message: "git ${std.text.join(args, " ")}: ${output.stderr}" },
+    }
+    out.stdout
+}
+
+/// What git itself lists for `dir`: tracked plus untracked-not-ignored, minus deleted files.
+priv fn git_listing(dir: str) -> Vec<str> needs { std.sys.Process } fails { clot.Error } {
+    let all = git(dir, ["-c", "core.quotePath=false", "ls-files", "--cached", "--others", "--exclude-standard"])?
+    let deleted = git(dir, ["-c", "core.quotePath=false", "ls-files", "--deleted"])?.lines()
+    let out: Vec<str> = []
+    for l in all.lines() {
+        if l != "" && !deleted.contains(l) && !out.contains(l) { out.push(l.clone()) }
+    }
+    out.sort()
+    out
+}
+
+priv fn paths(es: Vec<Entry>) -> Vec<str> {
+    let out: Vec<str> = []
+    for e in es { out.push(e.path.clone()) }
+    out
+}
+
+/// A repo with nested ignores, negations, a re-included dir under an ignored parent, `.ignore`
+/// (which git does not read), `info/exclude`, a force-added ignored file, a deleted tracked file,
+/// hidden files, untracked files, symlinks (to a file, to a dir, dangling) and a `.clot` dir.
+priv fn edge_repo(root: str) needs { std.sys.Fs, std.sys.Process } fails { clot.Error } {
+    let _ = git(root, ["init", "-q"])?
+    put("$root/.gitignore", "dist/\n*.log\n!keep.log\n.clot/\n")?
+    put("$root/package.json", "{}")?
+    put("$root/.git/info/exclude", "excluded.txt\n")?
+    let p = "$root/pkg"
+    put("$p/package.json", "{ \"name\": \"pkg\" }")?
+    put("$p/src/index.ts", "export {}\n")?
+    put("$p/src/a b ü.ts", "x\n")?
+    put("$p/.env.example", "A=1\n")?
+    put("$p/.hidden/file", "h\n")?
+    put("$p/.gitignore", "logs/*\n!logs/keep/\ngenerated/\n\\#hash\n/anchored.txt\n")?
+    put("$p/logs/drop.txt", "d\n")?
+    put("$p/logs/keep/kept.txt", "k\n")?
+    put("$p/generated/forced.txt", "f\n")?
+    put("$p/generated/plain.txt", "p\n")?
+    put("$p/#hash", "x\n")?
+    put("$p/anchored.txt", "a\n")?
+    put("$p/sub/anchored.txt", "a\n")?
+    put("$p/dist/out.js", "o\n")?
+    put("$p/x.log", "l\n")?
+    put("$p/keep.log", "k\n")?
+    put("$p/excluded.txt", "e\n")?
+    put("$p/.ignore", "src/\n")?
+    put("$p/.clot/runs/1.json", "{}")?
+    put("$p/gone.txt", "g\n")?
+    io(try std.sys.Fs.symlink("src/index.ts", "$p/link-file"))?
+    io(try std.sys.Fs.symlink("src", "$p/link-dir"))?
+    io(try std.sys.Fs.symlink("nowhere", "$p/link-dangling"))?
+    let _ = git(root, ["add", "-A"])?
+    let _ = git(root, ["add", "-f", "pkg/generated/forced.txt"])?
+    let _ = git(root, ["commit", "-q", "-m", "init"])?
+    io(try std.sys.Fs.remove("$p/gone.txt"))?
+    put("$p/untracked.ts", "u\n")?
+}
+
+test "listing equals git ls-files --cached --others --exclude-standard on an edge-case repo" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let root = t.path()
+        let r = try edge_repo(root)
+        let got = try list("$root/pkg", [".clot"])
+        let want = try git_listing("$root/pkg")
+        t.close()?
+        r?
+        let got_paths = paths(got?)
+        let want_paths: Vec<str> = []
+        for w in want? {
+            if !w.starts_with(".clot/") { want_paths.push(w.clone()) }
+        }
+        assert got_paths == want_paths
+        assert got_paths.contains("generated/forced.txt")
+        assert !got_paths.contains("generated/plain.txt")
+        assert got_paths.contains("src/index.ts")
+        assert got_paths.contains("link-dangling")
+        assert !got_paths.contains("gone.txt")
+    }
+}
+
+test "the root package leaves out nested packages and .clot" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let root = t.path()
+        let r = try edge_repo(root)
+        let got = try list(root, ["pkg", ".clot"])
+        t.close()?
+        r?
+        assert paths(got?) == [".gitignore", "package.json"]
+    }
+}
+
+test "outside a git repo the walk alone is the listing" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let root = t.path()
+        let r = try {
+            put("$root/package.json", "{}")?
+            put("$root/src/a.ts", "a\n")?
+        }
+        let got = try list(root, [])
+        t.close()?
+        r?
+        assert paths(got?) == ["package.json", "src/a.ts"]
+    }
+}
+
+test "symlinks are listed as symlinks, files as files" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let root = t.path()
+        let r = try edge_repo(root)
+        let got = try list("$root/pkg", [".clot"])
+        t.close()?
+        r?
+        for e in got? {
+            if e.path.starts_with("link-") {
+                assert e.kind == std.sys.FileKind.Symlink
+            } else {
+                assert e.kind == std.sys.FileKind.File
+            }
+        }
+    }
+}
+
+test "package.json and turbo.json are inputs even when git ignores them" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let root = t.path()
+        let r = try {
+            let _ = git(root, ["init", "-q"])?
+            put("$root/.gitignore", "turbo.json\npackage.json\n")?
+            put("$root/package.json", "{}")?
+            put("$root/turbo.json", "{}")?
+            put("$root/src/a.ts", "a\n")?
+        }
+        let got = try with_config_files(root, list(root, []) ?? [])
+        t.close()?
+        r?
+        assert paths(got?) == [".gitignore", "package.json", "src/a.ts", "turbo.json"]
+    }
+}

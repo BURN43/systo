@@ -39,3 +39,27 @@ test "run summary JSON has the fields the parity harness reads" {
     assert tasks.at(2)?.get("failed")?.as_bool() == .Some(false)
     assert doc.get("execution")?.get("exitCode")?.as_u64() == .Some(1)
 }
+
+test "facts fill hash, inputs and cache status by task id" {
+    let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("app#build", true, [0])] }
+    let facts: Map<str, TaskFacts> = Map.new()
+    facts.insert("app#build", TaskFacts { hash: "abc", inputs: ["package.json", "src/a.ts"], cache_status: "MISS" })
+    let s = with_facts(of_dry(g, info()), facts)
+    assert s.tasks[1].hash == "abc"
+    assert s.tasks[1].inputs == ["package.json", "src/a.ts"]
+    assert s.tasks[0].hash == ""
+}
+
+test "dry text lists every task with its hash, dependencies and inputs" {
+    let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("app#build", false, [0])] }
+    let facts: Map<str, TaskFacts> = Map.new()
+    facts.insert("lib#build", TaskFacts { hash: "h1", inputs: ["package.json"], cache_status: "MISS" })
+    facts.insert("app#build", TaskFacts { hash: "h2", inputs: ["package.json", "src/a.ts"], cache_status: "HIT" })
+    let text = encode_text(with_facts(of_dry(g, info()), facts))
+    assert text.contains("lib#build\n")
+    assert text.contains("  Hash                     = h2\n")
+    assert text.contains("  Cached                   = true\n")
+    assert text.contains("  Command                  = <NONEXISTENT>\n")
+    assert text.contains("  Dependencies             = lib#build\n")
+    assert text.contains("  Inputs                   = 2\n    package.json\n    src/a.ts\n")
+}
