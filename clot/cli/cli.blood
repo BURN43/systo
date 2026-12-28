@@ -16,6 +16,8 @@ pub struct RunOptions {
     pub cache_dir: Option<str>,
     /// `--continue`: keep going after a failure
     pub continue_on_error: bool,
+    /// `-v` (1), `-vv` (2), `--verbosity=<n>`: 1 and up print notes such as ignored turbo.json keys
+    pub verbosity: u64 = 0,
     /// `--filter`/`-F` values in the order given (see `clot.filter`)
     pub filters: Vec<str>,
     /// `--concurrency`: most tasks running at once
@@ -48,6 +50,7 @@ Options:
                        repeatable. Git ranges like `[main...HEAD]` are not supported yet
   --concurrency=<n>    run at most n tasks at once (default 10)
   --cache-dir=<dir>    cache directory (accepted; there is no cache yet)
+  -v, -vv              verbose: also print notes (e.g. ignored turbo.json keys)
   -h, --help           show this help
   --version            show the version
 """
@@ -106,6 +109,13 @@ pub fn parse(args: Vec<str>) -> Command fails { clot.Error } {
                 i += 1
             } else {
                 fail clot.Error { message: "`--cache-dir` needs a directory" }
+            }
+        } else if a == "-v" || a == "-vv" || a == "-vvv" {
+            o.verbosity = a.len() - 1
+        } else if flag == "--verbosity" {
+            let v = value ?? ""
+            o.verbosity = std.text.parse_u64(v) catch {
+                _ => fail clot.Error { message: "`--verbosity=$v`: expected a number" },
             }
         } else if flag == "--filter" || flag == "-F" {
             if value is .Some(v) {

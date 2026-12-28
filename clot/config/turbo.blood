@@ -14,6 +14,8 @@ pub struct TaskDef {
     pub persistent: Option<bool> = .None,
     pub interactive: Option<bool> = .None,
     pub output_logs: Option<str> = .None,
+    /// package turbo.json only: `false` drops what the root (or an extended package) defines
+    pub extends: Option<bool> = .None,
 }
 
 /// A `turbo.json` (Turborepo 2.x format). `tasks` keeps file order.
@@ -29,8 +31,153 @@ pub struct TurboJson {
     pub env_mode: Option<str> = .None,
 }
 
-/// Parses `src` (JSONC) as a turbo.json; `path` names the file in error messages.
+/// A parsed `turbo.json` and the notes about keys clot accepts but ignores (shown with `-v`).
+@derive(std.Show)
+pub struct Parsed {
+    pub turbo: TurboJson,
+    pub notes: Vec<str>,
+}
+
+/// Parses `src` (JSONC) as the root turbo.json; `path` names the file in error messages. Keys
+/// clot doesn't implement and that could change what runs or what is hashed are errors naming
+/// the key; harmless ones are ignored (`root_notes` lists them).
 pub fn parse_turbo(src: str, path: str) -> TurboJson fails { clot.Error } {
+    parse_root(src, path)?.turbo
+}
+
+/// The notes for the keys of the root turbo.json `src` that clot ignores.
+pub fn root_notes(src: str, path: str) -> Vec<str> fails { clot.Error } {
+    parse_root(src, path)?.notes
+}
+
+/// Parses the root turbo.json and applies the key policy: keys that don't change what runs or
+/// what is hashed are ignored with a note, everything clot doesn't implement is an error that
+/// names the key.
+priv fn parse_root(src: str, path: str) -> Parsed fails { clot.Error } {
+    let (json, dom) = parse_dom(src, path)?
+    let notes: Vec<str> = []
+    let .Object { keys, values } = dom else { return Parsed { turbo: TurboJson {}, notes } }
+    for i in 0..keys.len() {
+        let k = keys[i].clone()
+        if k == "pipeline" {
+            fail clot.Error { message: "$path: the `pipeline` key is the Turborepo 1.x format, which clot does not read. Rename `pipeline` to `tasks` (Turborepo 2.x), for example with `npx @turbo/codemod migrate`." }
+        } else if k == "extends" {
+            fail clot.Error { message: "$path: `extends` belongs in a package turbo.json, not in the root one" }
+        } else if k == "envMode" {
+            if !(values[i] is .Str { value: "strict" }) {
+                fail clot.Error { message: "$path: `envMode` other than \"strict\" is not supported by clot yet" }
+            }
+        } else if k == "tasks" {
+            check_tasks(values[i].clone(), path, mut notes)?
+        } else if is_root_key(k) {
+            // read
+        } else if is_harmless_root_key(k) {
+            notes.push("$path: ignoring `$k` (it does not change what clot runs or caches)")
+        } else {
+            fail clot.Error { message: unsupported(path, k) }
+        }
+    }
+    let turbo = decode(json, src, path)?
+    Parsed { turbo, notes }
+}
+
+/// Parses a package's turbo.json (`apps/web/turbo.json`). Like Turborepo it must extend the
+/// root (`"extends": ["//", ...]`, root first), may only hold `extends` and `tasks` (plus
+/// `$schema`, `tags`, `boundaries`), and names tasks without a package (`build`, not
+/// `web#build`).
+pub fn parse_package(src: str, path: str) -> Parsed fails { clot.Error } {
+    let (json, dom) = parse_dom(src, path)?
+    let notes: Vec<str> = []
+    let .Object { keys, values } = dom else { return Parsed { turbo: TurboJson {}, notes } }
+    for i in 0..keys.len() {
+        let k = keys[i].clone()
+        if k == "pipeline" {
+            fail clot.Error { message: "$path: the `pipeline` key is the Turborepo 1.x format, which clot does not read. Rename `pipeline` to `tasks` (Turborepo 2.x), for example with `npx @turbo/codemod migrate`." }
+        } else if k == "tasks" {
+            check_tasks(values[i].clone(), path, mut notes)?
+        } else if k == "extends" {
+            // checked after decoding
+        } else if k == "$$schema" || k == "tags" || k == "boundaries" || k == "//" {
+            notes.push("$path: ignoring `$k` (it does not change what clot runs or caches)")
+        } else {
+            fail clot.Error { message: "$path: unknown key `$k` in a package turbo.json (it may only hold `extends` and `tasks`; settings like `$k` belong in the root turbo.json)" }
+        }
+    }
+    let turbo = decode(json, src, path)?
+    let ext = turbo.extends.clone() ?? []
+    if ext.is_empty() {
+        fail clot.Error { message: "$path: no \"extends\" key found; a package turbo.json starts with `\"extends\": [\"//\"]`" }
+    }
+    if ext[0] != clot.workspace.ROOT_NAME {
+        fail clot.Error { message: "$path: you must extend from the root of the workspace first: `extends` must start with \"//\"" }
+    }
+    for t in turbo.tasks.keys_view() {
+        if t.contains("#") {
+            let .Ok(kv) = try std.text.rsplit_once(t, "#") else { continue }
+            fail clot.Error { message: "$path: \"$t\". Use \"${kv.after}\" instead (a package turbo.json names its tasks without the package)" }
+        }
+    }
+    Parsed { turbo, notes }
+}
+
+/// Where the cache lives, as given (relative paths are relative to the workspace root):
+/// `--cache-dir`, else the root turbo.json's `cacheDir`, else `.clot/cache`.
+pub fn cache_dir(cli: Option<str>, root: TurboJson) -> str {
+    if cli is .Some(d) { return d.clone() }
+    if root.cache_dir is .Some(d) { return d.clone() }
+    DEFAULT_CACHE_DIR
+}
+
+pub const DEFAULT_CACHE_DIR: str = ".clot/cache"
+
+/// Top-level keys clot reads.
+priv fn is_root_key(k: str) -> bool {
+    let known: Vec<str> = ["tasks", "globalDependencies", "globalEnv", "globalPassThroughEnv", "cacheDir", "envMode"]
+    known.contains(k)
+}
+
+/// Top-level keys that change neither the task graph nor the hash nor the outputs.
+priv fn is_harmless_root_key(k: str) -> bool {
+    let known: Vec<str> = ["$$schema", "ui", "daemon", "tags", "boundaries", "telemetry", "futureFlags", "noUpdateNotifier", "remoteCache", "concurrency", "dangerouslyDisablePackageManagerCheck", "cacheMaxAge", "cacheMaxSize", "agentGuidance", "experimentalObservability", "//"]
+    known.contains(k)
+}
+
+/// Task keys clot reads.
+priv fn is_task_key(k: str) -> bool {
+    let known: Vec<str> = ["dependsOn", "inputs", "outputs", "cache", "env", "passThroughEnv", "persistent", "interactive", "outputLogs", "extends"]
+    known.contains(k)
+}
+
+/// Task keys without effect on what runs or is hashed.
+priv fn is_harmless_task_key(k: str) -> bool {
+    let known: Vec<str> = ["description", "interruptible", "tags"]
+    known.contains(k)
+}
+
+priv fn unsupported(path: str, key: str) -> str {
+    "$path: unsupported key `$key`: clot does not implement it, and it may change which tasks run, what is hashed or what is cached"
+}
+
+priv fn check_tasks(v: std.json.Value, path: str, mut notes: Vec<str>) fails { clot.Error } {
+    let .Object { keys, values } = v else { return }
+    for i in 0..keys.len() {
+        let task = keys[i].clone()
+        let .Object { keys: fields, values: _ } = values[i].clone() else { continue }
+        for j in 0..fields.len() {
+            let f = fields[j].clone()
+            if is_task_key(f) {
+                // read
+            } else if is_harmless_task_key(f) {
+                notes.push("$path: task `$task`: ignoring `$f` (it does not change what clot runs or caches)")
+            } else {
+                fail clot.Error { message: unsupported(path, "tasks.$task.$f") }
+            }
+        }
+    }
+}
+
+/// JSON text (comments removed) and its DOM; the top level must be an object.
+priv fn parse_dom(src: str, path: str) -> (str, std.json.Value) fails { clot.Error } {
     let json = clot.jsonc.strip(src) catch {
         std.Malformed { .. } => fail clot.Error { message: "$path: not valid UTF-8" },
     }
@@ -40,9 +187,10 @@ pub fn parse_turbo(src: str, path: str) -> TurboJson fails { clot.Error } {
     if !dom.is_object() {
         fail clot.Error { message: "$path: expected a JSON object at the top level" }
     }
-    if dom.get_view("pipeline") is .Some(_) {
-        fail clot.Error { message: "$path: the `pipeline` key is the Turborepo 1.x format, which clot does not read. Rename `pipeline` to `tasks` (Turborepo 2.x), for example with `npx @turbo/codemod migrate`." }
-    }
+    (json, dom)
+}
+
+priv fn decode(json: str, src: str, path: str) -> TurboJson fails { clot.Error } {
     std.json.decode<TurboJson>(json) catch {
         std.json.Bad { at, field, expected, .. } => fail clot.Error { message: "$path:${clot.jsonc.position(src, at)}: ${field_text(field)}expected $expected" },
     }

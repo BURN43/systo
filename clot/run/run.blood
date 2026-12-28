@@ -32,8 +32,12 @@ priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Std
 priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals } fails { clot.Error } {
     let root = clot.workspace.find_root(cwd)?
     let ws = clot.workspace.load(root)?
-    let turbo = load_turbo(root)?
-    warn_package_turbo_json(ws)?
+    let turbo = load_turbo(root, ws, opts.verbosity)?
+    // the cache layer stores under this directory (relative to `root` unless absolute)
+    let cache_dir = clot.config.cache_dir(opts.cache_dir, turbo)
+    if opts.verbosity > 0 {
+        std.sys.Stdio.eprintln("clot: note: cache directory: $cache_dir")
+    }
     let g = if opts.filters.is_empty() {
         clot.graph.build(ws, turbo, opts.tasks)?
     } else {
@@ -67,33 +71,40 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
     code
 }
 
-/// The root `turbo.json`.
-priv fn load_turbo(root: str) -> clot.config.TurboJson needs { std.sys.Fs } fails { clot.Error } {
+/// The root `turbo.json` with the package `turbo.json` files merged in (`clot.config.resolve`).
+/// Notes about ignored keys go to stderr from verbosity 1 on.
+priv fn load_turbo(root: str, ws: clot.workspace.Workspace, verbosity: u64) -> clot.config.TurboJson needs { std.sys.Fs, std.sys.Stdio } fails { clot.Error } {
     let path = clot.workspace.join_rel(root, "turbo.json")
+    let .Some(text) = read_optional(path)? else {
+        fail clot.Error { message: "no turbo.json in $root" }
+    }
+    let turbo = clot.config.parse_turbo(text, path)?
+    let notes = if verbosity > 0 { clot.config.root_notes(text, path)? } else { [] }
+    let packages: Vec<clot.config.PackageConfig> = []
+    for p in ws.packages {
+        let rel = clot.workspace.join_rel(p.dir, "turbo.json")
+        let .Some(src) = read_optional(clot.workspace.join_rel(ws.root, rel))? else { continue }
+        let pp = clot.config.parse_package(src, rel)?
+        for n in pp.notes { notes.push(n.clone()) }
+        packages.push(clot.config.PackageConfig { name: p.name.clone(), path: rel, turbo: pp.turbo })
+    }
+    if verbosity > 0 {
+        for n in notes { std.sys.Stdio.eprintln("clot: note: $n") }
+    }
+    clot.config.resolve(turbo, packages)?
+}
+
+/// The text of `path`, or `.None` when there is no such file.
+priv fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } fails { clot.Error } {
     let text = std.sys.Fs.read_text(path) catch {
         std.sys.IoError { kind, .. } => if kind is .NotFound {
-            fail clot.Error { message: "no turbo.json in $root" }
+            return .None
         } else {
             fail clot.Error { message: "cannot read $path: $kind" }
         },
         std.Malformed { .. } => fail clot.Error { message: "$path: not valid UTF-8" },
     }
-    clot.config.parse_turbo(text, path)?
-}
-
-/// Package `turbo.json` files (`extends: ["//"]`) are not merged yet: say so instead of
-/// silently ignoring them.
-priv fn warn_package_turbo_json(ws: clot.workspace.Workspace) needs { std.sys.Fs, std.sys.Stdio } fails { clot.Error } {
-    for p in ws.packages {
-        let rel = clot.workspace.join_rel(p.dir, "turbo.json")
-        let path = clot.workspace.join_rel(ws.root, rel)
-        let exists = std.sys.Fs.exists(path) catch {
-            std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read $path: $kind" },
-        }
-        if exists {
-            std.sys.Stdio.eprintln("clot: warning: $rel is not read yet (package turbo.json files are not supported); the root turbo.json applies to ${p.name}")
-        }
-    }
+    .Some(text)
 }
 
 /// Unique enough for one repo: wall-clock nanoseconds.

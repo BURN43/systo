@@ -92,16 +92,28 @@ priv fn build_from(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, t
 }
 
 /// The definition that applies to `task` in `package`: `package#task`, else `task` (which the
-/// root package doesn't get: root tasks must be declared as `//#task`).
+/// root package doesn't get: root tasks must be declared as `//#task`). A definition that only
+/// says `"extends": false` (see `clot.config.resolve`) means there is none.
 pub fn definition_for(turbo: clot.config.TurboJson, package: str, task: str) -> Option<clot.config.TaskDef> {
-    if turbo.tasks.lookup("$package#$task") is .Some(d) { return .Some(d) }
-    if package == clot.workspace.ROOT_NAME { return .None }
-    turbo.tasks.lookup(task)
+    let found = if turbo.tasks.lookup("$package#$task") is .Some(d) {
+        .Some(d)
+    } else if package == clot.workspace.ROOT_NAME {
+        .None
+    } else {
+        turbo.tasks.lookup(task)
+    }
+    if found is .Some(d) {
+        if d.is_excluded() { return .None }
+    }
+    found
 }
 
 priv fn has_any_definition(turbo: clot.config.TurboJson, task: str) -> bool {
     for k in turbo.tasks.keys_view() {
-        if k == task || k.ends_with("#$task") { return true }
+        if k == task || k.ends_with("#$task") {
+            let excluded = if turbo.tasks.lookup(k) is .Some(d) { d.is_excluded() } else { false }
+            if !excluded { return true }
+        }
     }
     false
 }
