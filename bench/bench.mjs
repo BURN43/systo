@@ -15,7 +15,7 @@ function opt(name, fallback) {
 const DATA = opt("--data", path.join(os.homedir(), "Downloads", "clot-testdata"));
 const RUNS = Number(opt("--runs", "5"));
 const COLD_RUNS = Number(opt("--cold-runs", "3"));
-const REPOS = ["create-t3-turbo", "cal.com", "next.js", "turborepo"];
+const REPOS = ["create-t3-turbo", "langfuse", "documenso", "ui", "monorepo-benchmarks", "next.js", "turborepo"];
 const WORK = path.join(ROOT, "bench", ".work");
 const OUT = path.join(ROOT, "bench", ".work", "results");
 const CLOT = path.join(ROOT, "out", "clot");
@@ -55,7 +55,7 @@ function copyRepo(src, dst) {
 }
 
 // Expand workspace patterns from pnpm-workspace.yaml or package.json workspaces.
-// Only exact paths and one-level `dir/*` globs are needed by these repos.
+// Supports exact paths, `*` and `**` segments.
 function workspaceDirs(repo) {
   let patterns = [];
   const yamlPath = path.join(repo, "pnpm-workspace.yaml");
@@ -76,27 +76,44 @@ function workspaceDirs(repo) {
   }
   const includes = patterns.filter((p) => !p.startsWith("!"));
   const excludes = patterns.filter((p) => p.startsWith("!")).map((p) => p.slice(1));
-  const matches = new Set();
-  for (const p of includes) {
-    if (p.includes("**")) continue;
-    if (p.endsWith("/*")) {
-      const base = p.slice(0, -2);
-      if (!fs.existsSync(path.join(repo, base))) continue;
-      for (const e of fs.readdirSync(path.join(repo, base), { withFileTypes: true })) {
-        if (e.isDirectory()) matches.add(path.posix.join(base, e.name));
+  const skip = new Set(["node_modules", ".git"]);
+  const expand = (p) => {
+    let dirs = [""];
+    for (const seg of p.replace(/\/+$/, "").split("/")) {
+      if (seg === "**") {
+        const out = new Set();
+        const walk = (d) => {
+          out.add(d);
+          for (const e of fs.readdirSync(path.join(repo, d), { withFileTypes: true })) {
+            if (e.isDirectory() && !skip.has(e.name)) walk(d ? `${d}/${e.name}` : e.name);
+          }
+        };
+        for (const d of dirs) if (fs.existsSync(path.join(repo, d))) walk(d);
+        dirs = [...out];
+      } else if (seg === "*") {
+        const out = [];
+        for (const d of dirs) {
+          const abs = path.join(repo, d);
+          if (!fs.existsSync(abs)) continue;
+          for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
+            if (e.isDirectory() && !skip.has(e.name)) out.push(d ? `${d}/${e.name}` : e.name);
+          }
+        }
+        dirs = out;
+      } else {
+        dirs = dirs.map((d) => (d ? `${d}/${seg}` : seg));
       }
-    } else {
-      matches.add(p.replace(/\/$/, ""));
     }
-  }
+    return dirs.filter((d) => d && fs.existsSync(path.join(repo, d, "package.json")));
+  };
+  const matches = new Set();
+  for (const p of includes) for (const d of expand(p)) matches.add(d);
   for (const ex of excludes) {
     for (const m of [...matches]) {
       if (ex.endsWith("/*") ? m.startsWith(ex.slice(0, -1)) : m === ex) matches.delete(m);
     }
   }
-  return [...matches]
-    .filter((d) => fs.existsSync(path.join(repo, d, "package.json")))
-    .sort();
+  return [...matches].sort();
 }
 
 function normalizePackageManager(repo, version) {
@@ -247,7 +264,7 @@ const results = {};
 const repoNotes = {};
 
 for (const name of REPOS) {
-  const src = path.join(DATA, name, "repo");
+  const src = fs.existsSync(path.join(DATA, name, "repo")) ? path.join(DATA, name, "repo") : path.join(DATA, "big", name);
   if (!fs.existsSync(src)) {
     log(`bench: skipping ${name} (missing ${src})`);
     continue;
@@ -438,8 +455,6 @@ md += `
 * The synthetic \`__bench\` task measures the runner itself. Real builds also
   spend time in the scripts, which both tools invoke through the package
   manager.
-* \`cal.com\` uses a yarn lockfile; clot hashes yarn lockfiles whole (safe, may
-  miss more often), see README "Known differences".
 * These are single-machine results; use \`sh bench/run.sh\` to reproduce on
   your machine.
 `;
