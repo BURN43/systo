@@ -253,8 +253,13 @@ priv fn run_one(node: clot.graph.TaskNode, opts: Options, env: Option<Vec<str>>,
         write = p.write
     }
     if header is .Some(h) && (mode == .Full || mode == .NewOnly || mode == .HashOnly) { say_out(lock, h) }
-    let argv = opts.command.clone()
-    argv.push(node.task.clone())
+    let argv: Vec<str> = if node.definition.command is .Some(c) {
+        ["sh", "-c", c.clone()]
+    } else {
+        let a = opts.command.clone()
+        a.push(node.task.clone())
+        a
+    }
     let cwd = clot.workspace.join_rel(opts.root, node.dir)
     let out = Output { live: mode == .Full || mode == .NewOnly, capture: write || mode == .ErrorsOnly }
     // shortcut: the whole log is held in memory, stream it into the entry when huge logs show up
