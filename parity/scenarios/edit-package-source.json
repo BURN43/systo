@@ -1,0 +1,15 @@
+{
+  "description": "editing a package source misses only that package and its dependents",
+  "fixture": "basic",
+  "steps": [
+    { "run": ["build"] },
+    { "append": "packages/lib-ui/src/index.ts", "content": "export const changed = 1;\n" },
+    { "run": ["build"], "note": "lib-ui and web miss; lib-core and docs hit" },
+    { "append": "apps/web/src/index.ts", "content": "export const changed = 2;\n" },
+    { "run": ["build"], "note": "web is a leaf: only web misses" },
+    { "write": "packages/lib-ui/src/extra.ts", "content": "export const extra = true;\n", "note": "new untracked file" },
+    { "run": ["build"] },
+    { "delete": "packages/lib-ui/src/extra.ts" },
+    { "run": ["build"], "note": "back to the previous state: hits from cache" }
+  ]
+}

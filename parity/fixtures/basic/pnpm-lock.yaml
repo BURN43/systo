@@ -1,0 +1,42 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  apps/docs:
+    dependencies:
+      lib-core:
+        specifier: workspace:*
+        version: link:../../packages/lib-core
+
+  apps/web:
+    dependencies:
+      is-number:
+        specifier: '>=6.0.0'
+        version: 7.0.0
+      lib-ui:
+        specifier: workspace:*
+        version: link:../../packages/lib-ui
+
+  packages/lib-core: {}
+
+  packages/lib-ui:
+    dependencies:
+      lib-core:
+        specifier: workspace:*
+        version: link:../lib-core
+
+packages:
+
+  is-number@7.0.0:
+    resolution: {integrity: sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==}
+    engines: {node: '>=0.12.0'}
+
+snapshots:
+
+  is-number@7.0.0: {}

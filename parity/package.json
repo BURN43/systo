@@ -1,0 +1,18 @@
+{
+  "name": "clot-parity",
+  "private": true,
+  "type": "module",
+  "description": "Parity harness: runs fixture scenarios against turbo and clot and compares task graphs and cache hits/misses.",
+  "packageManager": "pnpm@10.4.1",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "parity": "node run.ts",
+    "parity:baseline": "node run.ts --baseline --repeat 2",
+    "selftest": "node test/selftest.ts"
+  },
+  "devDependencies": {
+    "turbo": "2.11.17"
+  }
+}

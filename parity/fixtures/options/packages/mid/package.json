@@ -1,0 +1,10 @@
+{
+  "name": "mid",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "node ../../tools/task.mjs typecheck",
+    "check": "node ../../tools/task.mjs check"
+  },
+  "dependencies": { "lib": "workspace:*" }
+}

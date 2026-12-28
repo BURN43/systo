@@ -1,0 +1,16 @@
+{
+  "description": "deleting outputs and running again restores them from the cache with the same content",
+  "fixture": "basic",
+  "env": { "API_URL": "https://example.invalid/api" },
+  "steps": [
+    { "run": ["build"] },
+    { "delete": "packages/lib-core/dist" },
+    { "delete": "packages/lib-ui/dist" },
+    { "delete": "apps/web/dist" },
+    { "delete": "apps/docs/out" },
+    { "run": ["build"], "note": "all hit; artifacts identical to step 1" },
+    { "read": "apps/web/dist/index.txt" },
+    { "read": "apps/web/dist/env.txt" },
+    { "read": "apps/docs/out/index.txt" }
+  ]
+}

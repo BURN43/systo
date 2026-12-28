@@ -9,7 +9,8 @@ work.
 
 - **Never a wrong cache hit.** When unsure whether inputs changed, miss.
 - **Parity with Turborepo is tested, not assumed.** Behaviour is compared
-  against a pinned `turbo` binary with `--dry=json` on fixture repos.
+  against a pinned `turbo` binary (run summaries and `--dry=json`) on fixture
+  repos in `parity/`.
 - **Written in Blood.** Missing building blocks are written or fixed in Blood
   (and offered upstream); C through FFI only as a named last resort.
 - **No unmeasured claims.** Benchmarks are scripted, reproducible and include
@@ -21,6 +22,9 @@ work.
 ## Commands
 
 - `blood check` · `blood test` · `blood lint` · `blood build`
+- Parity against pinned turbo: `node parity/run.ts --baseline --repeat 2`,
+  clot vs turbo: `node parity/run.ts --runner clot --baseline`. See
+  `parity/README.md`.
 
 ## Agent skills
 

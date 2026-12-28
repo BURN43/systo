@@ -1,0 +1,18 @@
+{
+  "description": "negated outputs are not restored; passThroughEnv reaches the task without changing its hash; globalEnv misses all; --force re-runs",
+  "fixture": "options",
+  "steps": [
+    { "run": ["bundle"] },
+    { "delete": "packages/lib/dist" },
+    { "delete": "packages/app/dist" },
+    { "run": ["bundle"], "note": "hits; dist/main.txt restored, dist/tmp/** (negated output) not" },
+    { "setEnv": { "PASS_VAR": "a" } },
+    { "run": ["bundle"], "note": "passThroughEnv is not hashed: hits" },
+    { "read": "packages/app/dist/main.txt", "note": "still the cached PASS_VAR=<unset>" },
+    { "run": ["bundle", "--force"], "note": "--force executes everything" },
+    { "read": "packages/app/dist/main.txt", "note": "now PASS_VAR=a" },
+    { "setEnv": { "GLOBAL_VAR": "g" } },
+    { "run": ["bundle"], "note": "globalEnv changed: all miss" },
+    { "read": "packages/app/dist/main.txt" }
+  ]
+}

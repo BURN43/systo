@@ -1,0 +1,14 @@
+{
+  "description": "app -> mid -> lib where mid has no bundle script: a change in lib must still miss app#bundle",
+  "fixture": "options",
+  "steps": [
+    { "dry": ["bundle"], "note": "mid#bundle is listed by turbo as <NONEXISTENT> and not compared" },
+    { "run": ["bundle"] },
+    { "run": ["bundle"] },
+    { "append": "packages/lib/src/index.ts", "content": "export const changed = 1;\n" },
+    { "run": ["bundle"], "note": "lib changed: lib and app (through the gap) miss" },
+    { "append": "packages/mid/src/index.ts", "content": "export const changed = 2;\n" },
+    { "run": ["bundle"], "note": "mid has no bundle; does a change in mid miss app#bundle?" },
+    { "read": "packages/app/dist/main.txt" }
+  ]
+}

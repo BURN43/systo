@@ -1,0 +1,23 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  packages/app:
+    dependencies:
+      mid:
+        specifier: workspace:*
+        version: link:../mid
+
+  packages/lib: {}
+
+  packages/mid:
+    dependencies:
+      lib:
+        specifier: workspace:*
+        version: link:../lib

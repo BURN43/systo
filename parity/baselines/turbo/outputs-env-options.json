@@ -1,0 +1,245 @@
+{
+  "scenario": "outputs-env-options",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "run",
+      "args": [
+        "bundle"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#bundle": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "mid#bundle"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#bundle": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "app#bundle",
+        "lib#bundle"
+      ],
+      "artifacts": {
+        "packages/app/dist/main.txt": "9611a2f86cc4",
+        "packages/app/dist/tmp/scratch.txt": "30baf09c2e63",
+        "packages/lib/dist/main.txt": "9a9888d0dec6",
+        "packages/lib/dist/tmp/scratch.txt": "30baf09c2e63"
+      }
+    },
+    {
+      "step": 2,
+      "kind": "edit",
+      "description": "delete packages/lib/dist"
+    },
+    {
+      "step": 3,
+      "kind": "edit",
+      "description": "delete packages/app/dist"
+    },
+    {
+      "step": 4,
+      "kind": "run",
+      "args": [
+        "bundle"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#bundle": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "mid#bundle"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#bundle": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "packages/app/dist/main.txt": "9611a2f86cc4",
+        "packages/lib/dist/main.txt": "9a9888d0dec6"
+      }
+    },
+    {
+      "step": 5,
+      "kind": "edit",
+      "description": "env PASS_VAR=a"
+    },
+    {
+      "step": 6,
+      "kind": "run",
+      "args": [
+        "bundle"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#bundle": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "mid#bundle"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#bundle": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "packages/app/dist/main.txt": "9611a2f86cc4",
+        "packages/lib/dist/main.txt": "9a9888d0dec6"
+      }
+    },
+    {
+      "step": 7,
+      "kind": "read",
+      "path": "packages/app/dist/main.txt",
+      "content": "export const name = \"app\";\nPASS_VAR=<unset>\nGLOBAL_VAR=<unset>\n"
+    },
+    {
+      "step": 8,
+      "kind": "run",
+      "args": [
+        "bundle",
+        "--force"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#bundle": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "mid#bundle"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#bundle": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "app#bundle",
+        "lib#bundle"
+      ],
+      "artifacts": {
+        "packages/app/dist/main.txt": "6d99c9dc8250",
+        "packages/app/dist/tmp/scratch.txt": "30baf09c2e63",
+        "packages/lib/dist/main.txt": "83a8dc1ac187",
+        "packages/lib/dist/tmp/scratch.txt": "30baf09c2e63"
+      }
+    },
+    {
+      "step": 9,
+      "kind": "read",
+      "path": "packages/app/dist/main.txt",
+      "content": "export const name = \"app\";\nPASS_VAR=a\nGLOBAL_VAR=<unset>\n"
+    },
+    {
+      "step": 10,
+      "kind": "edit",
+      "description": "env GLOBAL_VAR=g"
+    },
+    {
+      "step": 11,
+      "kind": "run",
+      "args": [
+        "bundle"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#bundle": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "mid#bundle"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#bundle": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "app#bundle",
+        "lib#bundle"
+      ],
+      "artifacts": {
+        "packages/app/dist/main.txt": "ca0d522c4aed",
+        "packages/app/dist/tmp/scratch.txt": "30baf09c2e63",
+        "packages/lib/dist/main.txt": "c673a539b98d",
+        "packages/lib/dist/tmp/scratch.txt": "30baf09c2e63"
+      }
+    },
+    {
+      "step": 12,
+      "kind": "read",
+      "path": "packages/app/dist/main.txt",
+      "content": "export const name = \"app\";\nPASS_VAR=a\nGLOBAL_VAR=g\n"
+    }
+  ]
+}

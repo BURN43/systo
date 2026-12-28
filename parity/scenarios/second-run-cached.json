@@ -1,0 +1,9 @@
+{
+  "description": "second run with no changes is fully cached and runs no script",
+  "fixture": "basic",
+  "steps": [
+    { "run": ["build"] },
+    { "run": ["build"] },
+    { "run": ["build", "lint"], "note": "lint was never run: misses; build still hits" }
+  ]
+}

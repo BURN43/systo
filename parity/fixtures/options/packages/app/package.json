@@ -1,0 +1,13 @@
+{
+  "name": "app",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "node ../../tools/task.mjs typecheck",
+    "bundle": "node ../../tools/task.mjs bundle",
+    "check": "node ../../tools/task.mjs check"
+  },
+  "dependencies": {
+    "mid": "workspace:*"
+  }
+}

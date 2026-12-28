@@ -1,0 +1,15 @@
+{
+  "description": "--filter: pkg... adds dependencies, ...pkg adds dependents, ^ excludes the package itself, ./dir selects by path",
+  "fixture": "basic",
+  "steps": [
+    { "dry": ["build", "--filter=lib-ui..."] },
+    { "run": ["build", "--filter=lib-ui..."], "note": "lib-ui and its dependency lib-core" },
+    { "run": ["build", "--filter=docs"], "note": "docs misses; lib-core runs as its ^build and hits" },
+    { "run": ["build", "--filter=...lib-ui"], "note": "lib-ui and its dependent web" },
+    { "run": ["lint", "--filter=lib-ui..."], "note": "lint has no dependsOn: lib-ui and lib-core" },
+    { "run": ["lint", "--filter=...^lib-core"], "note": "dependents of lib-core, without lib-core" },
+    { "run": ["lint", "--filter=!docs"], "note": "negation: everything but docs" },
+    { "run": ["build", "--filter=./apps/*"], "note": "directory filter" },
+    { "run": ["build"], "note": "everything was built by the filtered runs: all hit" }
+  ]
+}

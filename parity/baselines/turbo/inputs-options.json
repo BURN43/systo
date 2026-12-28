@@ -1,0 +1,268 @@
+{
+  "scenario": "inputs-options",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "run",
+      "args": [
+        "typecheck"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#typecheck": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib#gen"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#gen": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#typecheck": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib#gen"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "mid#typecheck": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib#gen"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "app#typecheck",
+        "lib#gen",
+        "lib#typecheck",
+        "mid#typecheck"
+      ],
+      "artifacts": {}
+    },
+    {
+      "step": 2,
+      "kind": "run",
+      "args": [
+        "typecheck"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#typecheck": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib#gen"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#gen": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#typecheck": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib#gen"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "mid#typecheck": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib#gen"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "lib#gen"
+      ],
+      "artifacts": {}
+    },
+    {
+      "step": 3,
+      "kind": "edit",
+      "description": "append packages/app/README.md"
+    },
+    {
+      "step": 4,
+      "kind": "run",
+      "args": [
+        "typecheck"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#typecheck": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib#gen"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#gen": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#typecheck": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib#gen"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "mid#typecheck": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib#gen"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "lib#gen"
+      ],
+      "artifacts": {}
+    },
+    {
+      "step": 5,
+      "kind": "edit",
+      "description": "append packages/app/src/index.ts"
+    },
+    {
+      "step": 6,
+      "kind": "run",
+      "args": [
+        "typecheck"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#typecheck": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib#gen"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#gen": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#typecheck": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib#gen"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "mid#typecheck": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib#gen"
+          ],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "app#typecheck",
+        "lib#gen"
+      ],
+      "artifacts": {}
+    },
+    {
+      "step": 7,
+      "kind": "dry",
+      "args": [
+        "gen"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "lib#gen": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      }
+    }
+  ]
+}

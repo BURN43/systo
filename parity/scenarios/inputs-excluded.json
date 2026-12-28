@@ -1,0 +1,11 @@
+{
+  "description": "a file outside a task's inputs does not miss that task, but misses tasks with default inputs",
+  "fixture": "basic",
+  "steps": [
+    { "run": ["build", "lint"] },
+    { "append": "packages/lib-ui/README.md", "content": "More docs.\n" },
+    { "run": ["build", "lint"], "note": "lint has inputs [src/**]: hits; build uses all files: lib-ui + web miss" },
+    { "append": "packages/lib-ui/src/index.ts", "content": "export const x = 1;\n" },
+    { "run": ["lint"], "note": "src changed: lib-ui#lint misses" }
+  ]
+}
