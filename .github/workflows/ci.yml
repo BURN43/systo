@@ -25,3 +25,22 @@ jobs:
           blood check
           blood test
           blood lint
+  parity:
+    # Pinned turbo must still reproduce the committed baselines, and the
+    # harness must still catch a wrong cache hit. clot joins here once it builds.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run: { working-directory: parity }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with: { package_json_file: parity/package.json }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: pnpm install --frozen-lockfile
+      - run: node run.ts --baseline --repeat 2
+      - run: node test/selftest.ts

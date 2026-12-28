@@ -1,0 +1,15 @@
+{
+  "description": "changing a var listed in a task's env misses that task (and dependents); restoring it hits",
+  "fixture": "basic",
+  "env": { "API_URL": "one" },
+  "steps": [
+    { "run": ["build"] },
+    { "setEnv": { "API_URL": "two" } },
+    { "run": ["build"] },
+    { "read": "apps/web/dist/env.txt" },
+    { "setEnv": { "API_URL": "one" } },
+    { "run": ["build"], "note": "back to the first value: all hit" },
+    { "unsetEnv": ["API_URL"] },
+    { "run": ["build"], "note": "unset is a different value than set" }
+  ]
+}

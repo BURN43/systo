@@ -1,0 +1,19 @@
+{
+  "description": "apps/docs/turbo.json extends [\"//\"] and overrides outputs (out/**) and env (DOCS_VAR)",
+  "fixture": "basic",
+  "steps": [
+    { "run": ["build", "--filter=docs"] },
+    { "delete": "apps/docs/out" },
+    { "run": ["build", "--filter=docs"], "note": "out/ restored from cache" },
+    { "read": "apps/docs/out/index.txt" },
+    { "setEnv": { "DOCS_VAR": "set" } },
+    { "run": ["build"], "note": "DOCS_VAR is declared only for docs: docs misses, others miss only because they never ran" },
+    { "setEnv": { "DOCS_VAR": "changed" } },
+    { "run": ["build"], "note": "only docs misses" },
+    { "read": "apps/docs/out/env.txt" },
+    { "setEnv": { "API_URL": "x" } },
+    { "run": ["build"], "note": "docs replaced env with [DOCS_VAR]; it misses only through its lib-core dependency" },
+    { "write": "apps/docs/turbo.json", "content": "{\n  \"extends\": [\"//\"],\n  \"tasks\": {\n    \"build\": {\n      \"outputs\": [\"out/**\"],\n      \"env\": [\"DOCS_VAR\", \"API_URL\"]\n    }\n  }\n}\n" },
+    { "run": ["build"], "note": "package turbo.json changed: docs misses" }
+  ]
+}

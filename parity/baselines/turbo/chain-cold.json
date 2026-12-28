@@ -1,0 +1,295 @@
+{
+  "scenario": "chain-cold",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "dry",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      }
+    },
+    {
+      "step": 2,
+      "kind": "run",
+      "args": [
+        "test"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "docs#test": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "docs#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-core#test": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#test": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#test": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "web#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "docs#build",
+        "docs#test",
+        "lib-core#build",
+        "lib-core#test",
+        "lib-ui#build",
+        "lib-ui#test",
+        "web#build",
+        "web#test"
+      ],
+      "artifacts": {
+        "apps/docs/out/env.txt": "3d55138f979c",
+        "apps/docs/out/index.txt": "64c759c37461",
+        "apps/web/dist/env.txt": "3d55138f979c",
+        "apps/web/dist/index.txt": "53bfbe0f82c4",
+        "packages/lib-core/dist/env.txt": "3d55138f979c",
+        "packages/lib-core/dist/index.txt": "f77e2042c344",
+        "packages/lib-ui/dist/env.txt": "3d55138f979c",
+        "packages/lib-ui/dist/index.txt": "c65de4f32cf6"
+      }
+    },
+    {
+      "step": 3,
+      "kind": "dry",
+      "args": [
+        "test"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "docs#test": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "docs#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-core#test": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#test": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#test": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "web#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      }
+    }
+  ]
+}

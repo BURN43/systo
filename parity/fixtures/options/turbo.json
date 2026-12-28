@@ -1,0 +1,21 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "globalEnv": ["GLOBAL_VAR"],
+  "tasks": {
+    "gen": {
+      "cache": false
+    },
+    "typecheck": {
+      "dependsOn": ["lib#gen"],
+      "inputs": ["$TURBO_DEFAULT$", "!**/*.md"]
+    },
+    "bundle": {
+      "dependsOn": ["^bundle"],
+      "outputs": ["dist/**", "!dist/tmp/**"],
+      "passThroughEnv": ["PASS_VAR"]
+    },
+    "check": {
+      "dependsOn": ["^check"]
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "description": "cold run of a ^build chain; test dependsOn build; dry run afterwards predicts hits",
+  "fixture": "basic",
+  "steps": [
+    { "dry": ["build"], "note": "nothing cached yet: all predicted misses" },
+    { "run": ["test"], "note": "test -> own build -> ^build; everything runs" },
+    { "dry": ["test"], "note": "everything cached now" }
+  ]
+}

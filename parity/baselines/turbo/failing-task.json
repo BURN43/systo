@@ -1,0 +1,280 @@
+{
+  "scenario": "failing-task",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "edit",
+      "description": "write packages/lib/FAIL"
+    },
+    {
+      "step": 2,
+      "kind": "run",
+      "args": [
+        "check"
+      ],
+      "exitCode": 1,
+      "tasks": {
+        "lib#check": {
+          "cache": "miss",
+          "failed": true,
+          "dependencies": [],
+          "inputs": [
+            "FAIL",
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "lib#check"
+      ],
+      "artifacts": {}
+    },
+    {
+      "step": 3,
+      "kind": "run",
+      "args": [
+        "check",
+        "--continue"
+      ],
+      "exitCode": 1,
+      "tasks": {
+        "app#check": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "mid#check"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#check": {
+          "cache": "miss",
+          "failed": true,
+          "dependencies": [],
+          "inputs": [
+            "FAIL",
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "mid#check": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib#check"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "app#check",
+        "lib#check",
+        "mid#check"
+      ],
+      "artifacts": {}
+    },
+    {
+      "step": 4,
+      "kind": "run",
+      "args": [
+        "bundle",
+        "check",
+        "--continue"
+      ],
+      "exitCode": 1,
+      "tasks": {
+        "app#bundle": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "mid#bundle"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "app#check": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "mid#check"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#bundle": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "FAIL",
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#check": {
+          "cache": "miss",
+          "failed": true,
+          "dependencies": [],
+          "inputs": [
+            "FAIL",
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "mid#check": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib#check"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "app#bundle",
+        "lib#bundle",
+        "lib#check"
+      ],
+      "artifacts": {
+        "packages/app/dist/main.txt": "9611a2f86cc4",
+        "packages/app/dist/tmp/scratch.txt": "30baf09c2e63",
+        "packages/lib/dist/main.txt": "9a9888d0dec6",
+        "packages/lib/dist/tmp/scratch.txt": "30baf09c2e63"
+      }
+    },
+    {
+      "step": 5,
+      "kind": "edit",
+      "description": "delete packages/lib/FAIL"
+    },
+    {
+      "step": 6,
+      "kind": "run",
+      "args": [
+        "check"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#check": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "mid#check"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#check": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "mid#check": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib#check"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "app#check",
+        "lib#check",
+        "mid#check"
+      ],
+      "artifacts": {
+        "packages/app/dist/main.txt": "9611a2f86cc4",
+        "packages/app/dist/tmp/scratch.txt": "30baf09c2e63",
+        "packages/lib/dist/main.txt": "9a9888d0dec6",
+        "packages/lib/dist/tmp/scratch.txt": "30baf09c2e63"
+      }
+    },
+    {
+      "step": 7,
+      "kind": "run",
+      "args": [
+        "check"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#check": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "mid#check"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib#check": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "mid#check": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib#check"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "packages/app/dist/main.txt": "9611a2f86cc4",
+        "packages/app/dist/tmp/scratch.txt": "30baf09c2e63",
+        "packages/lib/dist/main.txt": "9a9888d0dec6",
+        "packages/lib/dist/tmp/scratch.txt": "30baf09c2e63"
+      }
+    }
+  ]
+}

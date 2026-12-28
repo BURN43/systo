@@ -1,0 +1,13 @@
+{
+  "description": "a failing task is not cached, stops its dependents, and --continue runs the rest",
+  "fixture": "options",
+  "steps": [
+    { "write": "packages/lib/FAIL", "content": "x\n" },
+    { "run": ["check"], "note": "lib#check fails; mid#check and app#check depend on it" },
+    { "run": ["check", "--continue"] },
+    { "run": ["bundle", "check", "--continue"], "note": "bundle does not depend on check: runs" },
+    { "delete": "packages/lib/FAIL" },
+    { "run": ["check"], "note": "the failure was never cached: lib#check runs again" },
+    { "run": ["check"], "note": "now everything hits" }
+  ]
+}

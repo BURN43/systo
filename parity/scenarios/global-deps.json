@@ -1,0 +1,13 @@
+{
+  "description": "a file in globalDependencies misses every task; another root file misses none",
+  "fixture": "basic",
+  "steps": [
+    { "run": ["build"] },
+    { "write": "config/shared.json", "content": "{ \"shared\": 2 }\n" },
+    { "run": ["build"], "note": "global dependency changed: all miss" },
+    { "append": "NOTES.md", "content": "More notes.\n" },
+    { "run": ["build"], "note": "root file outside every package and not global: all hit" },
+    { "write": "turbo.json", "content": "{\n  \"$schema\": \"https://turborepo.com/schema.json\",\n  \"globalDependencies\": [\"config/shared.json\"],\n  \"tasks\": {\n    \"build\": {\n      \"dependsOn\": [\"^build\"],\n      \"outputs\": [\"dist/**\"],\n      \"env\": [\"API_URL\"]\n    },\n    \"lint\": {\n      \"inputs\": [\"src/**\", \"README.md\"]\n    },\n    \"test\": {\n      \"dependsOn\": [\"build\"]\n    }\n  }\n}\n", "note": "root turbo.json changed, but not the build definition" },
+    { "run": ["build"] }
+  ]
+}

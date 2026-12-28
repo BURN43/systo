@@ -1,0 +1,13 @@
+{
+  "description": "$TURBO_DEFAULT$ with a negated glob, a pkg#task dependency, and cache: false",
+  "fixture": "options",
+  "steps": [
+    { "run": ["typecheck"], "note": "both typechecks depend on lib#gen" },
+    { "run": ["typecheck"], "note": "typechecks hit; gen has cache: false and runs every time" },
+    { "append": "packages/app/README.md", "content": "More.\n" },
+    { "run": ["typecheck"], "note": "*.md is excluded from inputs: hits" },
+    { "append": "packages/app/src/index.ts", "content": "export const x = 1;\n" },
+    { "run": ["typecheck"], "note": "app#typecheck misses" },
+    { "dry": ["gen"] }
+  ]
+}

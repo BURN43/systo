@@ -1,0 +1,185 @@
+{
+  "scenario": "outputs-restored",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "docs#build",
+        "lib-core#build",
+        "lib-ui#build",
+        "web#build"
+      ],
+      "artifacts": {
+        "apps/docs/out/env.txt": "3d55138f979c",
+        "apps/docs/out/index.txt": "64c759c37461",
+        "apps/web/dist/env.txt": "2f9c4d00cbc9",
+        "apps/web/dist/index.txt": "53bfbe0f82c4",
+        "packages/lib-core/dist/env.txt": "2f9c4d00cbc9",
+        "packages/lib-core/dist/index.txt": "f77e2042c344",
+        "packages/lib-ui/dist/env.txt": "2f9c4d00cbc9",
+        "packages/lib-ui/dist/index.txt": "c65de4f32cf6"
+      }
+    },
+    {
+      "step": 2,
+      "kind": "edit",
+      "description": "delete packages/lib-core/dist"
+    },
+    {
+      "step": 3,
+      "kind": "edit",
+      "description": "delete packages/lib-ui/dist"
+    },
+    {
+      "step": 4,
+      "kind": "edit",
+      "description": "delete apps/web/dist"
+    },
+    {
+      "step": 5,
+      "kind": "edit",
+      "description": "delete apps/docs/out"
+    },
+    {
+      "step": 6,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "lib-ui#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "apps/docs/out/env.txt": "3d55138f979c",
+        "apps/docs/out/index.txt": "64c759c37461",
+        "apps/web/dist/env.txt": "2f9c4d00cbc9",
+        "apps/web/dist/index.txt": "53bfbe0f82c4",
+        "packages/lib-core/dist/env.txt": "2f9c4d00cbc9",
+        "packages/lib-core/dist/index.txt": "f77e2042c344",
+        "packages/lib-ui/dist/env.txt": "2f9c4d00cbc9",
+        "packages/lib-ui/dist/index.txt": "c65de4f32cf6"
+      }
+    },
+    {
+      "step": 7,
+      "kind": "read",
+      "path": "apps/web/dist/index.txt",
+      "content": "--- index.ts\nexport const name = \"web\";\n"
+    },
+    {
+      "step": 8,
+      "kind": "read",
+      "path": "apps/web/dist/env.txt",
+      "content": "API_URL=https://example.invalid/api\nDOCS_VAR=<unset>\nUNDECLARED_VAR=<unset>\n"
+    },
+    {
+      "step": 9,
+      "kind": "read",
+      "path": "apps/docs/out/index.txt",
+      "content": "--- index.ts\nexport const name = \"docs\";\n"
+    }
+  ]
+}

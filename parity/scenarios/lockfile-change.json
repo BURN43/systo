@@ -1,0 +1,12 @@
+{
+  "description": "a lockfile change that only moves web's external dependency misses web, nothing else",
+  "fixture": "basic",
+  "steps": [
+    { "run": ["build"] },
+    { "copy": "assets/basic-lock-is-number-6.yaml", "to": "pnpm-lock.yaml", "note": "is-number 7.0.0 -> 6.0.0 for apps/web" },
+    { "run": ["build"] },
+    { "run": ["lint"], "note": "lint never ran before: all miss" },
+    { "append": "pnpm-lock.yaml", "content": "\n", "note": "whitespace-only lockfile change" },
+    { "run": ["build", "lint"] }
+  ]
+}

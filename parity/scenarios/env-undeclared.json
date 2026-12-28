@@ -1,0 +1,13 @@
+{
+  "description": "strict env mode: an undeclared var neither reaches the task nor changes its hash",
+  "fixture": "basic",
+  "env": { "UNDECLARED_VAR": "first" },
+  "steps": [
+    { "run": ["build"] },
+    { "read": "packages/lib-core/dist/env.txt", "note": "UNDECLARED_VAR=<unset>: filtered out" },
+    { "setEnv": { "UNDECLARED_VAR": "second" } },
+    { "run": ["build"], "note": "no miss" },
+    { "setEnv": { "SOME_OTHER_VAR": "x" } },
+    { "run": ["build"], "note": "still no miss" }
+  ]
+}
