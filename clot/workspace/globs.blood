@@ -41,7 +41,7 @@ priv fn trim_glob(g: str) -> str {
 
 priv fn excluded(dir: str, excludes: Vec<str>) -> bool {
     for e in excludes {
-        if walk.glob_at_bytes(e, std.bytes.of_str(dir), .Sensitive) { return true }
+        if walk.glob_at_bytes(e, dir, .Sensitive) { return true }
     }
     false
 }
@@ -71,7 +71,7 @@ priv fn expand(root: str, glob: str) -> Vec<str> needs { std.sys.Fs } fails { cl
             } else if has_wildcard(seg) {
                 for name in subdirs(root, base)? {
                     if name.starts_with(".") && !seg.starts_with(".") { continue }
-                    if walk.glob_at_bytes(seg, std.bytes.of_str(name), .Sensitive) {
+                    if walk.glob_at_bytes(seg, name, .Sensitive) {
                         next.push(join_rel(base, name))
                     }
                 }

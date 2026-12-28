@@ -126,19 +126,17 @@ priv fn visit(name: str, path: Vec<str>, packages: Vec<PackageConfig>, by_name: 
 
 /// `over` layered on `base`.
 priv fn merge(b: TaskDef, o: TaskDef) -> TaskDef {
-    let base = b.clone()
-    let over = o.clone()
     TaskDef {
-        depends_on: merge_list(base.depends_on, over.depends_on, false),
-        inputs: merge_list(base.inputs, over.inputs, false),
-        outputs: merge_list(base.outputs, over.outputs, false),
-        cache: if over.cache is .Some(_) { over.cache } else { base.cache },
-        env: merge_list(base.env, over.env, true),
-        pass_through_env: merge_list(base.pass_through_env, over.pass_through_env, true),
-        persistent: if over.persistent is .Some(_) { over.persistent } else { base.persistent },
-        interactive: if over.interactive is .Some(_) { over.interactive } else { base.interactive },
-        output_logs: if over.output_logs is .Some(_) { over.output_logs } else { base.output_logs },
-        extends: if over.extends is .Some(_) { over.extends } else { base.extends },
+        depends_on: merge_list(b.depends_on, o.depends_on, false),
+        inputs: merge_list(b.inputs, o.inputs, false),
+        outputs: merge_list(b.outputs, o.outputs, false),
+        cache: if o.cache is .Some(_) { o.cache } else { b.cache },
+        env: merge_list(b.env, o.env, true),
+        pass_through_env: merge_list(b.pass_through_env, o.pass_through_env, true),
+        persistent: if o.persistent is .Some(_) { o.persistent } else { b.persistent },
+        interactive: if o.interactive is .Some(_) { o.interactive } else { b.interactive },
+        output_logs: if o.output_logs is .Some(_) { o.output_logs.clone() } else { b.output_logs.clone() },
+        extends: if o.extends is .Some(_) { o.extends } else { b.extends },
     }
 }
 
@@ -160,13 +158,18 @@ priv fn merge_list(base: Option<Vec<str>>, over: Option<Vec<str>>, env: bool) ->
 
 /// `d` with `$TURBO_EXTENDS$` removed from its lists (nothing to extend in the root file).
 priv fn strip_markers(d: TaskDef) -> TaskDef {
-    let r = d.clone()
-    r.depends_on = without_marker(d.depends_on)
-    r.inputs = without_marker(d.inputs)
-    r.outputs = without_marker(d.outputs)
-    r.env = without_marker(d.env)
-    r.pass_through_env = without_marker(d.pass_through_env)
-    r
+    TaskDef {
+        depends_on: without_marker(d.depends_on),
+        inputs: without_marker(d.inputs),
+        outputs: without_marker(d.outputs),
+        cache: d.cache,
+        env: without_marker(d.env),
+        pass_through_env: without_marker(d.pass_through_env),
+        persistent: d.persistent,
+        interactive: d.interactive,
+        output_logs: d.output_logs.clone(),
+        extends: d.extends,
+    }
 }
 
 priv fn without_marker(l: Option<Vec<str>>) -> Option<Vec<str>> {

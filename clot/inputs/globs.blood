@@ -29,9 +29,9 @@ pub fn select_cached(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<st
         if g == "$$TURBO_DEFAULT$$" {
             with_default = true
         } else if g.starts_with("!") {
-            excludes.push(pattern(root, dir, g[1..g.len()].clone(), "inputs")?)
+            excludes.push(pattern(root, dir, PatternSpec { raw: g[1..g.len()].clone(), field: "inputs" })?)
         } else {
-            includes.push(pattern(root, dir, g, "inputs")?)
+            includes.push(pattern(root, dir, PatternSpec { raw: g.clone(), field: "inputs" })?)
         }
     }
     let never = std.path.join(root, ".clot")
@@ -57,27 +57,31 @@ pub fn select_cached(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<st
 
 /// What `walk_globs` can't see: the sparse-checkout files of the repository that `includes`
 /// match and `excludes` don't, relative to `dir`.
-priv fn sparse_matches(root: str, dir: str, includes: Vec<str>, excludes: Vec<str>) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
-    let cache = Cache.new()
-    sparse_matches_cached(root, dir, includes, excludes, mut cache)?
-}
-
 priv fn sparse_matches_cached(root: str, dir: str, includes: Vec<str>, excludes: Vec<str>, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
     let out: Vec<Entry> = []
     if includes.is_empty() { return out }
+    let inc = compile(includes, false, true)
+    let exc = compile(excludes, true, false)
     for e in sparse_cached(root, mut cache)? {
         let rel = std.path.relative(dir, std.path.join(root, e.path))
-        if matching(includes, rel, false, true) && !matches_any(excludes, rel, true) {
+        if inc.matches(rel) && !exc.matches(rel) {
             out.push(Entry { path: rel, kind: e.kind, index: e.index.clone() })
         }
     }
     out
 }
 
+priv struct PatternSpec {
+    raw: str,
+    field: str,
+}
+
 /// A task's output glob turned into a glob relative to `dir`: `./` and trailing `/` dropped,
 /// `..` folded, `$TURBO_ROOT$/` replaced by the way up to `root`. Absolute paths are refused, as
 /// Turborepo refuses them. `field` names the key for messages (`inputs`, `outputs`).
-priv fn pattern(root: str, dir: str, raw: str, field: str) -> str fails { clot.Error } {
+priv fn pattern(root: str, dir: str, spec: PatternSpec) -> str fails { clot.Error } {
+    let raw = spec.raw
+    let field = spec.field
     let g = raw.clone()
     if g.starts_with("$$TURBO_ROOT$$") {
         let rest = g[12..g.len()].clone()
@@ -107,16 +111,43 @@ priv fn matches_any(globs: Vec<str>, path: str, below: bool) -> bool {
 }
 
 priv fn matching(globs: Vec<str>, path: str, below: bool, literal_below: bool) -> bool {
-    let p = std.bytes.of_str(path)
+    compile(globs, below, literal_below).matches(path)
+}
+
+priv struct CompiledGlob {
+    pat: str,
+    /// `pat` without its trailing `/**`, or `""`
+    base: str,
+    /// the directory-below pattern, or `""` when not needed
+    under: str,
+}
+
+/// A glob list prepared once so a walk does not rebuild derived patterns per path.
+priv struct Compiled {
+    globs: Vec<CompiledGlob>,
+}
+
+priv fn compile(globs: Vec<str>, below: bool, literal_below: bool) -> Compiled {
+    let out: Vec<CompiledGlob> = []
     for g in globs {
-        if walk.glob_at_bytes(g, p, .Sensitive) { return true }
         // `a/**` also matches `a` itself (`**` may be no segment), as in Turborepo: a negated
         // `!dist/tmp/**` leaves out the directory `dist/tmp` too
-        if g.ends_with("/**") && walk.glob_at_bytes(g[0..g.len() - 3].clone(), p, .Sensitive) { return true }
-        if below || (literal_below && literal_base(g) == g) {
-            let under = if g == "." { "**" } else { "$g/**" }
-            if walk.glob_at_bytes(under, p, .Sensitive) { return true }
+        let base = if g.ends_with("/**") { g[0..g.len() - 3].clone() } else { "" }
+        let under = if below || (literal_below && literal_base(g) == g) {
+            if g == "." { "**" } else { "$g/**" }
+        } else {
+            ""
         }
+        out.push(CompiledGlob { pat: g.clone(), base, under })
+    }
+    Compiled { globs: out }
+}
+
+priv fn Compiled.matches(c: Compiled, path: str) -> bool {
+    for g in c.globs {
+        if walk.glob_at_bytes(g.pat, path, .Sensitive) { return true }
+        if g.base != "" && walk.glob_at_bytes(g.base, path, .Sensitive) { return true }
+        if g.under != "" && walk.glob_at_bytes(g.under, path, .Sensitive) { return true }
     }
     false
 }
@@ -147,8 +178,10 @@ priv fn walk_globs(dir: str, includes: Vec<str>, excludes: Vec<str>, never: str,
     let seen: Set<str> = Set.new()
     let bases: Set<str> = Set.new()
     for g in includes { bases.insert(literal_base(g)) }
+    let inc = compile(includes, false, true)
+    let exc = compile(excludes, true, false)
     for base in bases.items_view() {
-        collect(dir, base, includes, excludes, never, follow, [], mut found, mut seen)?
+        collect(dir, base, inc, exc, never, follow, [], mut found, mut seen)?
     }
     found.sort_by { a, b => a.path.cmp(b.path) }
     found
@@ -156,16 +189,16 @@ priv fn walk_globs(dir: str, includes: Vec<str>, excludes: Vec<str>, never: str,
 
 /// Adds what lies at `rel` (relative to `dir`) and below it to `found` when it is selected.
 /// `chain` are the resolved directories of the symlinks followed to get here (loop guard).
-priv fn collect(dir: str, rel: str, includes: Vec<str>, excludes: Vec<str>, never: str, follow: bool, chain: Vec<str>, mut found: Vec<Entry>, mut seen: Set<str>) needs { std.sys.Fs } fails { clot.Error } {
+priv fn collect(dir: str, rel: str, inc: Compiled, exc: Compiled, never: str, follow: bool, chain: Vec<str>, mut found: Vec<Entry>, mut seen: Set<str>) needs { std.sys.Fs } fails { clot.Error } {
     let abs = std.path.normalize(std.path.join(dir, rel))
     if abs == never || abs.starts_with("$never/") { return }
     let .Some(kind) = kind_on_disk(abs)? else { return }
-    if rel != "." && matches_any(excludes, rel, true) { return }
-    let picked = rel != "." && matching(includes, rel, false, true)
+    if rel != "." && exc.matches(rel) { return }
+    let picked = rel != "." && inc.matches(rel)
     match kind {
         .Dir => {
             if picked && !follow { add(mut found, mut seen, rel, kind) }
-            walk_dir(dir, rel, abs, includes, excludes, never, follow, chain, mut found, mut seen)?
+            walk_dir(dir, rel, abs, inc, exc, never, follow, chain, mut found, mut seen)?
         },
         .Symlink => {
             if !follow {
@@ -177,7 +210,7 @@ priv fn collect(dir: str, rel: str, includes: Vec<str>, excludes: Vec<str>, neve
                 if chain.contains(real) { return }
                 let next = chain.clone()
                 next.push(real.clone())
-                walk_dir(dir, rel, real, includes, excludes, never, follow, next, mut found, mut seen)?
+                walk_dir(dir, rel, real, inc, exc, never, follow, next, mut found, mut seen)?
             } else if picked {
                 add(mut found, mut seen, rel, std.sys.FileKind.File)
             }
@@ -191,12 +224,12 @@ priv fn add(mut found: Vec<Entry>, mut seen: Set<str>, path: str, kind: std.sys.
 }
 
 /// Walks the directory `real` (absolute) that is `rel` in the package, without ignore rules.
-priv fn walk_dir(dir: str, rel: str, real: str, includes: Vec<str>, excludes: Vec<str>, never: str, follow: bool, chain: Vec<str>, mut found: Vec<Entry>, mut seen: Set<str>) needs { std.sys.Fs } fails { clot.Error } {
+priv fn walk_dir(dir: str, rel: str, real: str, inc: Compiled, exc: Compiled, never: str, follow: bool, chain: Vec<str>, mut found: Vec<Entry>, mut seen: Set<str>) needs { std.sys.Fs } fails { clot.Error } {
     let entries = std.sys.Fs.list(real) catch {
         std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot list $real: $kind" },
     }
     for e in entries {
-        collect(dir, under(rel, e.name), includes, excludes, never, follow, chain, mut found, mut seen)?
+        collect(dir, under(rel, e.name), inc, exc, never, follow, chain, mut found, mut seen)?
     }
 }
 
@@ -214,36 +247,37 @@ priv fn resolved(path: str) -> Option<(str, std.sys.FileKind)> needs { std.sys.F
 }
 
 /// Adds git-tracked files of the package in `dir` (absolute) matched by `outputs`, as
-/// Turborepo does for tasks with explicit `inputs`. `root` is the repository root.
-priv fn add_tracked_outputs(root: str, dir: str, outputs: Vec<str>, entries: Vec<Entry>) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
-    let cache = Cache.new()
-    add_tracked_outputs_cached(root, dir, outputs, entries, mut cache)?
-}
-
-/// `add_tracked_outputs`, reusing the git index read of this run.
+/// Turborepo does for tasks with explicit `inputs`. `root` is the repository root; the git
+/// index and walk reads are shared through `cache`.
 pub fn add_tracked_outputs_cached(root: str, dir: str, outputs: Vec<str>, entries: Vec<Entry>, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
     let includes: Vec<str> = []
     let excludes: Vec<str> = []
     for g in outputs {
         if g.starts_with("!") {
-            excludes.push(pattern(root, dir, g[1..g.len()].clone(), "outputs")?)
+            excludes.push(pattern(root, dir, PatternSpec { raw: g[1..g.len()].clone(), field: "outputs" })?)
         } else {
-            includes.push(pattern(root, dir, g, "outputs")?)
+            includes.push(pattern(root, dir, PatternSpec { raw: g.clone(), field: "outputs" })?)
         }
     }
     if includes.is_empty() { return entries.clone() }
     let out = entries.clone()
     let seen: Set<str> = Set.new()
     for e in out { seen.insert(e.path.clone()) }
-    for t in index_cached(mut cache, dir)? ?? [] {
-        let p = t.path.clone()
-        if seen.contains(p) { continue }
-        if !matching(includes, p, false, true) || matches_any(excludes, p, true) { continue }
-        let full = std.path.join(dir, p)
-        let .Some(kind) = kind_on_disk(full)? else { continue }
-        if kind == std.sys.FileKind.Dir { continue }
-        seen.insert(p.clone())
-        out.push(Entry { path: p.clone(), kind })
+    let inc = compile(includes, false, true)
+    let exc = compile(excludes, true, false)
+    if ensure_index(mut cache, dir)? {
+        let key = std.path.normalize(dir)
+        let .Some(indexed) = cache.indexes.get_view(key) else { fail clot.Error { message: "missing index for $dir" } }
+        for t in indexed {
+            let p = t.path.clone()
+            if seen.contains(p) { continue }
+            if !inc.matches(p) || exc.matches(p) { continue }
+            let full = std.path.join(dir, p)
+            let .Some(kind) = kind_on_disk(full)? else { continue }
+            if kind == std.sys.FileKind.Dir { continue }
+            seen.insert(p.clone())
+            out.push(Entry { path: p.clone(), kind })
+        }
     }
     out.sort_by { a, b => a.path.cmp(b.path) }
     out
@@ -260,9 +294,9 @@ pub fn outputs(root: str, dir: str, globs: Vec<str>) -> Vec<Entry> needs { std.s
     let excludes: Vec<str> = []
     for g in globs {
         if g.starts_with("!") {
-            excludes.push(pattern(root, dir, g[1..g.len()].clone(), "outputs")?)
+            excludes.push(pattern(root, dir, PatternSpec { raw: g[1..g.len()].clone(), field: "outputs" })?)
         } else {
-            includes.push(pattern(root, dir, g, "outputs")?)
+            includes.push(pattern(root, dir, PatternSpec { raw: g.clone(), field: "outputs" })?)
         }
     }
     walk_globs(dir, includes, excludes, std.path.join(root, ".clot"), false)?

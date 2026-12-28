@@ -37,11 +37,11 @@ pub struct Workspace {
     pub packages: Vec<Package>,
 }
 
-/// The package named `name` (`//` is the root package).
-pub fn Workspace.package(ws: Workspace, name: str) -> Option<Package> {
-    if name == ROOT_NAME { return .Some(ws.root_package.clone()) }
-    for p in ws.packages {
-        if p.name == name { return .Some(p.clone()) }
+/// The package named `name` (`//` is the root package), without copying it.
+pub fn Workspace.package_view(ws: Workspace, name: str) -> Option<view Package> {
+    if name == ROOT_NAME { return .Some(ws.root_package) }
+    for i in 0..ws.packages.len() {
+        if ws.packages[i].name == name { return ws.packages.get_view(i) }
     }
     .None
 }
