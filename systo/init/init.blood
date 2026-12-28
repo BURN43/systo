@@ -39,11 +39,6 @@ priv fn output_dirs() -> Vec<str> {
     [".next", ".nuxt", ".output", ".svelte-kit", "build", "dist", "out", "storybook-static"]
 }
 
-/// Directories never recorded in a snapshot: dependencies, VCS and tool state.
-priv fn snapshot_skip() -> Vec<str> {
-    [".git", ".systo", ".turbo", "node_modules"]
-}
-
 fn read_text(path: str) -> str needs { std.sys.Fs } fails { systo.Error } {
     std.sys.Fs.read_text(path) catch {
         std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
@@ -63,33 +58,52 @@ fn write_text(path: str, text: str) needs { std.sys.Fs } fails { systo.Error } {
 
 /// Records the tree of the root package and every workspace package under `root`.
 pub fn snapshot(ws: systo.workspace.Workspace) -> Snapshot needs { std.sys.Fs, std.sys.Env } fails { systo.Error } {
-    let cache = systo.inputs.Cache.new()
     let out: Vec<PackageSnapshot> = []
-    out.push(package_snapshot(ws, ws.root_package, mut cache)?)
+    out.push(package_snapshot(ws, ws.root_package)?)
     for p in ws.packages {
-        out.push(package_snapshot(ws, p, mut cache)?)
+        out.push(package_snapshot(ws, p)?)
     }
     out.sort_by { a, b => a.name.cmp(b.name) }
     Snapshot { version: 1, packages: out }
 }
 
-priv fn package_snapshot(ws: systo.workspace.Workspace, p: systo.workspace.Package, mut cache: systo.inputs.Cache) -> PackageSnapshot needs { std.sys.Fs, std.sys.Env } fails { systo.Error } {
+priv fn is_snapshot_skip(rel: str) -> bool {
+    if rel == ".next/cache" || rel.starts_with(".next/cache/") { return true }
+    let segments = std.text.split(rel, "/")
+    if segments.contains(".git") || segments.contains("node_modules") || segments.contains(".turbo") || segments.contains(".systo") || segments.contains(".cache") { return true }
+    false
+}
+
+/// Walks everything under the package directory, including gitignored build outputs, except
+/// dependencies, VCS state and known caches. Fingerprints are path, size and mtime (ns).
+priv fn package_snapshot(ws: systo.workspace.Workspace, p: systo.workspace.Package) -> PackageSnapshot needs { std.sys.Fs } fails { systo.Error } {
     let abs = std.path.join(ws.root, p.dir)
-    let entries = systo.inputs.list_cached(ws.root, abs, snapshot_skip(), mut cache)?
+    let opts = walk.Options.new([abs.clone()])
+    opts.hidden = true
+    opts.no_ignore = true
+    opts.excludes = [walk.Glob.parse("node_modules"), walk.Glob.parse(".git"), walk.Glob.parse(".turbo"), walk.Glob.parse(".systo"), walk.Glob.parse(".cache")]
+    let w = walk.Walk.new(opts)
     let files: Vec<Fingerprint> = []
     let truncated = false
-    for e in entries {
+    loop {
+        let .Some(e) = w.next() else { break }
         if e.kind == std.sys.FileKind.Dir { continue }
+        let rel = e.rel.clone()
+        if is_snapshot_skip(rel.clone()) { continue }
         if files.len() >= MAX_FILES {
             truncated = true
             break
         }
-        let st = std.sys.Fs.lstat(std.path.join(abs, e.path)) catch {
-            std.sys.IoError { kind: .NotFound, .. } => continue,
+        let st = std.sys.Fs.lstat(e.path) catch {
             std.sys.IoError { .. } => continue,
         }
-        files.push(Fingerprint { path: e.path.clone(), size: st.len, mtime: st.modified.ns })
+        files.push(Fingerprint { path: rel, size: st.len, mtime: st.modified.ns })
     }
+    let errors = w.all_errors()
+    if !errors.is_empty() {
+        fail systo.Error { message: "cannot list the files of $abs: ${errors[0]}" }
+    }
+    files.sort_by { a, b => a.path.cmp(b.path) }
     PackageSnapshot { name: p.name.clone(), dir: p.dir.clone(), truncated, files }
 }
 
@@ -283,7 +297,7 @@ fn json_str_list(items: Vec<str>) -> str {
 
 /// Renders a `turbo.json` for `ws`. `observed` maps package names to the output globs seen in
 /// a baseline build; without it, frameworks inferred from dependencies decide `build` outputs.
-pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: Option<Map<str, Vec<str>>>) -> str fails { systo.Error } {
+pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: Option<Map<str, Vec<str>>>) -> str needs { std.sys.Stdio } fails { systo.Error } {
     let has_both = false
     if ws.root_package.scripts.contains("build") && ws.root_package.scripts.contains("test") { has_both = true }
     for p in ws.packages {
@@ -312,8 +326,21 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
     let per_pkg: Map<str, Vec<str>> = Map.new()
     let default_outputs: Vec<str> = []
     if observed is .Some(obs) {
-        for name in build_names {
-            per_pkg.insert(name.clone(), obs.get_cloned(name.clone()) ?? [])
+        for p in ws.packages {
+            if !p.scripts.contains("build") { continue }
+            let seen = obs.get_cloned(p.name.clone()) ?? []
+            if !seen.is_empty() {
+                per_pkg.insert(p.name.clone(), seen)
+                continue
+            }
+            let guess = package_outputs(p)
+            if !guess.is_empty() {
+                std.sys.Stdio.eprintln("systo: warning: no outputs observed for ${p.name}; using framework-inferred outputs ${json_str_list(guess.clone())}. Run the baseline build between snapshots or set outputs in turbo.json")
+                per_pkg.insert(p.name.clone(), guess)
+            } else {
+                std.sys.Stdio.eprintln("systo: warning: no outputs learned for ${p.name}; cache hits will not restore files (set outputs in turbo.json or run the baseline build between snapshots)")
+                per_pkg.insert(p.name.clone(), [])
+            }
         }
         let (d, _) = split_outputs(per_pkg, build_names)
         default_outputs = d

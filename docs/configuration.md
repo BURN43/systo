@@ -69,8 +69,9 @@ systo init --print --observe before.json,after.json
 ```
 
 A snapshot records, per package (including `//`), path, size and mtime of the
-files listed by the same gitignore-aware walk used for inputs, skipping
-`node_modules`, `.git`, `.turbo` and `.systo`, capped at 20 000 files per
+files under the package, **including gitignored build outputs** (so `.next`,
+`dist` and friends show up in the diff), skipping `node_modules`, `.git`,
+`.turbo`, `.systo`, `.cache` and `.next/cache`, capped at 20 000 files per
 package (`truncated: true`). The diff infers which top-level build directories
 were created or changed (`dist`, `.next`, `build`, `out`, `.output`,
 `.svelte-kit`, `storybook-static`, `.nuxt`), ignores cache paths
@@ -78,8 +79,11 @@ were created or changed (`dist`, `.next`, `build`, `out`, `.output`,
 `dir/**` globs (`.next` also gets `!.next/cache/**`). Those become `build`
 outputs: the most common set is the default and packages that differ get
 `pkg#build` overrides; packages that produced nothing get `outputs: []`.
-Packages without a `build` script are ignored. Without `--observe`, framework
-detection remains the fallback.
+Packages without a `build` script are ignored. If observation finds no output
+directories for a package that has a build script, the framework guess is used
+and a warning is printed on stderr; a package whose framework is also unknown
+gets `outputs: []` with a louder warning that cache hits will not restore
+files. Without `--observe`, framework detection is used directly.
 
 ## Schema
 

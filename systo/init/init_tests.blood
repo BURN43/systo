@@ -313,6 +313,103 @@ test "--config works without turbo.json and misses the cache when the config cha
     }
 }
 
+@timeout(ms: 120000)
+test "snapshot sees gitignored build outputs (dist, .next) and observe keeps them" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-init")?
+        let root = t.path()
+        let r = try pnpm_repo(root)
+        let r1 = try put("$root/.gitignore", "dist/\n.next/\n")
+        let before = "$root/before.json"
+        let after = "$root/after.json"
+        let code_b = systo.run.execute(["init", "--snapshot", before.clone()], root)
+        let _ = try put("$root/apps/web/.next/static/a.js", "x")
+        let _ = try put("$root/apps/web/.next/cache/c.js", "cache")
+        let _ = try put("$root/packages/lib/dist/index.js", "y")
+        let _ = try put("$root/apps/site/dist/index.js", "z")
+        let code_a = systo.run.execute(["init", "--snapshot", after.clone()], root)
+        let base = stdout_text().len()
+        let code = systo.run.execute(["init", "--print", "--observe", "$before,$after"], root)
+        let all = stdout_text()
+        let out = all[base..all.len()]
+        let err = stderr_text()
+        t.close()?
+        r?
+        r1?
+        assert code_b == 0 && code_a == 0 && code == 0
+        let doc = std.json.Value.parse(out)?
+        let tasks = doc.get("tasks")?
+        let outs = tasks.get("build")?.get("outputs")?
+        assert outs.len() == 1 && outs.at(0)?.as_str() == .Some("dist/**")
+        assert out.contains("\".next/**\"") && out.contains("!.next/cache/**")
+        assert !err.contains("no outputs")
+    }
+}
+
+@timeout(ms: 120000)
+test "observed build with no outputs falls back to framework inference with a warning" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-init")?
+        let root = t.path()
+        let r = try pnpm_repo(root)
+        let before = "$root/before.json"
+        let after = "$root/after.json"
+        let code_b = systo.run.execute(["init", "--snapshot", before.clone()], root)
+        let code_a = systo.run.execute(["init", "--snapshot", after.clone()], root)
+        let base = stdout_text().len()
+        let code = systo.run.execute(["init", "--print", "--observe", "$before,$after"], root)
+        let all = stdout_text()
+        let out = all[base..all.len()]
+        let err = stderr_text()
+        t.close()?
+        r?
+        assert code_b == 0 && code_a == 0 && code == 0
+        let _ = std.json.Value.parse(out)?
+        assert out.contains("\".next/**\"") && out.contains("\"dist/**\"")
+        assert err.contains("no outputs observed")
+    }
+}
+
+@timeout(ms: 120000)
+test "two consecutive runs with --config hit the cache and restore deleted outputs" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-cfg")?
+        let root = t.path()
+        let r = try build_repo(root)
+        let r1 = try put("$root/cfg.json", "{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"], \"outputs\": [\"dist/**\"] } } }")
+        let cache = "$root/cache"
+        let code1 = systo.run.execute(["run", "build", "--config=$root/cfg.json", "--cache-dir=$cache"], root)
+        let had_a = std.sys.Fs.exists("$root/packages/a/dist/out.txt") ?? false
+        let had_b = std.sys.Fs.exists("$root/packages/b/dist/out.txt") ?? false
+        let r2 = try std.sys.Fs.remove("$root/packages/a/dist/out.txt")
+        let r3 = try std.sys.Fs.remove("$root/packages/b/dist/out.txt")
+        let base = stdout_text().len()
+        let code2 = systo.run.execute(["run", "build", "--config=$root/cfg.json", "--cache-dir=$cache"], root)
+        let all = stdout_text()
+        let out2 = all[base..all.len()]
+        let restored_a = std.sys.Fs.exists("$root/packages/a/dist/out.txt") ?? false
+        let restored_b = std.sys.Fs.exists("$root/packages/b/dist/out.txt") ?? false
+        let base2 = all.len()
+        let code3 = systo.run.execute(["run", "build", "--dry=json", "--config=$root/cfg.json", "--cache-dir=$cache"], root)
+        let all2 = stdout_text()
+        let dry = all2[base2..all2.len()]
+        t.close()?
+        r?
+        r1?
+        r2?
+        r3?
+        assert code1 == 0 && code2 == 0 && code3 == 0
+        assert had_a && had_b
+        assert restored_a && restored_b
+        assert out2.contains("cache hit")
+        let d = std.json.Value.parse(dry)?
+        let tasks = d.get("tasks")?
+        for i in 0..tasks.len() {
+            assert tasks.at(i)?.get("cache")?.get("status")?.as_str() == .Some("HIT")
+        }
+    }
+}
+
 test "cli parses init options and --config precedence" {
     match systo.cli.parse(["init", "--print", "--out", "x.json", "--task", "a", "--task=b", "--observe", "p.json,q.json"])? {
         .Init(o) => {

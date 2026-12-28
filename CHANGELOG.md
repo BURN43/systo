@@ -7,6 +7,14 @@ pre-release.
 
 ## Unreleased
 
+### Fixed
+
+- **`systo init --snapshot` now sees gitignored build outputs** (`.next`,
+  `dist`, …), so `--observe` learns real `build` outputs instead of emitting
+  none. When a package with a build script has no observed outputs, framework
+  inference is used and a warning is printed; an unknown framework gets a loud
+  warning that cache hits will not restore files.
+
 ### Added
 
 - **`systo init`** suggests a Turborepo-compatible `turbo.json` for pnpm, npm,
