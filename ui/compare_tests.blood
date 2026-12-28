@@ -1043,6 +1043,20 @@ test "clone error keeps the URL editable and offers Choose another folder" {
     }
 }
 
+test "font fallback stays mono and candidates prefer the bundle Resources fonts" {
+    let f = default_fonts()
+    assert f.body == ui.FACE_MONO && f.body_med == ui.FACE_MONO && f.body_bold == ui.FACE_MONO
+    assert f.wordmark == ui.FACE_MONO && !f.wordmark_anton
+    let dirs = font_candidates("/Applications/systo Compare.app/Contents/MacOS", "/repo")
+    assert dirs.len() >= 4u64
+    assert dirs[0].ends_with("Contents/Resources/fonts")
+    assert dirs[1].ends_with("Contents/fonts")
+    assert dirs[2] == "/repo/ui/fonts"
+    assert dirs[dirs.len() - 1u64] == "ui/fonts"
+    let dev = font_candidates("/repo/ui/out", "/repo")
+    assert dev[1] == "/repo/ui/fonts"
+}
+
 @timeout(ms: 10000)
 test "idle compare worker exits once stop is set, even with the job channel still open" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
@@ -1062,5 +1076,62 @@ test "idle compare worker exits once stop is set, even with the job channel stil
         std.sync.Channel.release(move jobs)
         std.hot.box_drop<std.sync.Atomic<u32>>(stop)
         assert true
+    }
+}
+
+@timeout(ms: 10000)
+test "closing during a dry run aborts the sleeping child group and joins within a second" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("systo-stop-dry")?
+        let dir = t.path()
+        let marker = std.path.join(dir, "started")
+        let script = std.path.join(dir, "slow-turbo")
+        let body = "#!/bin/sh\ntouch \"${marker}\"\nsleep 30\n"
+        let wrote: Option<bool> = try {
+            std.sys.write_text(script.clone(), body)?
+            .Some(true)
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        assert wrote is .Some(true)
+        let chmod: Option<bool> = try {
+            let _ = std.sys.Process.run(make_command("chmod", ["+x", script.clone()], dir.clone()))?
+            .Some(true)
+        } catch {
+            std.sys.IoError { .. } => .None,
+            std.sys.Nonzero { .. } => .None,
+        }
+        assert chmod is .Some(true)
+        let jobs = std.sync.Channel.new<CompareJob>(4u64)
+        let jsink = jobs.sink()
+        let inbox = std.sync.Channel.new<Msg>(32u64)
+        let sink = inbox.sink()
+        let stop = std.hot.box_new_shared<std.sync.Atomic<u32>>(std.sync.Atomic.new(0u32))
+        let job = CompareJob { kind: .Dry { repo: dir.clone(), task: "build", turbo_bin: script.clone(), systo_bin: script.clone(), t_cache: dir.clone(), c_cache: dir.clone() } }
+        let t0 = std.perf.now_ns()
+        scope {
+            let w = fork { compare_worker_run(jobs, sink, stop) }
+            let _ = jsink.send(job.clone())
+            // Wait until the child is actually running before simulating window close.
+            let started = false
+            let deadline = std.perf.now_ns() + 2_000_000_000u64
+            while !started && std.perf.now_ns() < deadline {
+                let there = try { std.sys.Fs.exists(marker)? } catch { std.sys.IoError { .. } => false }
+                if there { started = true }
+            }
+            assert started
+            std.hot.with_box_mut<std.sync.Atomic<u32>, ()>(stop, |mut a| a.store(1u32, .Release))
+            let _ = std.tasks.Task.join(move w)
+        }
+        let elapsed = (std.perf.now_ns() - t0) / 1_000_000u64
+        assert elapsed < 1200u64
+        std.sync.Sink.release(move jsink)
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.close(inbox)
+        std.sync.Channel.release(move inbox)
+        std.sync.Channel.close(jobs)
+        std.sync.Channel.release(move jobs)
+        std.hot.box_drop<std.sync.Atomic<u32>>(stop)
+        t.close()?
     }
 }

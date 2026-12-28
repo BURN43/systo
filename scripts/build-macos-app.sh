@@ -75,6 +75,11 @@ iconutil -c icns "$iconset" -o "$resources/AppIcon.icns"
 cp LICENSE "$resources/LICENSE"
 cp THIRD-PARTY-NOTICES.md "$resources/THIRD-PARTY-NOTICES.md"
 
+# Bundled font files (IBM Plex Mono, Anton) with their OFL licenses.
+mkdir -p "$resources/fonts"
+cp "$UI_DIR"/fonts/*.ttf "$resources/fonts/"
+cp "$UI_DIR"/fonts/OFL-*.txt "$resources/fonts/"
+
 # Ad hoc signing, after every file is in place. `--deep` re-signs the inner systo
 # with a hash identifier, so sign it again as dev.systo.systo and re-seal the bundle
 # (no --deep) to keep both the identifier and `--verify --strict --deep`.
