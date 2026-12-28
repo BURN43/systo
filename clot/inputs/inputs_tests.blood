@@ -154,6 +154,23 @@ test "symlinks are listed as symlinks, files as files" {
     }
 }
 
+test "a symlinked directory whose name has glob characters is still followed" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("clot-inputs")?
+        let root = t.path()
+        let r = try {
+            put("$root/target/index.ts", "export {}\n")?
+            io(try std.sys.Fs.symlink("target", "$root/link[1]*"))?
+            let es = try list(root, root, [])
+            paths(es?)
+        }
+        t.close()?
+        let got = r?
+        assert got.contains("link[1]*")
+        assert got.contains("link[1]*/index.ts")
+    }
+}
+
 test "package.json and turbo.json are inputs even when git ignores them" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let t = std.test.TempDir.with_prefix("clot-inputs")?

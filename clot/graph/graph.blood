@@ -176,9 +176,7 @@ priv fn Builder.require_package(b: Builder, name: str, context: str) fails { clo
 priv fn Builder.add(mut b: Builder, package: str, task: str) fails { clot.Error } {
     let id = "$package#$task"
     if b.index.contains(id) { return }
-    let .Some(def) = definition_for(b.turbo, package, task) else {
-        fail clot.Error { message: "could not find task `$task` for package `$package` in turbo.json" }
-    }
+    let def = definition_for(b.turbo, package, task) ?? clot.config.TaskDef {}
     b.index.insert(id.clone(), b.ids.len())
     b.ids.push(id.clone())
     b.edges.push([])
@@ -193,11 +191,18 @@ priv fn Builder.add(mut b: Builder, package: str, task: str) fails { clot.Error 
             for d in p.deps {
                 if definition_for(b.turbo, d, name) is .Some(_) {
                     wanted.push((d.clone(), name.clone()))
+                } else if b.turbo.tasks.lookup("$d#$name") is .Some(ed) {
+                    if ed.is_excluded() { wanted.push((d.clone(), name.clone())) }
+                } else {
+                    fail clot.Error { message: "Could not find \"$d#$name\" in root turbo.json or \"$name\" in package" }
                 }
             }
         } else if dep.contains("#") {
             let (p, name) = split_id(dep)
             b.require_package(p, "$id -> $dep")?
+            if definition_for(b.turbo, p, name) is .None {
+                fail clot.Error { message: "could not find task `$name` for package `$p` in turbo.json" }
+            }
             wanted.push((p, name))
         } else {
             wanted.push((package.clone(), dep.clone()))
@@ -250,7 +255,9 @@ priv fn Builder.finish(b: Builder) -> TaskGraph fails { clot.Error } {
     let nodes: Vec<TaskNode> = []
     for i in order {
         let (package, task) = split_id(b.ids[i])
-        let (dir, script) = dir_and_script(b.ws, package, task)
+        let (dir, found_script) = dir_and_script(b.ws, package, task)
+        let definition = definition_for(b.turbo, package, task)
+        let script: Option<str> = if definition is .None { .None } else { found_script }
         let deps: Vec<u64> = []
         for d in dep_idx[i] {
             deps.push(position[d])
@@ -262,7 +269,7 @@ priv fn Builder.finish(b: Builder) -> TaskGraph fails { clot.Error } {
             task: task.clone(),
             dir,
             script,
-            definition: definition_for(b.turbo, package, task) ?? clot.config.TaskDef {},
+            definition: definition ?? clot.config.TaskDef {},
             deps,
         })
     }

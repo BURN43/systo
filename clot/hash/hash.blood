@@ -137,10 +137,10 @@ pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot
     let out: Vec<TaskHash> = []
     for i in 0..g.nodes.len() {
         let n = g.nodes[i].clone()
-        // tasks of one package with the same `inputs` share their listing
-        let key = "${n.dir}\u{0}${std.text.join(n.definition.inputs ?? [], "\u{0}")}\u{0}${n.definition.inputs.is_some()}"
+        // tasks of one package with the same `inputs` and `outputs` share their listing
+        let key = "${n.dir}\u{0}${std.text.join(n.definition.inputs ?? [], "\u{0}")}\u{0}${n.definition.inputs.is_some()}\u{0}${std.text.join(n.definition.outputs ?? [], "\u{0}")}"
         if !by_dir.contains(key) {
-            by_dir.insert(key.clone(), task_files(ws, n.dir, n.definition.inputs)?)
+            by_dir.insert(key.clone(), task_files(ws, n.dir, n.definition.inputs, n.definition.outputs)?)
         }
         if !external.contains(n.dir) {
             external.insert(n.dir.clone(), external_deps_part(lock, n.dir))
@@ -169,7 +169,7 @@ pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot
 /// - the files matched by `globalDependencies` (see `global_files`);
 /// - the root `package.json` `engines` (its other fields don't matter);
 /// - the root package's external dependency closure from the lockfile;
-/// - the files of the workspace packages the root package depends on directly;
+/// - the files of the workspace packages the root package depends on, transitively;
 /// - how the lockfile was read: a yarn or bun lockfile by the hash of its bytes (any change
 ///   misses every task); without a lockfile, the root `package.json` as a whole, like Turborepo.
 /// Editing the root `turbo.json` changes nothing here: task definitions are hashed per task.
@@ -199,7 +199,18 @@ pub fn global_part(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, l
             put(mut h, e.index)
         }
     }
-    let internal = ws.root_package.deps.clone()
+    let closure: Set<str> = Set.new()
+    let todo = ws.root_package.deps.clone()
+    while !todo.is_empty() {
+        let name = todo.pop() ?? ""
+        if !closure.insert(name.clone()) { continue }
+        let .Some(p) = ws.package(name) else { continue }
+        for d in p.deps {
+            if !closure.contains(d) { todo.push(d.clone()) }
+        }
+    }
+    let internal: Vec<str> = []
+    for name in closure.items_view() { internal.push(name.clone()) }
     internal.sort()
     put_count(mut h, internal.len())
     for name in internal {
@@ -234,14 +245,15 @@ priv fn root_engines(path: str) -> str needs { std.sys.Fs } fails { clot.Error }
 /// does clot's own `.clot`. A pattern that matches nothing is no error.
 pub fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.sys.Fs } fails { clot.Error } {
     let out: Vec<FileHash> = []
+    let seen: Set<str> = Set.new()
     let includes: Vec<str> = []
     let excludes: Vec<str> = []
     for p in patterns {
-        let clean = if p.starts_with("./") { p[2..p.len()].clone() } else { p.clone() }
+        let clean = normalize_global_pattern(p)?
         if clean.starts_with("!") {
-            excludes.push(trim_dir(clean[1..clean.len()].clone()))
+            excludes.push(clean[1..clean.len()].clone())
         } else {
-            includes.push(trim_dir(clean))
+            includes.push(clean)
         }
     }
     if includes.is_empty() { return out }
@@ -253,8 +265,7 @@ pub fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.
     loop {
         let .Some(e) = w.next() else { break }
         if e.kind == std.sys.FileKind.Dir { continue }
-        if !matches_any(includes, e.rel) || matches_any(excludes, e.rel) { continue }
-        out.push(FileHash { path: e.rel.clone(), hash: file(e.path, e.kind)? })
+        add_global_path(e.path, e.rel, includes, excludes, mut out, mut seen)?
     }
     for e in clot.inputs.sparse(root)? {
         let segments = std.text.split(e.path, "/")
@@ -268,6 +279,85 @@ pub fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.
     }
     out.sort_by { a, b => a.path.cmp(b.path) }
     out
+}
+
+/// Normalises one `globalDependencies` pattern and rejects what Turborepo rejects.
+priv fn normalize_global_pattern(p: str) -> str fails { clot.Error } {
+    let neg = p.starts_with("!")
+    let raw = if neg { p[1..p.len()].clone() } else { p.clone() }
+    if raw.contains("$") {
+        fail clot.Error { message: "`globalDependencies` cannot contain an environment variable: $p" }
+    }
+    if raw.starts_with("/") {
+        fail clot.Error { message: "`globalDependencies` cannot contain an absolute path: $p" }
+    }
+    if raw.contains("//") {
+        fail clot.Error { message: "failed to construct glob for globalDependencies: malformed glob expression (in `$p`)" }
+    }
+    let parts: Vec<str> = []
+    for seg in std.text.split(raw, "/") {
+        if seg == "" || seg == "." { continue }
+        if seg == ".." {
+            if !parts.is_empty() && parts[parts.len() - 1] != ".." {
+                let _ = parts.pop() ?? ""
+            } else {
+                parts.push("..")
+            }
+        } else {
+            parts.push(seg.clone())
+        }
+    }
+    let norm = if parts.is_empty() { "." } else { std.text.join(parts, "/") }
+    if neg { "!$norm" } else { norm }
+}
+
+/// Adds a global dependency file at `abs` (relative path `rel`), following symlinks to their
+/// content and walking symlinked directories.
+priv fn add_global_path(abs: str, rel: str, includes: Vec<str>, excludes: Vec<str>, mut out: Vec<FileHash>, mut seen: Set<str>) needs { std.sys.Fs } fails { clot.Error } {
+    let .Some(kind) = kind_on_disk_hash(abs)? else { return }
+    if kind == std.sys.FileKind.Dir {
+        if matches_any(excludes, rel) { return }
+        let entries = std.sys.Fs.list(abs) catch {
+            std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot list $abs: $kind" },
+        }
+        for e in entries {
+            if e.name == ".clot" || e.name == "node_modules" { continue }
+            add_global_path(std.path.join(abs, e.name), "$rel/${e.name}", includes, excludes, mut out, mut seen)?
+        }
+        return
+    }
+    if kind == std.sys.FileKind.Symlink {
+        let real = std.path.resolve(abs) catch {
+            std.sys.IoError { kind, .. } => if kind is .NotFound {
+                return
+            } else {
+                fail clot.Error { message: "cannot follow the symlink $abs: $kind" }
+            },
+        }
+        let .Some(target_kind) = kind_on_disk_hash(real)? else { return }
+        if target_kind == std.sys.FileKind.Dir {
+            add_global_path(real, rel, includes, excludes, mut out, mut seen)?
+        } else if matches_any(includes, rel) && !matches_any(excludes, rel) {
+            if seen.insert(rel.clone()) {
+                out.push(FileHash { path: rel.clone(), hash: file(real, target_kind)? })
+            }
+        }
+        return
+    }
+    if !matches_any(includes, rel) || matches_any(excludes, rel) { return }
+    if !seen.insert(rel.clone()) { return }
+    out.push(FileHash { path: rel.clone(), hash: file(abs, kind)? })
+}
+
+priv fn kind_on_disk_hash(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { clot.Error } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound {
+            return .None
+        } else {
+            fail clot.Error { message: "cannot read $path: $kind" }
+        },
+    }
+    .Some(st.kind)
 }
 
 priv fn trim_dir(p: str) -> str {
@@ -290,24 +380,21 @@ priv fn external_deps_part(lock: clot.lockfile.Lockfile, dir: str) -> str {
 }
 
 /// The default input files of the package in `dir` (relative to the root), hashed, always with
-/// its `package.json` and `turbo.json` if they exist. Packages nested in a package (not in the
-/// root package: Turborepo hashes everything into root tasks) and `.clot` are left out.
+/// its `package.json` and `turbo.json` if they exist, including files of packages nested inside
+/// it, as Turborepo does; only `.clot` is left out.
 pub fn package_files(ws: clot.workspace.Workspace, dir: str) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
-    task_files(ws, dir, .None)?
+    task_files(ws, dir, .None, .None)?
 }
 
 /// The input files of a task of the package in `dir` (relative to the root) selected by its
-/// `inputs` (`clot.inputs.select`), hashed. The default listing leaves out `.clot` and packages
-/// nested in a package other than the root one.
-pub fn task_files(ws: clot.workspace.Workspace, dir: str, inputs: Option<Vec<str>>) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+/// `inputs` (`clot.inputs.select`), hashed. With explicit `inputs`, git-tracked files matched by
+/// `outputs` are added too, as Turborepo does. The default listing leaves out `.clot`.
+pub fn task_files(ws: clot.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let skip: Vec<str> = [".clot"]
-    for p in ws.packages {
-        // the root package keeps the packages' files: Turborepo hashes them into root tasks
-        if p.dir == dir || dir == "" { continue }
-        if p.dir.starts_with("$dir/") {
-            skip.push(p.dir[dir.len() + 1..p.dir.len()].clone())
-        }
-    }
     let abs = clot.workspace.join_rel(ws.root, dir)
-    files(abs, clot.inputs.select(ws.root, abs, inputs, skip)?)?
+    let mut_entries = clot.inputs.select(ws.root, abs, inputs, skip)?
+    let entries = if inputs is .Some(_) {
+        if outputs is .Some(outs) { clot.inputs.add_tracked_outputs(ws.root, abs, outs, mut_entries)? } else { mut_entries }
+    } else { mut_entries }
+    files(abs, entries)?
 }

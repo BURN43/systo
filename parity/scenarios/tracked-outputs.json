@@ -1,0 +1,9 @@
+{
+  "description": "git-tracked files matched by outputs are inputs even with explicit inputs",
+  "fixture": "tracked-outputs",
+  "steps": [
+    { "run": ["build"] },
+    { "write": "apps/app/build/out.js", "content": "export const tracked = \"new\";\n" },
+    { "run": ["build"], "note": "tracked build/out.js is an input of build despite inputs [src/**]: miss" }
+  ]
+}
