@@ -23,20 +23,6 @@ pub struct Ended {
     pub stopped: bool,
 }
 
-/// Runs `argv` in `cwd` with stdin closed, in its own process group, and streams its output
-/// line by line: stdout lines to clot's stdout and stderr lines to clot's stderr, each as
-/// `prefix + line`, one whole line per write under `lock` so lines of parallel tasks never
-/// mix. `env` (`NAME=value`) replaces the whole environment; `.None` inherits clot's.
-///
-/// `stop` is read while the task runs: `STOP_GRACEFULLY` sends SIGTERM to the group, waits up
-/// to `STOP_GRACE_NS`, then kills the group (also what is left of it after the process
-/// exited); `STOP_NOW` kills it at once. When the process
-/// exits but its group keeps a pipe open, the group is killed after `DRAIN_NS`.
-pub fn run_prefixed(argv: Vec<str>, cwd: str, env: Option<Vec<str>>, prefix: str, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>) -> Ended needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
-    let none = std.bytes.Bytes.new()
-    run_logged(argv, cwd, env, prefix, Output { live: true, capture: false }, stop, lock, mut none)?
-}
-
 /// What happens to a task's output lines.
 @derive(Copy)
 pub struct Output {
@@ -46,7 +32,15 @@ pub struct Output {
     pub capture: bool,
 }
 
-/// `run_prefixed`, with the output shown live or not and captured into `log` or not.
+/// Runs `argv` in `cwd` with stdin closed, in its own process group, streaming output line by
+/// line: stdout to clot's stdout and stderr to clot's stderr as `prefix + line`, one whole line
+/// per write under `lock`; optionally captured into `log`. `env` (`NAME=value`) replaces the
+/// whole environment; `.None` inherits clot's.
+///
+/// `stop` is read while the task runs: `STOP_GRACEFULLY` sends SIGTERM to the group, waits up
+/// to `STOP_GRACE_NS`, then kills the group (also what is left of it after the process
+/// exited); `STOP_NOW` kills it at once. When the process
+/// exits but its group keeps a pipe open, the group is killed after `DRAIN_NS`.
 pub fn run_logged(argv: Vec<str>, cwd: str, env: Option<Vec<str>>, prefix: str, out: Output, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>, mut log: std.bytes.Bytes) -> Ended needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let cmd = std.sys.command(argv[0])
     for i in 1..argv.len() {

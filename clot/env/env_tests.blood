@@ -87,7 +87,7 @@ test "loose mode: a task sees every variable" {
 }
 
 priv fn slug(deps: Vec<str>) -> str {
-    let .Some(f) = framework_of(deps) else { return "" }
+    let .Some(f) = framework_in(frameworks(), deps) else { return "" }
     f.slug
 }
 
@@ -105,7 +105,7 @@ test "frameworks are inferred from dependency names in Turborepo's order" {
 
 test "a framework's variables are hashed and passed; env and globalEnv exclusions win" {
     let v = vars([("NEXT_PUBLIC_A", "1"), ("NEXT_PUBLIC_B", "2"), ("VITE_X", "3"), ("PLAIN", "4")])
-    let next = framework_of(["next"])
+    let next = framework_in(frameworks(), ["next"])
     let t = task(v, strict(), def([], []), next)
     assert t.framework == .Some("nextjs")
     assert t.child.contains("NEXT_PUBLIC_A=1") && !t.child.contains("VITE_X=3")
@@ -124,11 +124,11 @@ test "a framework's variables are hashed and passed; env and globalEnv exclusion
     // without a framework the vite variable is not hashed either
     let vv = vars([("VITE_X", "changed")])
     assert task(vv, strict(), def([], []), .None).hash_part == task(vars([("VITE_X", "3")]), strict(), def([], []), .None).hash_part
-    assert task(vv, strict(), def([], []), framework_of(["vite"])).hash_part != task(vars([("VITE_X", "3")]), strict(), def([], []), framework_of(["vite"])).hash_part
+    assert task(vv, strict(), def([], []), framework_in(frameworks(), ["vite"])).hash_part != task(vars([("VITE_X", "3")]), strict(), def([], []), framework_in(frameworks(), ["vite"])).hash_part
 }
 
 test "Next.js skew protection adds VERCEL_DEPLOYMENT_ID" {
-    let next = framework_of(["next"])
+    let next = framework_in(frameworks(), ["next"])
     let a = task(vars([("VERCEL_SKEW_PROTECTION_ENABLED", "1"), ("VERCEL_DEPLOYMENT_ID", "a")]), strict(), def([], []), next)
     let b = task(vars([("VERCEL_SKEW_PROTECTION_ENABLED", "1"), ("VERCEL_DEPLOYMENT_ID", "b")]), strict(), def([], []), next)
     let c = task(vars([("VERCEL_SKEW_PROTECTION_ENABLED", "0"), ("VERCEL_DEPLOYMENT_ID", "a")]), strict(), def([], []), next)
@@ -146,4 +146,16 @@ test "env patterns match non-ASCII names by bytes" {
     let v = vars([("é_X", "1"), ("é_KEY", "2"), ("FOO_é1", "3"), ("FOO_è", "4")])
     assert names(matching(v, ["*_KEY"])) == ["é_KEY"]
     assert names(matching(v, ["FOO_é*"])) == ["FOO_é1"]
+}
+
+test "pathological wildcard patterns match without exponential backtracking" {
+    let long = long_a(60)
+    let yes = vars([("${long}b", "1"), ("${long}c", "2")])
+    assert names(matching(yes, ["*a*a*a*a*a*a*b"])) == ["${long}b"]
+}
+
+priv fn long_a(n: u64) -> str {
+    let out = ""
+    for _ in 0..n { out.push("a") }
+    out
 }

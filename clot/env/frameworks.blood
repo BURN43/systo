@@ -15,8 +15,8 @@ pub struct Framework {
     extra: Vec<str>,
 }
 
-priv fn fw(slug: str, all: bool, dependencies: Vec<str>, wildcards: Vec<str>) -> Framework {
-    Framework { slug: slug.clone(), all, dependencies: dependencies.clone(), wildcards: wildcards.clone(), when: .None, extra: [] }
+priv fn fw(move slug: str, all: bool, move dependencies: Vec<str>, move wildcards: Vec<str>) -> Framework {
+    Framework { slug, all, dependencies, wildcards, when: .None, extra: [] }
 }
 
 /// Turborepo's frameworks in its order: the first match wins.
@@ -51,9 +51,10 @@ priv fn frameworks() -> Vec<Framework> {
 
 /// The framework of a package whose external dependencies (`dependencies`, `devDependencies`,
 /// `optionalDependencies`; not `peerDependencies`, not workspace packages) are named `deps`, as
-/// declared (an alias `"x": "npm:next@14"` counts as `x`, as in Turborepo).
-pub fn framework_of(deps: Vec<str>) -> Option<Framework> {
-    for f in frameworks() {
+/// declared (an alias `"x": "npm:next@14"` counts as `x`, as in Turborepo). `table` is
+/// [[frameworks]], built once per run.
+priv fn framework_in(table: Vec<Framework>, deps: Vec<str>) -> Option<Framework> {
+    for f in table {
         let hits: u64 = 0
         for d in f.dependencies {
             if deps.contains(d) { hits += 1 }

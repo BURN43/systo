@@ -42,14 +42,9 @@ pub struct Parsed {
 
 /// Parses `src` (JSONC) as the root turbo.json; `path` names the file in error messages. Keys
 /// clot doesn't implement and that could change what runs or what is hashed are errors naming
-/// the key; harmless ones are ignored (`root_notes` lists them).
+/// the key; harmless ones are ignored (returned in `Parsed.notes`).
 pub fn parse_turbo(src: str, path: str) -> TurboJson fails { clot.Error } {
     parse_root(src, path)?.turbo
-}
-
-/// The notes for the keys of the root turbo.json `src` that clot ignores.
-pub fn root_notes(src: str, path: str) -> Vec<str> fails { clot.Error } {
-    parse_root(src, path)?.notes
 }
 
 /// Parses the root turbo.json once, returning both what it defines and the notes about keys
