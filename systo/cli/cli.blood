@@ -65,6 +65,8 @@ pub struct InitOptions {
     /// `--before FILE` / `--after FILE`: the two snapshots to diff
     pub before: Option<str> = .None,
     pub after: Option<str> = .None,
+    /// `--print-scope`: print the root scripts' recursive filters and selected package counts as JSON
+    pub print_scope: bool = false,
 }
 
 @derive(std.Eq, std.Show)
@@ -83,6 +85,7 @@ Usage:
   systo <task>... [options]        (shorthand for `systo run`)
   systo init [--print] [--out FILE] [--task NAME]... [--observe FILE]
   systo init --snapshot FILE       record package fingerprints before/after a build
+  systo init --print-scope         JSON filters + package count of filtered root scripts
 
 Tasks are names from turbo.json (`build`) or one package's task (`web#build`).
 
@@ -310,6 +313,8 @@ priv fn parse_init(args: Vec<str>) -> Command fails { systo.Error } {
             return .Help
         } else if flag == "--print" {
             o.print = bool_value(flag, value)?
+        } else if flag == "--print-scope" {
+            o.print_scope = bool_value(flag, value)?
         } else if needs_value {
             let v = if value is .Some(v) {
                 v

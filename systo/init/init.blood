@@ -195,6 +195,64 @@ pub fn diff_outputs(before: Snapshot, after: Snapshot) -> Map<str, Vec<str>> {
     result
 }
 
+/// Files under `root/dir` that are not gitignored (hidden files included), relative to `dir`.
+priv fn non_ignored(root: str, dir: str) -> Set<str> needs { std.sys.Fs } fails { systo.Error } {
+    // Walk from the repository root so root-level .gitignore rules apply.
+    let opts = walk.Options.new([root.clone()])
+    opts.hidden = true
+    opts.gitignore = walk.GitIgnorePolicy.Always
+    opts.excludes = [walk.Glob.parse("node_modules"), walk.Glob.parse(".git"), walk.Glob.parse(".turbo"), walk.Glob.parse(".systo"), walk.Glob.parse(".cache")]
+    let w = walk.Walk.new(opts)
+    let out: Set<str> = Set.new()
+    let prefix = if dir == "." || dir == "" { "" } else { "${dir}/" }
+    loop {
+        let .Some(e) = w.next() else { break }
+        if e.kind == std.sys.FileKind.Dir { continue }
+        if prefix == "" {
+            let _ = out.insert(e.rel.clone())
+        } else if e.rel.starts_with(prefix.clone()) {
+            let _ = out.insert(e.rel[prefix.len()..e.rel.len()].clone())
+        }
+    }
+    out
+}
+
+/// Per package name, files the baseline build created (present in `after`, absent in `before`),
+/// not gitignored and not cache paths. For the root package `//`, files inside workspace
+/// packages are left to those packages.
+pub fn diff_created(ws: systo.workspace.Workspace, before: Snapshot, after: Snapshot, snapshot_files: Vec<str>) -> Map<str, Vec<str>> needs { std.sys.Fs } fails { systo.Error } {
+    let excluded: Set<str> = Set.new()
+    for p in snapshot_files { let _ = excluded.insert(std.path.normalize(p)) }
+    let result: Map<str, Vec<str>> = Map.new()
+    for pa in after.packages {
+        let old: Set<str> = Set.new()
+        for pb in before.packages {
+            if pb.name == pa.name {
+                for f in pb.files { old.insert(f.path.clone()) }
+            }
+        }
+        let allowed = non_ignored(ws.root, pa.dir.clone())?
+        let added: Vec<str> = []
+        for f in pa.files {
+            if old.contains(f.path.clone()) { continue }
+            if is_cache_path(f.path.clone()) { continue }
+            if !allowed.contains(f.path.clone()) { continue }
+            if excluded.contains(std.path.normalize(std.path.join(ws.root.clone(), f.path.clone()))) { continue }
+            if pa.name == systo.workspace.ROOT_NAME {
+                let in_pkg = false
+                for p in ws.packages {
+                    if f.path == p.dir || f.path.starts_with("${p.dir}/") { in_pkg = true; break }
+                }
+                if in_pkg { continue }
+            }
+            added.push(f.path.clone())
+        }
+        added.sort()
+        if !added.is_empty() { result.insert(pa.name.clone(), added) }
+    }
+    result
+}
+
 /// Loads the observed snapshots from `--before`/`--after`, `--observe A,B`, or a single report
 /// file with `before` and `after`.
 fn load_observation(opts: systo.cli.InitOptions) -> Option<(Snapshot, Snapshot)> needs { std.sys.Fs } fails { systo.Error } {
@@ -306,12 +364,87 @@ fn json_str_list(items: Vec<str>) -> str {
 /// Scripts that already run every package (or the whole repo) and would double-run if
 /// emitted as a root task too.
 pub fn is_recursive_script(script: str) -> bool {
-    let patterns: Vec<str> = ["turbo ", "systo ", "pnpm -r", "pnpm --recursive", "pnpm --filter", "yarn workspaces", "lerna ", "nx ", "bun --filter"]
-    for pat in patterns {
-        if script.contains(pat) { return true }
+    let toks = script_tokens(script)
+    if toks.is_empty() { return false }
+    let parts = std.text.split(toks[0].clone(), "/")
+    let prog = parts[parts.len() - 1u64].clone()
+    if prog == "pnpm" {
+        for t in toks {
+            if t == "-r" || t == "--recursive" || t.starts_with("--filter") || t == "-F" || (t.starts_with("-F") && t.len() > 2u64) { return true }
+        }
+        return false
     }
-    if script.contains("npm run") && (script.contains("--workspaces") || script.contains(" -ws") || script.contains(" --workspace")) { return true }
+    if prog == "npm" {
+        let has_run = false
+        for t in toks {
+            if t == "run" { has_run = true }
+        }
+        if !has_run { return false }
+        for t in toks {
+            if t == "--workspaces" || t == "-ws" || t == "--workspace" || t.starts_with("--workspace=") { return true }
+        }
+        return false
+    }
+    let rest = std.text.join(toks, " ")
+    let patterns: Vec<str> = ["turbo ", "systo ", "yarn workspaces", "lerna ", "nx ", "bun --filter"]
+    for pat in patterns {
+        if rest.starts_with(pat) { return true }
+    }
     false
+}
+
+/// Package filters of a pnpm recursive script (`--filter=X`, `--filter X`, `-F X`, `-FX`),
+/// in order. Passed through to systo/turbo unchanged: `./packages/**/*` selects the same
+/// packages in pnpm 11.7 and turbo/systo 2.11 (verified on react-router).
+pub fn script_filters(script: str) -> Vec<str> {
+    let toks = script_tokens(script)
+    let out: Vec<str> = []
+    if toks.is_empty() { return out }
+    let parts = std.text.split(toks[0].clone(), "/")
+    if parts[parts.len() - 1u64] != "pnpm" { return out }
+    let i: u64 = 0
+    while i < toks.len() {
+        let t = toks[i].clone()
+        if (t == "--filter" || t == "-F") && i + 1u64 < toks.len() {
+            out.push(toks[i + 1u64].clone())
+            i += 1u64
+        } else if t.starts_with("--filter=") {
+            out.push(t[9..t.len()].clone())
+        } else if t.starts_with("-F") && t.len() > 2u64 {
+            let rest = t[2..t.len()].clone()
+            if rest.starts_with("=") { out.push(rest[1..rest.len()].clone()) } else { out.push(rest) }
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Shell-ish tokens: whitespace split, quotes stripped.
+priv fn script_tokens(script: str) -> Vec<str> {
+    let b: [u8] = script
+    let n = script.len()
+    let out: Vec<str> = []
+    let cur: Vec<u8> = []
+    let quote: u8 = 0
+    let i: u64 = 0
+    while i < n {
+        let c = b[i]
+        if quote != 0 {
+            if c == quote { quote = 0 } else { cur.push(c) }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+            if cur.len() > 0 {
+                out.push(std.text.from_utf8_lossy(cur))
+                cur.clear()
+            }
+        } else {
+            cur.push(c)
+        }
+        i += 1
+    }
+    if cur.len() > 0 { out.push(std.text.from_utf8_lossy(cur)) }
+    out
 }
 
 /// The task names selected for `turbo.json`: the common scripts present in the root or any
@@ -358,13 +491,60 @@ priv fn task_fields(name: str, single_package: bool, has_both: bool, build_outpu
     lines
 }
 
+/// Whether an output glob list already covers `path` (top-level dir globs like `dist/**`).
+fn covered_by_outputs(globs: Vec<str>, path: str) -> bool {
+    let seg = first_segment(path.clone())
+    for g in globs {
+        if g.starts_with("!") { continue }
+        if g == path { return true }
+        if g == "$seg/**" || g == "$seg/**/*" || g == "$seg/" { return true }
+    }
+    false
+}
+
 fn task_entry(key: str, lines: Vec<str>) -> str {
     if lines.is_empty() { return "    \"$key\": {}" }
     let sep = if lines.len() > 1 { ",\n      " } else { "" }
     "    \"$key\": {\n      ${std.text.join(lines, sep)}\n    }"
 }
 
-pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: Option<Map<str, Vec<str>>>) -> str needs { std.sys.Stdio } fails { systo.Error } {
+fn json_has_key(path: str, key: str) -> bool needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _e => return false }
+    let v = std.json.Value.parse(text) catch { _e => return false }
+    v.get_view(key).is_some()
+}
+
+fn note_nested_runners(ws: systo.workspace.Workspace) needs { std.sys.Fs, std.sys.Stdio } fails { systo.Error } {
+    let wireit = json_has_key(std.path.join(ws.root.clone(), "package.json"), "wireit")
+    if !wireit {
+        for p in ws.packages {
+            if json_has_key(std.path.join(ws.root.clone(), std.path.join(p.dir.clone(), "package.json")), "wireit") { wireit = true }
+        }
+    }
+    if wireit {
+        std.sys.Stdio.eprintln("systo: note: packages use wireit; its own cache can skip work systo already decided to run — set WIREIT_CACHE=none for systo runs")
+    }
+    if exists(std.path.join(ws.root.clone(), "nx.json"))? {
+        std.sys.Stdio.eprintln("systo: note: this repo has nx.json; nx's own cache can skip work systo already decided to run")
+    }
+    let lerna = std.path.join(ws.root.clone(), "lerna.json")
+    if exists(lerna.clone())? {
+        let text = std.sys.Fs.read_text(lerna) ?? ""
+        if text.contains("\"useNx\"") {
+            std.sys.Stdio.eprintln("systo: note: this repo has lerna.json with useNx; nx's own cache can skip work systo already decided to run")
+        }
+    }
+    if exists(std.path.join(ws.root.clone(), "rush.json"))? {
+        std.sys.Stdio.eprintln("systo: note: this repo has rush.json; rush's own build cache can skip work systo already decided to run")
+    }
+    if exists(std.path.join(ws.root.clone(), ".moon"))? {
+        std.sys.Stdio.eprintln("systo: note: this repo has a moon workspace (.moon); moon's own cache can skip work systo already decided to run")
+    }
+}
+
+pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: Option<Map<str, Vec<str>>>, produced: Option<Map<str, Vec<str>>>) -> str needs { std.sys.Stdio, std.sys.Fs } fails { systo.Error } {
+    note_nested_runners(ws)?
+    let created: Map<str, Vec<str>> = match produced { std.Option.Some(m) => m, std.Option.None => Map.new() }
     let has_both = false
     if ws.root_package.scripts.contains("build") && ws.root_package.scripts.contains("test") { has_both = true }
     for p in ws.packages {
@@ -384,6 +564,12 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
             if !root_scripts.contains(name) { continue }
             let script = root_scripts.lookup(name.clone()) ?? ""
             if is_recursive_script(script.clone()) {
+                let filters = script_filters(script.clone())
+                if !filters.is_empty() {
+                    let fargs: Vec<str> = []
+                    for f in filters { fargs.push("--filter=$f") }
+                    std.sys.Stdio.eprintln("systo: note: your $name runs only ${std.text.join(filters, ", ")}; use `systo run $name ${std.text.join(fargs, " ")}`")
+                }
                 std.sys.Stdio.eprintln("systo: note: skipping root script `$name` ($script): recursive runner; it would double-run workspace packages")
             } else {
                 root_task_names.push(name.clone())
@@ -438,6 +624,17 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
                 per_pkg.insert(p.name.clone(), [])
             }
         }
+        // Build-created files that are not gitignored would stay in the task's inputs; make
+        // them outputs and exclude them from inputs so they are cached and restored.
+        for name in build_names {
+            let ex = created.get_cloned(name.clone()) ?? []
+            if ex.is_empty() { continue }
+            let cur = per_pkg.get_cloned(name.clone()) ?? []
+            for f in ex {
+                if !cur.contains(f.clone()) && !covered_by_outputs(cur.clone(), f.clone()) { cur.push(f.clone()) }
+            }
+            per_pkg.insert(name.clone(), cur)
+        }
         let (d, _) = split_outputs(per_pkg, build_names)
         default_outputs = d
     } else {
@@ -461,7 +658,7 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
         if observed is .Some(_) {
             for name in build_names {
                 let globs = per_pkg.get_cloned(name.clone()) ?? []
-                if set_key(globs.clone()) != default_key { overrides.push((name.clone(), globs)) }
+                if set_key(globs.clone()) != default_key || created.contains(name.clone()) { overrides.push((name.clone(), globs)) }
             }
         } else {
             for name in build_names {
@@ -493,7 +690,12 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
         } else {
             root_outputs = framework_outputs(framework_of(ws.root_package.clone()))
         }
+        let root_ex = created.get_cloned(systo.workspace.ROOT_NAME.clone()) ?? []
+        for f in root_ex {
+            if !root_outputs.contains(f.clone()) && !covered_by_outputs(root_outputs.clone(), f.clone()) { root_outputs.push(f.clone()) }
+        }
     }
+    let root_extra = created.get_cloned(systo.workspace.ROOT_NAME.clone()) ?? []
 
     let out = ""
     out.push("{\n")
@@ -513,10 +715,21 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
             o_lines.push("\"dependsOn\": [\"^build\"$root_build]")
         }
         o_lines.push("\"outputs\": ${json_str_list(o.1)}")
+        let ex = created.get_cloned(o.0.clone()) ?? []
+        if !ex.is_empty() {
+            let ins: Vec<str> = ["$$TURBO_DEFAULT$$"]
+            for f in ex { ins.push("!$f") }
+            o_lines.push("\"inputs\": ${json_str_list(ins)}")
+        }
         entries.push("    \"${o.0}#build\": {\n      ${std.text.join(o_lines, ",\n      ")}\n    }")
     }
     for name in root_task_names {
         let lines = task_fields(name.clone(), false, has_both, root_outputs.clone(), false)
+        if !root_extra.is_empty() && name == "build" {
+            let ins: Vec<str> = ["$$TURBO_DEFAULT$$"]
+            for f in root_extra { ins.push("!$f") }
+            lines.push("\"inputs\": ${json_str_list(ins)}")
+        }
         if root_first.contains(name.clone()) {
             // The root task orchestrates the package tasks, so it must not depend on them
             // (that would be a cycle with package `<task>` -> `//#<task>`).
@@ -605,17 +818,57 @@ pub fn run(opts: systo.cli.InitOptions, cwd: str) -> bool needs { std.sys.Fs, st
         fail systo.Error { message: "already configured: $root has a turbo.json, turbo.jsonc or systo.toml; remove it before running `systo init`" }
     }
     let ws = systo.workspace.load(root)?
+    if opts.print_scope {
+        note_nested_runners(ws)?
+        let out = "{\n  \"tasks\": {"
+        let rows: Vec<str> = []
+        for name in selected_task_names(ws, opts.extra_tasks.clone()) {
+            if ws.single_package || !ws.root_package.scripts.contains(name.clone()) { continue }
+            let script = ws.root_package.scripts.lookup(name.clone()) ?? ""
+            let filters = script_filters(script)
+            if filters.is_empty() { continue }
+            let count = match try systo.filter.select(ws, filters.clone()) {
+                .Ok(names) => names.len(),
+                .Err(_) => 0u64,
+            }
+            let fq: Vec<str> = []
+            for f in filters { fq.push(json_str(f.clone())) }
+            rows.push("    \"$name\": { \"filters\": [${std.text.join(fq, ", ")}], \"packages\": $count }")
+        }
+        if !rows.is_empty() { out.push("\n") }
+        out.push(std.text.join(rows, ",\n"))
+        if !rows.is_empty() { out.push("\n  ") }
+        out.push("}\n}\n")
+        std.sys.Stdio.write_out(out) catch {
+            std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot write to stdout: $kind" },
+        }
+        return true
+    }
     if opts.snapshot is .Some(out_path) {
         let snap = snapshot(ws)?
         write_text(out_path, encode_snapshot(snap))?
         return true
     }
     let observed: Option<Map<str, Vec<str>>> = .None
+    let produced: Option<Map<str, Vec<str>>> = .None
+    let snapshot_files: Vec<str> = []
+    if opts.before is .Some(b) { snapshot_files.push(if std.path.is_abs(b.clone()) { std.path.normalize(b.clone()) } else { std.path.normalize(std.path.join(cwd.clone(), b.clone())) }) }
+    if opts.after is .Some(a) { snapshot_files.push(if std.path.is_abs(a.clone()) { std.path.normalize(a.clone()) } else { std.path.normalize(std.path.join(cwd.clone(), a.clone())) }) }
+    if opts.observe is .Some(o) {
+        if o.contains(",") {
+            for part in std.text.split(o.clone(), ",") {
+                snapshot_files.push(if std.path.is_abs(part.clone()) { std.path.normalize(part.clone()) } else { std.path.normalize(std.path.join(cwd.clone(), part.clone())) })
+            }
+        } else {
+            snapshot_files.push(if std.path.is_abs(o.clone()) { std.path.normalize(o.clone()) } else { std.path.normalize(std.path.join(cwd.clone(), o.clone())) })
+        }
+    }
     let pair = load_observation(opts)?
     if pair is .Some(p) {
-        observed = .Some(diff_outputs(p.0, p.1))
+        observed = .Some(diff_outputs(p.0.clone(), p.1.clone()))
+        produced = .Some(diff_created(ws, p.0, p.1, snapshot_files)?)
     }
-    let json = generate(ws, opts.extra_tasks, observed)?
+    let json = generate(ws, opts.extra_tasks, observed, produced)?
     let _ = check_generated(ws, json.clone(), opts.extra_tasks.clone())?
     if opts.print {
         std.sys.Stdio.write_out(json) catch {

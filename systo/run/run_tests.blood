@@ -461,6 +461,29 @@ test "a second run is a cache hit: outputs restored, log replayed, script not ru
 }
 
 @timeout(ms: 120000)
+test "declared outputs that produced no files are not cached" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-noout")?
+        let root = t.path()
+        let r = try cache_repo(root)
+        let r2 = try put("$root/packages/lib/package.json", manifest("lib", "echo nothing", []))
+        let first = execute(["build"], root)
+        let err1 = stderr_text()
+        let base = stdout_text().len()
+        let second = execute(["build"], root)
+        let all = stdout_text()
+        let out2 = all[base..all.len()]
+        t.close()?
+        r?
+        r2?
+        assert first == 0 && second == 0
+        assert err1.contains("systo: lib#build declared outputs but produced none; not caching")
+        assert out2.contains("lib:build: cache miss, executing ")
+        assert !out2.contains("lib:build: cache hit")
+    }
+}
+
+@timeout(ms: 120000)
 test "zstd cache entries are transparent and cacheMaxSize prunes entries after storing" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("systo")?

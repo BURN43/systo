@@ -62,6 +62,58 @@ timed `pnpm run build` → `systo init --snapshot after.json` →
 - tasks in graph: 3: `//:build @vue/sfc-playground:build vite-debug:build `
 - cause: `vite-debug:build:   file://$TMPDIR/opencode/big2work/core/node_modules/.pnpm/@vitejs+plugin-vue@6.1.1_vite@8.4.4_vue@packages+vue/node_modules/@vitejs/plugin-vue/dist/index.mjs:3 vite-debug:build:   import { computed, shallowRef } from "vue"; vite-deb`
 
+## react-router (real build)
+
+Owner-consented install + build in a `cp -cR` copy of
+`~/Downloads/systo-testdata/big2/react-router` (original read-only, commit
+`be57755bccfb62233f3dbf456317a30ceadbe2b0`, pnpm@11.7.0, Node 26.7.0).
+Measured 2026-12-28 on an Apple M5, 16 GB RAM, macOS 27.0.1, all commands
+`nice -n 19`, run from the copy root. Same flow as the Compare app's measure
+worker: `systo init --snapshot before.json` → `pnpm run build` →
+`systo init --snapshot after.json` → `systo init --print --before before.json
+--after after.json > cfg.json` → `systo run build --config cfg.json --cache-dir C`.
+
+The first same-scope run let wireit's `.wireit` cache (filled by the baseline
+build) skip work in systo's cold run (2.43 s) — that was a false first-run
+win. Re-measured in fresh copies with `.wireit` dirs cleared and
+`WIREIT_CACHE=none` for every run:
+
+| check | result |
+|---|---|
+| (a) today, `WIREIT_CACHE=none pnpm run build`, `.wireit` cleared | **7.54 s** |
+| (b) systo cold, fresh systo cache, `.wireit` cleared, `WIREIT_CACHE=none` | **6.61 s** |
+| (c) app order today → systo, both `WIREIT_CACHE=none`, fresh copy | **7.84 s → 6.76 s** (1.16×) |
+| cached (c), hyperfine `-N --warmup 1 --runs 5`, `WIREIT_CACHE=none` | **23.3 ± 0.9 ms** (22.5 … 24.5), 10 hits, 0 misses |
+| delete all 10 declared `dist/` dirs (301 files), run again | exit 0, **301 files, SHA-256 identical** |
+| edit `packages/react-router-architect/index.ts`, run, revert | only `@react-router/architect#build` missed/rebuilt (leaf, no dependents) |
+| `ui/out/ui --measure-probe <copy>` | `repo_ok=true`, `baseline_cmd=pnpm run build`, `baseline_ok=true`, `exit=0` |
+
+So the honest first-run difference is small (~1.15×, systo runs up to 10 tasks
+concurrently while pnpm's default workspace concurrency is 4); the real win is
+the cached run (23 ms). The app passes `WIREIT_CACHE=none` to baseline, cold
+and cached runs when `init --print-scope` reports wireit, and shows "wireit
+cache off for a fair comparison". Without that proof, a cold run more than
+1.5× faster than today's build is shown only as a plain number with "may
+include work skipped by another cache".
+
+Scope is identical to today's build: `init` extracts the root script's filter
+`./packages/**/*` (`pnpm run --filter="./packages/**/*" build`) and prints
+`your build runs only ./packages/**/*; use \`systo run build --filter=./packages/**/*\``;
+`systo init --print-scope` reports `{"tasks":{"build":{"filters":["./packages/**/*"],"packages":10}}}`.
+The selects were checked against `pnpm ls -r --filter="./packages/**/*" --depth -1 --json`,
+turbo 2.11.17 and systo: the same 10 packages. `init` also skips the root
+`build`/`typecheck` scripts as recursive runners, notes `packages use wireit`
+and emits `build`/`test`/`lint`/`typecheck`/`dev`/`start` plus `//#test`/`//#lint`.
+The app passes the same filter to both systo runs and shows "same packages as
+your build (10)".
+
+Turbo parity for build-created files: on a fixture where `a#build` writes
+`x.tsbuildinfo` (not gitignored) and `dist/out.txt`, `systo init` emits
+`"outputs": ["dist/**", "x.tsbuildinfo"], "inputs": ["$TURBO_DEFAULT$", "!x.tsbuildinfo"]`.
+Pinned turbo 2.11.17 (`systo/parity/node_modules/.bin/turbo run build --dry=json`)
+exits 0 with 2 inputs, neither `x.tsbuildinfo` nor `dist/out.txt`; systo's dry
+run selects the same 2 inputs.
+
 ## Minimal repros
 
 ### turbo vs systo: pnpm `workspace:@scope/name@version` dependency (prisma)

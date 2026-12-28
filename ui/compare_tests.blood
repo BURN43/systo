@@ -861,6 +861,62 @@ test "non-Turborepo folder is rejected with a human sentence and opens no repo" 
     }
 }
 
+test "inspect_repo reads turbo.jsonc with comments and trailing commas" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-jsonc-inspect")?
+        let repo = std.path.join(t.path(), "acme")
+        let _ = try {
+            std.sys.Fs.make_dir_all(std.path.join(std.path.join(repo.clone(), "apps"), "web"))?
+            let jsonc = "{\n  // comment\n  \"tasks\": { \"build\": { \"dependsOn\": [\"^build\",], }, \"lint\": { \"outputs\": [], }, /* block */ \"test\": {}, },\n}\n"
+            let pkg = "{\"name\":\"acme\",\"workspaces\":[\"apps/*\"]}"
+            let web = "{\"name\":\"web\"}"
+            let _ = std.sys.Fs.write_atomic(std.path.join(repo.clone(), "turbo.jsonc"), jsonc)?
+            let _ = std.sys.Fs.write_atomic(std.path.join(repo.clone(), "package.json"), pkg)?
+            let _ = std.sys.Fs.write_atomic(std.path.join(std.path.join(std.path.join(repo.clone(), "apps"), "web"), "package.json"), web)?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        let info = inspect_repo(repo.clone())
+        assert info.ok && !info.no_runner
+        assert info.tasks.len() == 3u64
+        assert info.tasks[0] == "build" && info.tasks[1] == "lint" && info.tasks[2] == "test"
+        assert info.error.is_empty()
+        t.close()?
+    }
+}
+
+test "inspect_repo refuses both turbo.json and turbo.jsonc" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-jsonc-both")?
+        let repo = t.path()
+        let _ = try {
+            let _ = std.sys.Fs.write_atomic(std.path.join(repo, "turbo.json"), "{\"tasks\":{\"build\":{}}}")?
+            let _ = std.sys.Fs.write_atomic(std.path.join(repo, "turbo.jsonc"), "{\"tasks\":{\"build\":{}}}")?
+            let _ = std.sys.Fs.write_atomic(std.path.join(repo, "package.json"), "{\"name\":\"acme\",\"workspaces\":[\"packages/*\"]}")?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        let info = inspect_repo(repo.clone())
+        assert !info.ok
+        assert info.error.contains("Found both turbo.json and turbo.jsonc")
+        t.close()?
+    }
+}
+
+test "saving the suggested config refuses when turbo.jsonc exists" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-savecfg-jsonc")?
+        let dir = t.path()
+        let _ = try { let _ = std.sys.Fs.write_atomic(std.path.join(dir.clone(), "turbo.jsonc"), "{\"tasks\":{}}")?; true } catch { std.sys.IoError { .. } => false }
+        let state = initial_state()
+        state.compare = demo_compare("measure-result")
+        state.compare.repo = dir.clone()
+        let _ = apply_compare(mut state, .SaveConfigRequest)
+        assert !state.compare.save_confirm
+        assert state.compare.note.contains("already exists")
+        assert !cmp_path_exists(std.path.join(dir.clone(), "turbo.json"))
+        t.close()?
+    }
+}
+
 test "blood-theme palette meets Blood's contrast limits" {
     assert ui.tokens.contrast_ratio(HEX_TEXT_PRIMARY, HEX_RAISED) >= 7.0
     assert ui.tokens.contrast_ratio(HEX_TEXT_PRIMARY, HEX_GROUND) >= 7.0
@@ -1233,7 +1289,7 @@ test "measure state machine records steps, failure and stop" {
     let _ = apply_compare(mut state, .MeasureDone {
         baseline: empty.clone(), cold: empty.clone(), warm: empty.clone(),
         config_json: "", config_path: "", failed_stage: "baseline", stopped: false,
-        dry_json: "", dry_json_after: "", cache_hits: 0u64, cache_total: 0u64, outputs_missing: false, work_dir: "",
+        dry_json: "", dry_json_after: "", cache_hits: 0u64, cache_total: 0u64, outputs_missing: false, scope_packages: 0u64, nested_cache_off: false, work_dir: "",
     })
     assert state.compare.busy.is_empty() && state.compare.measure_failed
     match state.compare.measure_result {
@@ -1245,7 +1301,7 @@ test "measure state machine records steps, failure and stop" {
     let _ = apply_compare(mut state2, .MeasureDone {
         baseline: empty.clone(), cold: empty.clone(), warm: empty.clone(),
         config_json: "", config_path: "", failed_stage: "", stopped: true,
-        dry_json: "", dry_json_after: "", cache_hits: 0u64, cache_total: 0u64, outputs_missing: false, work_dir: "",
+        dry_json: "", dry_json_after: "", cache_hits: 0u64, cache_total: 0u64, outputs_missing: false, scope_packages: 0u64, nested_cache_off: false, work_dir: "",
     })
     assert state2.compare.busy.is_empty() && !state2.compare.measure_failed
     assert state2.compare.measure_result is .None
@@ -1257,6 +1313,40 @@ test "measure state machine records steps, failure and stop" {
     let _ = apply_compare(mut state3, .MeasureAgain)
     assert state3.compare.measure_consent_open
     }
+}
+
+test "parse_scope_filters reads the task's filters from --print-scope JSON" {
+    let text = "{\n  \"tasks\": {\n    \"build\": { \"filters\": [\"./packages/**/*\"], \"packages\": 10 }\n  }\n}\n"
+    let f = parse_scope_filters(text, "build")
+    assert f.len() == 1u64 && f[0] == "./packages/**/*"
+    assert parse_scope_filters(text, "lint").is_empty()
+    assert parse_scope_filters("not json", "build").is_empty()
+    assert parse_scope_filters("", "build").is_empty()
+}
+
+test "measure-public demo shows react-router with the real measured numbers" {
+    let c = demo_compare("measure-public")
+    assert c.repo_name == "react-router"
+    assert c.no_runner
+    assert c.repo_info.contains("31 packages")
+    match c.measure_result {
+        .Some(m) => {
+            assert m.ok
+            assert m.baseline.ms == 7840u64 && m.cold.ms == 6760u64 && m.warm.ms == 23u64
+            assert m.tasks == 10u64 && m.cache_hits == 10u64 && m.cache_total == 10u64
+            assert m.scope_packages == 10u64 && m.nested_cache_off
+        },
+        .None => assert false,
+    }
+}
+
+test "a cold run over 1.5x faster is only believed when no nested cache was left on" {
+    assert measure_unproven_fast(1000u64, 500u64, false)
+    assert !measure_unproven_fast(1000u64, 500u64, true)
+    assert !measure_unproven_fast(1000u64, 700u64, false)
+    assert !measure_unproven_fast(1000u64, 1000u64, false)
+    assert !measure_unproven_fast(0u64, 100u64, false)
+    assert !measure_unproven_fast(1000u64, 0u64, false)
 }
 
 test "measure wording is honest about speed and cache" {
@@ -1305,9 +1395,9 @@ test "fake systo CLI drives the measure job end to end without touching repo con
         let repo = std.path.join(dir, "repo")
         let work = std.path.join(dir, "work")
         let _ = try { let _ = std.sys.Fs.make_dir_all(repo.clone())?; true } catch { std.sys.IoError { .. } => false }
-        let systo = write_test_script(dir.clone(), "fake-systo", "#!/bin/sh\nif [ \"$$1\" = \"init\" ] && [ \"$$2\" = \"--snapshot\" ]; then\n  printf '{}\\n' > \"$$3\"\n  exit 0\nfi\nif [ \"$$1\" = \"init\" ] && [ \"$$2\" = \"--print\" ]; then\n  printf '%s\\n' '{\"tasks\":{\"build\":{\"outputs\":[\"dist/**\"]}}}'\n  exit 0\nfi\nif [ \"$$1\" = \"run\" ]; then\n  shift\n  dry=0\n  cfg=\"\"\n  cache=\"\"\n  while [ \"$$#\" -gt 0 ]; do\n    case \"$$1\" in\n      --dry=json) dry=1; shift ;;\n      --config) cfg=\"$$2\"; shift 2 ;;\n      --cache-dir) cache=\"$$2\"; shift 2 ;;\n      *) shift ;;\n    esac\n  done\n  if [ ! -f \"$$cfg\" ]; then echo \"missing config\" >&2; exit 2; fi\n  if [ \"$$dry\" = \"1\" ]; then\n    printf '%s\\n' '{\"tasks\":[{\"taskId\":\"build\",\"cache\":{\"status\":\"HIT\"}}]}'\n    exit 0\n  fi\n  mkdir -p \"$$cache\"\n  echo \"run\" >> \"$$cache/runs.log\"\n  exit 0\nfi\necho \"bad args\" >&2\nexit 3\n")
+        let systo = write_test_script(dir.clone(), "fake-systo", "#!/bin/sh\nif [ \"$$1\" = \"init\" ] && [ \"$$2\" = \"--snapshot\" ]; then\n  printf '{}\\n' > \"$$3\"\n  exit 0\nfi\nif [ \"$$1\" = \"init\" ] && [ \"$$2\" = \"--print\" ]; then\n  printf '%s\\n' '{\"tasks\":{\"build\":{\"outputs\":[\"dist/**\"]}}}'\n  exit 0\nfi\nif [ \"$$1\" = \"init\" ] && [ \"$$2\" = \"--print-scope\" ]; then\n  printf '%s\\n' '{\"tasks\":{\"build\":{\"filters\":[\"./packages/*\"],\"packages\":1}}}'\n  echo 'systo: note: packages use wireit; set WIREIT_CACHE=none' >&2\n  exit 0\nfi\nif [ \"$$1\" = \"run\" ]; then\n  shift\n  echo \"$$@\" >> \"${work}/args.log\"\n  dry=0\n  cfg=\"\"\n  cache=\"\"\n  while [ \"$$#\" -gt 0 ]; do\n    case \"$$1\" in\n      --dry=json) dry=1; shift ;;\n      --config) cfg=\"$$2\"; shift 2 ;;\n      --cache-dir) cache=\"$$2\"; shift 2 ;;\n      *) shift ;;\n    esac\n  done\n  if [ ! -f \"$$cfg\" ]; then echo \"missing config\" >&2; exit 2; fi\n  if [ \"$$dry\" = \"1\" ]; then\n    printf '%s\\n' '{\"tasks\":[{\"taskId\":\"build\",\"cache\":{\"status\":\"HIT\"}}]}'\n    exit 0\n  fi\n  mkdir -p \"$$cache\"\n  echo \"run\" >> \"$$cache/runs.log\"\n  exit 0\nfi\necho \"bad args\" >&2\nexit 3\n")
         assert !systo.is_empty()
-        let baseline = write_test_script(dir.clone(), "fake-build", "#!/bin/sh\nmkdir -p dist\necho built > dist/out.txt\nexit 0\n")
+        let baseline = write_test_script(dir.clone(), "fake-build", "#!/bin/sh\nprintf '%s' \"$$WIREIT_CACHE\" > \"${work}/baseline-wireit.txt\"\nmkdir -p dist\necho built > dist/out.txt\nexit 0\n")
         assert !baseline.is_empty()
         let jobs = std.sync.Channel.new<CompareJob>(4u64)
         let jsink = jobs.sink()
@@ -1325,9 +1415,11 @@ test "fake systo CLI drives the measure job end to end without touching repo con
             while !got && std.perf.now_ns() < deadline {
                 match inbox.recv_timeout(100_000_000u64) {
                     .Ok(msg) => match msg {
-                        .MeasureDone { baseline, cold, warm, config_json, config_path, failed_stage, stopped } => {
+                        .MeasureDone { baseline, cold, warm, config_json, config_path, failed_stage, stopped, scope_packages, nested_cache_off } => {
                             assert stopped == false && failed_stage.is_empty()
                             assert baseline.ok && cold.ok && warm.ok
+                            assert scope_packages == 1u64
+                            assert nested_cache_off
                             assert config_json.contains("dist/**")
                             assert config_path == want_cfg
                             let ctext: str = try { std.sys.Fs.read_text(config_path)? } catch { std.sys.IoError { .. } => "missing", std.Malformed { .. } => "missing" }
@@ -1346,6 +1438,14 @@ test "fake systo CLI drives the measure job end to end without touching repo con
             let _ = std.tasks.Task.join(move w)
         }
         assert got
+        let baseline_env: str = try { std.sys.Fs.read_text(std.path.join(work.clone(), "baseline-wireit.txt"))? } catch { std.sys.IoError { .. } => "missing", std.Malformed { .. } => "missing" }
+        assert baseline_env == "none"
+        let args_log: str = try { std.sys.Fs.read_text(std.path.join(work.clone(), "args.log"))? } catch { std.sys.IoError { .. } => "missing", std.Malformed { .. } => "missing" }
+        let run_lines = args_log.lines()
+        assert run_lines.len() == 4u64
+        for line in run_lines {
+            assert line.contains("--filter=./packages/*")
+        }
         assert !cmp_path_exists(std.path.join(repo.clone(), "turbo.json"))
         assert cmp_path_exists(std.path.join(repo.clone(), "dist/out.txt"))
         std.sync.Sink.release(move jsink)
@@ -1571,7 +1671,7 @@ test "measure result shows task count, partial cache wording, and blocks saving 
             config_json: "{\"tasks\":{\"build\":{\"outputs\":[\"dist/**\"]}}}",
             config_path: "/tmp/turbo.json", failed_stage: "", stopped: false,
             dry_json: dry.clone(), dry_json_after: dry, cache_hits: 2u64, cache_total: 3u64,
-            outputs_missing: false, work_dir: "/tmp/measure",
+            outputs_missing: false, scope_packages: 0u64, nested_cache_off: false, work_dir: "/tmp/measure",
         })
         match state.compare.measure_result {
             .Some(m) => {
@@ -1599,7 +1699,7 @@ test "measure result shows task count, partial cache wording, and blocks saving 
             config_json: "{\"tasks\":{\"build\":{\"dependsOn\":[\"^build\"]}}}",
             config_path: "/tmp/turbo.json", failed_stage: "", stopped: false,
             dry_json: "{\"tasks\":[{\"taskId\":\"a\"}]}", dry_json_after: "", cache_hits: 1u64, cache_total: 1u64,
-            outputs_missing: true, work_dir: "/tmp/measure",
+            outputs_missing: true, scope_packages: 0u64, nested_cache_off: false, work_dir: "/tmp/measure",
         })
         let _ = apply_compare(mut state2, .SaveConfigRequest)
         assert !state2.compare.save_confirm && state2.compare.note.contains("not reliable")

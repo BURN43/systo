@@ -220,6 +220,18 @@ fn demo_no_runner() -> CompareState {
     c
 }
 
+fn demo_public_no_runner() -> CompareState {
+    let c = demo_no_runner()
+    c.path = "/Users/alex/code/react-router"
+    c.repo = c.path.clone()
+    c.repo_name = "react-router"
+    c.repo_info = "pnpm workspace · 31 packages · no task runner"
+    c.repo_packages = 31u64
+    c.tasks = ["build", "test", "lint", "typecheck", "dev", "start"]
+    c.baseline_cmd = "pnpm run build"
+    c
+}
+
 fn demo_measure_view(ok: bool, move stage: str) -> MeasureView {
     MeasureView {
         ok,
@@ -236,6 +248,8 @@ fn demo_measure_view(ok: bool, move stage: str) -> MeasureView {
         cache_hits: if ok { 8u64 } else { 0u64 },
         cache_total: if ok { 8u64 } else { 0u64 },
         outputs_missing: false,
+        scope_packages: 0u64,
+        nested_cache_off: false,
         work_dir: "/tmp/systo-measure",
     }
 }
@@ -287,7 +301,7 @@ fn demo_single_view() -> MeasureView {
         warm: ToolRun { ok: true, exit_code: 0, ms: 2100u64, out: "Cached: yes\nTime: 2.1s\n", err: "" },
         config_json: demo_turbo_config(), config_path: "/tmp/systo-measure/turbo.json",
         tasks: 6u64, dry_json: "", dry_json_after: "", cache_hits: 6u64, cache_total: 6u64,
-        outputs_missing: false, work_dir: "/tmp/systo-measure",
+        outputs_missing: false, scope_packages: 0u64, nested_cache_off: false, work_dir: "/tmp/systo-measure",
     }
 }
 
@@ -365,6 +379,35 @@ pub fn demo_compare(name: str) -> CompareState {
             c.busy = "measure"
             c.measure_steps = 4u8
             c.measure_base_ms = 220000u64
+            c
+        },
+        "repo-public" => demo_public_no_runner(),
+        "measuring-public" => {
+            let c = demo_public_no_runner()
+            c.busy = "measure"
+            c.measure_steps = 4u8
+            c.measure_base_ms = 7840u64
+            c
+        },
+        "measure-public" => {
+            // Real react-router build measurement (2026-12-28, Apple M5), same scope as today's
+            // root build (10 packages), WIREIT_CACHE=none for all runs: pnpm run build 7.84 s,
+            // systo cold 6.76 s, systo cached 0.0233 s (hyperfine mean of 5); 10 tasks, 10 hits.
+            let c = demo_public_no_runner()
+            c.measure_steps = 6u8
+            c.measure_base_ms = 7840u64
+            c.measure_cold_ms = 6760u64
+            c.measure_warm_ms = 23u64
+            let view = demo_measure_view(true, "")
+            view.baseline = ToolRun { ok: true, exit_code: 0, ms: 7840u64, out: "pnpm run build\nScope: 10 of 31 workspace projects\nDone in 7.8s\n", err: "" }
+            view.cold = ToolRun { ok: true, exit_code: 0, ms: 6760u64, out: "10 tasks built\nTime: 6.8s\n", err: "" }
+            view.warm = ToolRun { ok: true, exit_code: 0, ms: 23u64, out: "Cached: 10 of 10 tasks\nTime: 23 ms\n", err: "" }
+            view.tasks = 10u64
+            view.cache_hits = 10u64
+            view.cache_total = 10u64
+            view.scope_packages = 10u64
+            view.nested_cache_off = true
+            c.measure_result = .Some(view)
             c
         },
         "measure-result" => {

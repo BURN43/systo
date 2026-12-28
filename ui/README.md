@@ -74,8 +74,8 @@ next start only if it still exists; a stale path is ignored. Opening a repo neve
 
 ### Repos without a task runner
 
-When the chosen folder is a JS workspace (pnpm/npm/yarn/bun) without `turbo.json`
-or `systo.toml`, the screen shows the repo header, "No task runner found. systo can
+When the chosen folder is a JS workspace (pnpm/npm/yarn/bun) without `turbo.json`,
+`turbo.jsonc` or `systo.toml`, the screen shows the repo header, "No task runner found. systo can
 set one up for this repo.", the detected baseline build command (root package.json
 script, else `<pm> -r run <task>` for pnpm/yarn/bun or `npm run <task> --workspaces
 --if-present`), and **Measure**. Missing `node_modules` shows "Install dependencies
@@ -84,7 +84,13 @@ consent panel listing the three runs (today’s build, systo first run, systo ca
 run) with build outputs written in the repo like any normal build and config/cache
 in a temp folder. After consent the worker runs: snapshot before → today’s build →
 snapshot after → `systo init --print --before --after` → temp config →
-`systo run <task> --config <temp> --cache-dir <temp>` cold and then warm. A failed
+`systo run <task> --config <temp> --cache-dir <temp>` cold and then warm. If the
+root script is a filtered recursive run, `systo init --print-scope` supplies its
+filters, both systo runs use them, and the result says "same packages as your
+build (N)". With wireit, baseline and systo runs use `WIREIT_CACHE=none` and the
+result says "wireit cache off for a fair comparison"; without that proof a cold
+run over 1.5× faster than today's build is labelled "may include work skipped
+by another cache". A failed
 baseline stops the sequence and shows the error plus Details. Stop aborts the
 process group. The result shows today/systo/cached times, three bars, an honest
 verdict and **Save config** (writes `turbo.json` only after a confirm sheet, never
@@ -98,7 +104,8 @@ overwrites), **Copy config**, **Details** and **Measure again**.
 
 `<state>` is one of `empty`, `repo`, `turbo-missing`, `running`, `result-faster`,
 `result-public`, `result-slower`, `mismatch`, `error`, `no-runner`, `no-deps`, `measuring`,
-`measure-result`, `measure-failed`, `save-config-confirm`; seeded data only, no binary
+`measure-result`, `measure-failed`, `save-config-confirm`, `repo-public`, `measuring-public`,
+`measure-public` (react-router real build numbers); seeded data only, no binary
 lookup and no process. `result-faster-mid`, `result-details`, `consent`,
 `measure-consent` and `measure-details` are extra screenshot states.
 
@@ -159,8 +166,8 @@ falling back to `/tmp` on unix or `.` on Windows).
 
 ### What Compare runs (audit)
 
-- **Open folder** and the last-path reopen only read `turbo.json`, `package.json` and
-  `pnpm-workspace.yaml`; no process is started.
+- **Open folder** and the last-path reopen only read `turbo.json`/`turbo.jsonc` (both present is
+  an error, as in Turborepo), `package.json` and `pnpm-workspace.yaml`; no process is started.
 - **Clone** runs `git clone --depth 1 --no-recurse-submodules` with
   `-c core.hooksPath=/dev/null -c protocol.file.allow=never -c core.fsmonitor=false
   -c filter.lfs.process= -c filter.lfs.smudge= -c filter.lfs.clean=

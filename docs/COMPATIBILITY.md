@@ -151,6 +151,10 @@ as "already configured". Scenario `jsonc-config`.
    changed, the cache entry is not stored (`#14835`, `#10111`).
 6. **Restore writes through a temp file and atomic rename**, so a killed
    restore never leaves a partial output (`#14837`).
+7. **A task with non-empty declared `outputs` that produces no matching files
+   is not cached.** systo prints `systo: <task> declared outputs but produced
+   none; not caching` and stores no entry. Turborepo 2.11.17 stores an empty
+   entry with a warning, so later cache hits restore nothing.
 
 ## Known differences from Turborepo
 

@@ -132,6 +132,27 @@ fn parse_dry_inner(text: str) -> Option<DrySummary> fails { std.json.Bad } {
     .Some(DrySummary { ok: true, error: "", version, packages, tasks })
 }
 
+/// Package filters for `task` from `systo init --print-scope` JSON, or empty when absent.
+pub fn parse_scope_filters(text: str, task: str) -> Vec<str> {
+    let empty: Option<Vec<str>> = Option.Some(Vec.new<str>())
+    let r: Option<Vec<str>> = try {
+        let c = std.json.Cursor.new(text)
+        match c.get_field("tasks")? {
+            .Some(tasks) => match tasks.get_field(task)? {
+                .Some(entry) => match entry.get_field("filters")? {
+                    .Some(v) => if v.kind()? is .Array { Option.Some(read_str_array(v)?) } else { empty },
+                    .None => empty,
+                },
+                .None => empty,
+            },
+            .None => empty,
+        }
+    } catch {
+        std.json.Bad { .. } => Option.None,
+    }
+    r ?? Vec.new<str>()
+}
+
 /// Parses `--dry=json` output from turbo or systo. Errors never trap; they land in `.error`.
 pub fn parse_dry(text: str) -> DrySummary {
     if text.trim().is_empty() { return empty_summary("No dry-run output was produced.") }
