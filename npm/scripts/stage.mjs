@@ -24,6 +24,8 @@ export const PLATFORMS = {
 
 const here = dirname(fileURLToPath(import.meta.url));
 const template = resolve(here, "..", "clot-run");
+const legal = ["LICENSE", "THIRD-PARTY-NOTICES.md"].map((f) => [f, resolve(here, "..", "..", f)]);
+const copyLegal = (dir) => { for (const [f, src] of legal) cpSync(src, join(dir, f)); };
 
 function die(msg) {
   process.stderr.write(`stage: error: ${msg}\n`);
@@ -84,15 +86,17 @@ for (const [target, { os, cpu }] of Object.entries(PLATFORMS)) {
     ...shared,
     os: [os],
     cpu: [cpu],
-    files: ["bin/clot"],
+    files: ["bin/clot", "LICENSE", "THIRD-PARTY-NOTICES.md"],
     preferUnplugged: true,
   };
   writeFileSync(join(dir, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
+  copyLegal(dir);
   writeFileSync(join(dir, "README.md"), `# ${name}\n\nThe \`clot\` binary for ${os} ${cpu}. Install [clot-run](https://www.npmjs.com/package/clot-run) instead; it picks this package for you.\n`);
 }
 
 const mainDir = join(out, "clot-run");
 cpSync(template, mainDir, { recursive: true });
+copyLegal(mainDir);
 writeFileSync(
   join(mainDir, "package.json"),
   JSON.stringify({ ...base, version, optionalDependencies }, null, 2) + "\n",
