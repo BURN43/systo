@@ -38,21 +38,98 @@ uploads everything as workflow artifacts (`release`, `npm-stage`,
    `SHA256SUMS`, then `npm publish --provenance` for the three platform
    packages and then `clot-run`.
 
-## Before the first real release
+## Homebrew formula and tap
 
-- `CLOT_ENTRY` at the top of `release.yml` is the `blood build` entry,
-  `clot.main` (the `entry` in `clot/package.blood`). Change it there if the
-  entry moves. `CLOT_SMOKE_ARGS` is `--version` (prints `0.1.0` today).
-- [ ] Run a dry run on `main` (Actions → release → Run workflow) and look at
-      the three `build` logs: static check, `file` output, sizes.
-- [ ] Create the `release` environment (Settings → Environments) with the
-      maintainer as required reviewer, limited to `v*` tags.
-- [ ] Add the `NPM_TOKEN` secret to that environment (an npm automation
-      token allowed to publish `clot-run` and `clot-run-*`).
-- [ ] Reserve the npm names `clot-run`, `clot-run-darwin-arm64`,
-      `clot-run-linux-x64`, `clot-run-linux-arm64` (free on 2026-12-28).
+The formula template is `packaging/homebrew/clot.rb.tmpl`. After the GitHub
+release exists, render it with the real sha256 values from the release's
+`SHA256SUMS`:
 
-Then: `git tag vX.Y.Z && git push origin vX.Y.Z`, approve the run.
+```sh
+sh packaging/homebrew/render.sh vX.Y.Z > Formula/clot.rb
+# or from local assets: sh packaging/homebrew/render.sh X.Y.Z file:///path/to/release
+```
+
+`render.sh` takes the version (with or without `v`) and an optional base URL
+(default `https://github.com/BURN43/clot/releases/download/vX.Y.Z`), checks
+that all three binaries have a sha256 in `SHA256SUMS`, and fills in the
+version, URL and checksums. `sh packaging/homebrew/test.sh` tests it against
+a fake local release.
+
+Users install with:
+
+```sh
+brew tap BURN43/tap
+brew install clot
+```
+
+That needs a tap repository named `BURN43/homebrew-tap` with the rendered
+file at `Formula/clot.rb`. **The tap repo does not exist yet**; creating it
+and pushing the formula are the owner's steps. After the first push:
+
+```sh
+brew update
+brew audit --strict --online BURN43/tap/clot   # optional, needs network
+brew install BURN43/tap/clot
+```
+
+## Building a release locally
+
+`scripts/release-local.sh` builds the binary for the current platform with
+the same flags as `release.yml` (macOS: `MACOSX_DEPLOYMENT_TARGET=14.4` and
+ad hoc codesign as `dev.clot.clot`; Linux: `BLOOD_CPU=generic` and the musl
+target, checked to be static), smoke-tests it and writes
+`dist/clot-<target>` plus `dist/SHA256SUMS`. It needs the pinned Blood
+toolchain (`~/.blood/bin/blood` works). To stage npm packages locally from
+that (one platform):
+
+```sh
+node npm/scripts/stage.mjs --version X.Y.Z --dist dist --out npm-stage --allow-missing
+```
+
+`sh npm/test/e2e.sh dist/clot-<target> --version` then packs, installs
+offline and runs `npx clot`.
+
+## Pre-release checklist
+
+Owner approval is required for every step marked **(owner)**; none of them
+can be done by an agent without an explicit go-ahead. GitHub Actions are
+currently disabled on the private repository, and npm provenance only works
+for public repositories, so the repository has to be public first.
+
+- [ ] **(owner)** Make `BURN43/clot` public and enable Actions
+      (Settings → Actions → General).
+- [ ] **(owner)** Create the `release` environment (Settings →
+      Environments) with the maintainer as required reviewer, limited to
+      `v*` tags.
+- [ ] **(owner)** Add the `NPM_TOKEN` secret to that environment (an npm
+      automation token allowed to publish `clot-run` and `clot-run-*`).
+- [ ] **(owner)** Reserve the npm names `clot-run`,
+      `clot-run-darwin-arm64`, `clot-run-linux-x64`,
+      `clot-run-linux-arm64` (free on 2026-12-28).
+- [ ] Locally: `sh scripts/release-local.sh`, `sh test/install.test.sh`,
+      `sh packaging/homebrew/test.sh`, `node --test 'npm/test/*.test.mjs'`,
+      `sh npm/test/e2e.sh dist/clot-<target> --version` and
+      `sh scripts/check-local.sh --quick` (or the full check).
+- [ ] Confirm the binary version (`clot --version`) matches the tag
+      (`0.1.0` today, so `v0.1.0`).
+- [ ] Run a dry run on the release branch (Actions → release → Run
+      workflow, `dry-run` ticked) and check the three `build` logs
+      (static check, `file` output, sizes) and the `verify` jobs.
+- [ ] **(owner)** Push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`
+      (or run the workflow on the tag with `dry-run` unticked).
+- [ ] **(owner)** Approve the `release` environment deployment (this is the
+      publish gate).
+- [ ] After publish: check the GitHub release has 3 binaries +
+      `SHA256SUMS`, the four npm packages are on npm, and
+      `curl -fsSL https://raw.githubusercontent.com/BURN43/clot/main/install.sh | sh`
+      plus `npm install -D clot-run` work on a clean machine.
+- [ ] **(owner)** Create `BURN43/homebrew-tap`, add the rendered
+      `Formula/clot.rb` (`sh packaging/homebrew/render.sh vX.Y.Z > Formula/clot.rb`),
+      push, and check `brew install BURN43/tap/clot`.
+
+`CLOT_ENTRY` at the top of `release.yml` is the `blood build` entry,
+`clot.main` (the `entry` in `clot/package.blood`). Change it there if the
+entry moves. `CLOT_SMOKE_ARGS` is `--version` (prints `0.1.0` today).
 
 ## What Blood 0.0.25 can build
 

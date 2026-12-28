@@ -25,6 +25,18 @@ The package is `clot-run`; the command is `clot`. It needs no install
 scripts and no network access beyond the registry. See
 [npm/clot-run/README.md](../npm/clot-run/README.md).
 
+## Homebrew (macOS and Linux)
+
+```sh
+brew tap BURN43/tap
+brew install clot
+```
+
+The formula lives in the tag repository `BURN43/homebrew-tap` (not created
+yet). It is generated from the release's `SHA256SUMS`; Homebrew accepts
+`clot-macos-arm64`, `clot-linux-x64` and `clot-linux-arm64` and runs on
+macOS arm64 and Linux. Intel Macs have no prebuilt binary.
+
 ## install.sh
 
 ```sh
