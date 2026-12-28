@@ -735,6 +735,24 @@ priv fn dep_source(block: str) -> str {
     }
 }
 
+/// The `path` inside a `.Path { path: "..." }` source of a `Dep` block.
+priv fn dep_path(block: str) -> Option<str> {
+    let .Some(at) = field_colon(block, "source") else { return .None }
+    let b: [u8] = block
+    let n = b.len()
+    let i: u64 = at
+    while i < n && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r') { i += 1 }
+    if i >= n || b[i] != '.' { return .None }
+    i += 1
+    let start = i
+    while i < n && is_ident_byte(b[i]) { i += 1 }
+    if block[start..i].clone() != "Path" { return .None }
+    while i < n && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r') { i += 1 }
+    if i >= n || b[i] != '{' { return .None }
+    let .Some((body, _)) = brace_body(block, i) else { return .None }
+    string_field(body, "path")
+}
+
 /// All `Dep { ... }` entries inside a deps array body.
 priv fn deps_in(body: str) -> Vec<BloodDep> {
     let out: Vec<BloodDep> = []
@@ -775,7 +793,7 @@ priv fn deps_in(body: str) -> Vec<BloodDep> {
                         if string_field(block, "name") is .Some(name) {
                             let source = dep_source(block)
                             if source == "path" {
-                                if string_field(block, "path") is .Some(path) {
+                                if dep_path(block) is .Some(path) {
                                     out.push(BloodDep { name, path: .Some(path) })
                                 }
                             } else if source == "workspace" {
