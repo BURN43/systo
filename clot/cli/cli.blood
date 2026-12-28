@@ -16,6 +16,8 @@ pub struct RunOptions {
     pub cache_dir: Option<str>,
     /// `--continue`: keep going after a failure
     pub continue_on_error: bool,
+    /// `--concurrency`: most tasks running at once
+    pub concurrency: u64,
 }
 
 @derive(std.Eq, std.Show)
@@ -38,6 +40,7 @@ Options:
   --summarize          write a JSON run summary to .clot/runs/
   --dry=json           print the tasks that would run as JSON; run nothing
   --continue           keep running after a task fails
+  --concurrency=<n>    run at most n tasks at once (default 10)
   --cache-dir=<dir>    cache directory (accepted; there is no cache yet)
   -h, --help           show this help
   --version            show the version
@@ -45,7 +48,7 @@ Options:
 
 /// Turborepo flags clot knows but does not implement yet: refused by name, never ignored.
 priv fn not_yet(flag: str) -> bool {
-    let known: Vec<str> = ["--filter", "-F", "--concurrency", "--force", "--parallel", "--output-logs", "--env-mode", "--cache", "--affected", "--graph", "--only", "--log-order", "--log-prefix", "--profile", "--remote-only", "--framework-inference", "--global-deps", "--single-package", "--ui", "--token", "--team", "--api", "--daemon", "--no-daemon", "--cwd", "--root-turbo-json", "--pkg-inference-root", "--anon-profile", "--summarize-format"]
+    let known: Vec<str> = ["--filter", "-F", "--force", "--parallel", "--output-logs", "--env-mode", "--cache", "--affected", "--graph", "--only", "--log-order", "--log-prefix", "--profile", "--remote-only", "--framework-inference", "--global-deps", "--single-package", "--ui", "--token", "--team", "--api", "--daemon", "--no-daemon", "--cwd", "--root-turbo-json", "--pkg-inference-root", "--anon-profile", "--summarize-format"]
     known.contains(flag)
 }
 
@@ -61,7 +64,7 @@ pub fn parse(args: Vec<str>) -> Command fails { clot.Error } {
     } else {
         rest = args.clone()
     }
-    let o = RunOptions { tasks: [], summarize: false, dry: .Off, cache_dir: .None, continue_on_error: false }
+    let o = RunOptions { tasks: [], summarize: false, dry: .Off, cache_dir: .None, continue_on_error: false, concurrency: clot.exec.DEFAULT_CONCURRENCY }
     let i: u64 = 0
     while i < rest.len() {
         let a = rest[i].clone()
@@ -74,6 +77,15 @@ pub fn parse(args: Vec<str>) -> Command fails { clot.Error } {
             o.summarize = bool_value(flag, value)?
         } else if flag == "--continue" {
             o.continue_on_error = continue_value(value)?
+        } else if flag == "--concurrency" {
+            if value is .Some(v) {
+                o.concurrency = concurrency_value(v)?
+            } else if i + 1 < rest.len() {
+                o.concurrency = concurrency_value(rest[i + 1])?
+                i += 1
+            } else {
+                fail clot.Error { message: "`--concurrency` needs a number" }
+            }
         } else if flag == "--dry" || flag == "--dry-run" {
             let mode = value ?? "text"
             if mode != "json" {
@@ -125,4 +137,18 @@ priv fn continue_value(value: Option<str>) -> bool fails { clot.Error } {
     if v == "always" || v == "true" { return true }
     if v == "never" || v == "false" { return false }
     fail clot.Error { message: "`--continue=$v` is not supported yet" }
+}
+
+/// `--concurrency=<n>`: a whole number, at least 1 (percentages are not supported yet).
+priv fn concurrency_value(v: str) -> u64 fails { clot.Error } {
+    if v.ends_with("%") {
+        fail clot.Error { message: "`--concurrency=$v`: percentages are not supported yet" }
+    }
+    let n = std.num.parse_u64(v) catch {
+        _e => fail clot.Error { message: "`--concurrency=$v`: expected a number of tasks" },
+    }
+    if n == 0 {
+        fail clot.Error { message: "`--concurrency=$v`: must be at least 1" }
+    }
+    n
 }

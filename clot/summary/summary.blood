@@ -82,6 +82,7 @@ pub fn of_run(g: clot.graph.TaskGraph, results: Vec<clot.exec.TaskResult>, run: 
             .Failed => "failed",
             .NoScript => "no-script",
             .Skipped => "skipped",
+            .Cancelled => "cancelled",
         }
         if r.outcome == clot.exec.Outcome.Skipped {
             ex.skipped += 1

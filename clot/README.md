@@ -12,9 +12,9 @@ folder; each has its tests next to it in `*_tests.blood`.
 | `clot.jsonc` | `jsonc/` | JSONC to strict JSON with byte offsets kept, `line:column` for errors |
 | `clot.config` | `config/` | `turbo.json` types and parsing (rejects the 1.x `pipeline` key) |
 | `clot.graph` | `graph/` | task graph from `dependsOn` (`^task`, `task`, `pkg#task`), cycle detection, topological order |
-| `clot.exec` | `exec/` | the executor seam `exec.run(graph, options)` (sequential today) and the process runner with prefixed output |
+| `clot.exec` | `exec/` | the executor seam `exec.run(graph, options) -> Report`: bounded parallel scheduler (`--concurrency`, fail-fast, `--continue`, Ctrl-C/SIGTERM), process runner (own process group, stdin null, separate prefixed stdout/stderr, SIGTERM then SIGKILL); `stop-check.sh` checks real signals with `pgrep` |
 | `clot.summary` | `summary/` | run summary / dry-run JSON (`.clot/runs/<id>.json`) |
 
 Later work plugs in as new folders (hashing, cache, lockfile, env, filter)
-called from `clot.run`; a parallel executor replaces the body of
-`clot.exec.run` and keeps its documented contract.
+called from `clot.run`; the executor keeps the contract documented on
+`clot.exec.run_watched`; per-task environments go in `Options.env`.

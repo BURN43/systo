@@ -2,7 +2,7 @@ namespace clot.exec
 
 /// A fake package manager: `sh -c CODE <script>` runs CODE with `$0` = the script name.
 priv fn fake_pm(code: str) -> Vec<str> {
-    ["sh", "-c", code.clone()]
+    ["/bin/sh", "-c", code.clone()]
 }
 
 priv fn node(id: str, script: bool, deps: Vec<u64>) -> clot.graph.TaskNode {
@@ -18,6 +18,10 @@ priv fn node(id: str, script: bool, deps: Vec<u64>) -> clot.graph.TaskNode {
     }
 }
 
+priv fn opts(code: str, continue_on_error: bool, concurrency: u64) -> Options {
+    Options { root: "/tmp", command: fake_pm(code), continue_on_error, concurrency, env: [] }
+}
+
 priv fn outcomes(rs: Vec<TaskResult>) -> Vec<Outcome> {
     let out: Vec<Outcome> = []
     for r in rs {
@@ -26,52 +30,211 @@ priv fn outcomes(rs: Vec<TaskResult>) -> Vec<Outcome> {
     out
 }
 
+priv fn res(o: Outcome, c: Option<u8>) -> TaskResult {
+    TaskResult { outcome: o, exit_code: c, started_at: 0, ended_at: 0 }
+}
+
+/// The most scripts that ran at the same time, from the recorded start and end times.
+priv fn max_overlap(rs: Vec<TaskResult>) -> u64 {
+    let best: u64 = 0
+    for a in rs {
+        if a.started_at == 0 { continue }
+        let n: u64 = 0
+        for b in rs {
+            if b.started_at != 0 && b.started_at <= a.started_at && a.started_at < b.ended_at { n += 1 }
+        }
+        if n > best { best = n }
+    }
+    best
+}
+
+/// Whether a process whose command line contains `pattern` is still running.
+priv fn still_running(pattern: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("pgrep")
+    cmd.args.push("-f")
+    cmd.args.push(pattern.clone())
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => std.sys.Output { status: .Unknown, stdout: "", stderr: "" },
+    }
+    out.status == (std.sys.Exit.Code { code: 0 })
+}
+
 test "tasks run in graph order with prefixed output" {
     let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("app#build", true, [0])] }
-    let opts = Options { root: "/tmp", command: fake_pm("echo \"hello from $$0\"; printf 'tail'"), continue_on_error: false }
-    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
-        let rs = run(g, opts)
-        assert outcomes(rs) == [Outcome.Succeeded, Outcome.Succeeded]
-        let out = std.sys.Stdio.CaptureControl.stdout_text()?
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let rep = run(g, opts("echo \"hello from $$0\"; printf 'tail'", false, 10))?
+        assert outcomes(rep.results) == [Outcome.Succeeded, Outcome.Succeeded]
+        let out = std.sys.Stdio.Capture.stdout_text()?
         assert out == "lib:build: hello from build\nlib:build: tail\napp:build: hello from build\napp:build: tail\n"
+        assert rep.results[1].started_at >= rep.results[0].ended_at
+        assert exit_code_of(rep) == 0
+    }
+}
+
+test "stderr lines go to clot's stderr, prefixed, while stdout stays separate" {
+    let g = clot.graph.TaskGraph { nodes: [node("web#lint", true, [])] }
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let rep = run(g, opts("echo out1; echo err1 >&2; echo out2; printf 'err-tail' >&2", false, 10))?
+        assert outcomes(rep.results) == [Outcome.Succeeded]
+        assert std.sys.Stdio.Capture.stdout_text()? == "web:lint: out1\nweb:lint: out2\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == "web:lint: err1\nweb:lint: err-tail\n"
+    }
+}
+
+test "independent tasks run in parallel up to the bound" {
+    let nodes: Vec<clot.graph.TaskNode> = []
+    for i in 0..6 {
+        nodes.push(node("p$i#build", true, []))
+    }
+    let g = clot.graph.TaskGraph { nodes }
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let two = run(g, opts("sleep 0.3", false, 2))?
+        assert max_overlap(two.results) == 2
+        let all = run(g, opts("sleep 0.3", false, 10))?
+        assert max_overlap(all.results) == 6
+        let one = run(g, opts("sleep 0.05", false, 1))?
+        assert max_overlap(one.results) == 1
+    }
+}
+
+test "lines from parallel tasks are never torn" {
+    let nodes: Vec<clot.graph.TaskNode> = []
+    for i in 0..4 {
+        nodes.push(node("p$i#gen", true, []))
+    }
+    let g = clot.graph.TaskGraph { nodes }
+    // 300 lines of 700 bytes each per task: longer than an atomic pipe write
+    let code = "i=0; while [ $$i -lt 300 ]; do printf '%0700d\\n' $$i; i=$$((i+1)); done"
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let rep = run(g, opts(code, false, 4))?
+        assert outcomes(rep.results) == [Outcome.Succeeded, Outcome.Succeeded, Outcome.Succeeded, Outcome.Succeeded]
+        let lines = std.sys.Stdio.Capture.stdout_text()?.lines()
+        assert lines.len() == 1200
+        for l in lines {
+            assert l.len() == 708
+            assert l.starts_with("p") && l.contains(":gen: 0")
+        }
     }
 }
 
 test "a failure stops its dependents and every task not yet started" {
     // lib#build fails; app#build depends on it; z#build is independent but comes later
     let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("app#build", true, [0]), node("z#build", true, [])] }
-    let opts = Options { root: "/tmp", command: fake_pm("exit 3"), continue_on_error: false }
-    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
-        let rs = run(g, opts)
-        assert outcomes(rs) == [Outcome.Failed, Outcome.Skipped, Outcome.Skipped]
-        assert rs[0].exit_code == .Some(3)
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let rep = run(g, opts("exit 3", false, 1))?
+        assert outcomes(rep.results) == [Outcome.Failed, Outcome.Skipped, Outcome.Skipped]
+        assert rep.results[0].exit_code == .Some(3)
+        assert exit_code_of(rep) == 3
+    }
+}
+
+test "fail-fast stops running siblings, grandchildren included, through their SIGTERM trap" {
+    // `sib` traps SIGTERM and has a grandchild; `bad` fails once `sib` is up
+    let g = clot.graph.TaskGraph { nodes: [node("sib#dev", true, []), node("bad#dev", true, [])] }
+    let code = "exec sh -c \"$$SCRIPT\""
+    let sib = "trap 'echo got TERM; exit 143' TERM; echo up; sleep 42517 & wait"
+    let bad = "sleep 0.5; echo failing; exit 4"
+    let o = Options { root: "/tmp", command: fake_pm(code), continue_on_error: false, concurrency: 10, env: [.Some(["SCRIPT=$sib", "PATH=/usr/bin:/bin"]), .Some(["SCRIPT=$bad", "PATH=/usr/bin:/bin"])] }
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t0 = std.sys.Clock.now()
+        let rep = run(g, o)?
+        assert outcomes(rep.results) == [Outcome.Cancelled, Outcome.Failed]
+        assert exit_code_of(rep) == 4
+        assert std.sys.Clock.now() - t0 < 5_000_000_000
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("sib:dev: got TERM\n")
+        assert !still_running("sleep 42517")
+    }
+}
+
+test "a task that ignores SIGTERM is killed after the grace period" {
+    let g = clot.graph.TaskGraph { nodes: [node("stubborn#dev", true, []), node("bad#dev", true, [])] }
+    let code = "exec sh -c \"$$SCRIPT\""
+    let stubborn = "trap '' TERM; echo up; sleep 42518 & wait"
+    let o = Options { root: "/tmp", command: fake_pm(code), continue_on_error: false, concurrency: 10, env: [.Some(["SCRIPT=$stubborn", "PATH=/usr/bin:/bin"]), .Some(["SCRIPT=sleep 0.3; exit 1", "PATH=/usr/bin:/bin"])] }
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t0 = std.sys.Clock.now()
+        let rep = run(g, o)?
+        let took = std.sys.Clock.now() - t0
+        assert outcomes(rep.results) == [Outcome.Cancelled, Outcome.Failed]
+        assert took >= STOP_GRACE_NS
+        assert took < STOP_GRACE_NS + 3_000_000_000
+        assert !still_running("sleep 42518")
     }
 }
 
 test "--continue runs dependents of a failed task" {
     let g = clot.graph.TaskGraph { nodes: [node("lib#check", true, []), node("app#check", true, [0])] }
-    let opts = Options { root: "/tmp", command: fake_pm("echo \"$$0 fails\"; exit 1"), continue_on_error: true }
-    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
-        assert outcomes(run(g, opts)) == [Outcome.Failed, Outcome.Failed]
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let rep = run(g, opts("echo \"$$0 fails\"; exit 1", true, 10))?
+        assert outcomes(rep.results) == [Outcome.Failed, Outcome.Failed]
+        assert exit_code_of(rep) == 1
+    }
+}
+
+test "--continue lets running siblings finish" {
+    let g = clot.graph.TaskGraph { nodes: [node("slow#build", true, []), node("bad#build", true, [])] }
+    let code = "exec sh -c \"$$SCRIPT\""
+    let o = Options { root: "/tmp", command: fake_pm(code), continue_on_error: true, concurrency: 10, env: [.Some(["SCRIPT=sleep 0.4; echo done", "PATH=/usr/bin:/bin"]), .Some(["SCRIPT=exit 2", "PATH=/usr/bin:/bin"])] }
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let rep = run(g, o)?
+        assert outcomes(rep.results) == [Outcome.Succeeded, Outcome.Failed]
+        assert std.sys.Stdio.Capture.stdout_text()? == "slow:build: done\n"
     }
 }
 
 test "a package without the script runs nothing and blocks nothing" {
     let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("mid#build", false, [0]), node("app#build", true, [1])] }
-    let opts = Options { root: "/tmp", command: fake_pm("echo ran"), continue_on_error: false }
-    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
-        assert outcomes(run(g, opts)) == [Outcome.Succeeded, Outcome.NoScript, Outcome.Succeeded]
-        assert std.sys.Stdio.CaptureControl.stdout_text()? == "lib:build: ran\napp:build: ran\n"
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let rep = run(g, opts("echo ran", false, 10))?
+        assert outcomes(rep.results) == [Outcome.Succeeded, Outcome.NoScript, Outcome.Succeeded]
+        assert std.sys.Stdio.Capture.stdout_text()? == "lib:build: ran\napp:build: ran\n"
     }
 }
 
 test "a background grandchild holding the pipe does not hang the task" {
     let g = clot.graph.TaskGraph { nodes: [node("a#dev", true, [])] }
-    let opts = Options { root: "/tmp", command: fake_pm("sleep 30 & echo started; exit 0"), continue_on_error: false }
-    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t0 = std.sys.Clock.now()
-        let rs = run(g, opts)
-        assert outcomes(rs) == [Outcome.Succeeded]
+        let rep = run(g, opts("sleep 42519 & echo started; exit 0", false, 10))?
+        assert outcomes(rep.results) == [Outcome.Succeeded]
         assert std.sys.Clock.now() - t0 < 5_000_000_000
+        assert !still_running("sleep 42519")
     }
+}
+
+test "a task that closes its output but keeps running can still be stopped" {
+    let g = clot.graph.TaskGraph { nodes: [node("quiet#dev", true, []), node("bad#dev", true, [])] }
+    let code = "exec sh -c \"$$SCRIPT\""
+    let o = Options { root: "/tmp", command: fake_pm(code), continue_on_error: false, concurrency: 10, env: [.Some(["SCRIPT=exec >/dev/null 2>&1; sleep 42520", "PATH=/usr/bin:/bin"]), .Some(["SCRIPT=sleep 0.3; exit 1", "PATH=/usr/bin:/bin"])] }
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t0 = std.sys.Clock.now()
+        let rep = run(g, o)?
+        assert outcomes(rep.results) == [Outcome.Cancelled, Outcome.Failed]
+        assert std.sys.Clock.now() - t0 < 5_000_000_000
+        assert !still_running("sleep 42520")
+    }
+}
+
+test "Ctrl-C stops every task and leaves nothing running" {
+    let g = clot.graph.TaskGraph { nodes: [node("a#dev", true, []), node("b#dev", true, []), node("c#dev", true, [0])] }
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let w = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?
+        std.sys.Signals.Test.inject(std.sys.Signal.Int)
+        let t0 = std.sys.Clock.now()
+        let rep = run_watched(g, opts("sleep 42521 & sleep 42521 & wait", false, 10), w)
+        std.sys.Signals.close(move w)?
+        assert rep.interrupted == .Some(std.sys.Signal.Int)
+        assert outcomes(rep.results) == [Outcome.Cancelled, Outcome.Cancelled, Outcome.Skipped]
+        assert exit_code_of(rep) == 130
+        assert std.sys.Clock.now() - t0 < 5_000_000_000
+        assert !still_running("sleep 42521")
+    }
+}
+
+test "exit code: the largest failing code, 1 when unknown, 128 + signal when interrupted" {
+    assert exit_code_of(Report { results: [res(.Succeeded, .Some(0)), res(.NoScript, .None)], interrupted: .None }) == 0
+    assert exit_code_of(Report { results: [res(.Failed, .Some(2)), res(.Failed, .Some(7)), res(.Cancelled, .Some(143))], interrupted: .None }) == 7
+    assert exit_code_of(Report { results: [res(.Failed, .None)], interrupted: .None }) == 1
+    assert exit_code_of(Report { results: [res(.Failed, .Some(2))], interrupted: .Some(std.sys.Signal.Term) }) == 143
 }

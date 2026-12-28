@@ -1,9 +1,10 @@
 namespace clot.run
 
 /// Runs clot with `args` (without the program name) from directory `cwd` and answers the exit
-/// status: 0 on success, 1 when a task failed or clot refused the input (the reason is printed
-/// as `clot: ...` on stderr).
-pub fn execute(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+/// status: 0 on success; when tasks failed, the largest exit code among them (as Turborepo);
+/// 130/143 when Ctrl-C/SIGTERM stopped the run; 1 when clot refused the input (the reason is
+/// printed as `clot: ...` on stderr).
+pub fn execute(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals } {
     let r = try dispatch(args, cwd)
     match r {
         .Ok(code) => code,
@@ -14,7 +15,7 @@ pub fn execute(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio
     }
 }
 
-priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { clot.Error } {
+priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals } fails { clot.Error } {
     match clot.cli.parse(args)? {
         .Help => {
             say(clot.cli.HELP)?
@@ -28,7 +29,7 @@ priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Std
     }
 }
 
-priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { clot.Error } {
+priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals } fails { clot.Error } {
     let root = clot.workspace.find_root(cwd)?
     let ws = clot.workspace.load(root)?
     let turbo = load_turbo(root)?
@@ -48,12 +49,12 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         root: root.clone(),
         command: clot.exec.script_command(ws.package_manager),
         continue_on_error: opts.continue_on_error,
+        concurrency: opts.concurrency,
+        env: [],
     }
-    let results = clot.exec.run(g, exec_opts)
-    let code: u8 = 0
-    for r in results {
-        if r.outcome == clot.exec.Outcome.Failed { code = 1 }
-    }
+    let report = clot.exec.run(g, exec_opts)?
+    let results = report.results
+    let code = clot.exec.exit_code_of(report)
     if opts.summarize {
         info.exit_code = code
         let path = clot.summary.write(root, clot.summary.of_run(g, results, info))?
