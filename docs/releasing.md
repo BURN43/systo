@@ -119,8 +119,7 @@ for public repositories, so the repository has to be public first.
       Environments) with the maintainer as required reviewer, limited to
       `v*` tags.
 - [ ] **(owner)** Add the `NPM_TOKEN` secret to that environment (an npm
-      automation token allowed to publish `systo` and `systo-*`); optional
-      for the beta, where npm publish is skipped when it is not set.
+      automation token allowed to publish `systo` and `systo-*`).
 - [ ] **(owner)** Reserve the npm names `systo`,
       `systo-darwin-arm64`, `systo-linux-x64`,
       `systo-linux-arm64` (free on 2026-12-28).
@@ -138,10 +137,10 @@ for public repositories, so the repository has to be public first.
 - [ ] **(owner)** Approve the `release` environment deployment (this is the
       publish gate).
 - [ ] After publish: check the GitHub release has 3 binaries, the macOS
-      DMG + `SHA256SUMS`, and
+      DMG + `SHA256SUMS`, the four npm packages are on npm under the `beta`
+      dist-tag, and
       `curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh`
-      works on a clean machine; if `NPM_TOKEN` is set, check that the four npm
-      packages are on npm and `npm install -D systo` works.
+      plus `npm install -D systo@beta` work on a clean machine.
 - [ ] **(owner)** Create `BURN43/homebrew-tap`, add the rendered
       `Formula/systo.rb` (`sh packaging/homebrew/render.sh vX.Y.Z > Formula/systo.rb`),
       push, and check `brew install BURN43/tap/systo`.

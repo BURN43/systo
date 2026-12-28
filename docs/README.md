@@ -2,8 +2,8 @@
 
 User-facing documentation:
 
-- [installing.md](installing.md) — install script, Homebrew, npm package
-  (planned), releases, platforms and the macOS Compare app
+- [installing.md](installing.md) — install script, Homebrew, npm package,
+  releases, platforms and the macOS Compare app
 - [configuration.md](configuration.md) — `systo.toml` (v2) and native Blood
   workspaces
 - [COMPATIBILITY.md](COMPATIBILITY.md) — Turborepo 2.11.17 feature matrix and

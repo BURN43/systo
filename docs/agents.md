@@ -11,8 +11,8 @@ curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh
 ```
 
 Installs `systo` to `~/.local/bin/systo`. Homebrew: `brew install BURN43/tap/systo`.
-The npm package is not published yet (planned); see
-[installing.md](installing.md).
+npm: `npm install --save-dev systo@beta` (the beta is on the `beta` dist-tag;
+`npx systo` works once installed). See [installing.md](installing.md).
 
 ## Commands
 

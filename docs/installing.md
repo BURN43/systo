@@ -15,7 +15,8 @@ Prebuilt binaries:
 Intel Macs and Windows have no prebuilt binary.
 
 Windows: use WSL (Windows Subsystem for Linux) and install the Linux binary there
-with any method below. A native Windows build is experimental and planned.
+with any method below. `npx systo` in native PowerShell or cmd does not work yet
+(no Windows package). A native Windows build is experimental and planned.
 
 ## systo Compare (macOS app, beta)
 
@@ -35,9 +36,15 @@ A native app that compares systo with Turborepo on a monorepo, for macOS arm64
 The app is macOS-only in this beta. Linux and Windows builds are planned; on
 those systems use the `systo` command line.
 
-## npm (JavaScript projects) — not published yet (planned)
+## npm (JavaScript projects)
 
-An npm package named `systo` is planned after the beta. It will need no
+```sh
+npm install --save-dev systo@beta
+npx systo build
+```
+
+The package is `systo`; the command is `systo`. The beta is the `beta`
+dist-tag, so use `systo@beta` until the first stable release. It needs no
 install scripts and no network access beyond the registry. See
 [npm/systo/README.md](../npm/systo/README.md).
 
