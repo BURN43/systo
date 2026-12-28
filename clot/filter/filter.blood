@@ -1,0 +1,329 @@
+namespace clot.filter
+
+/// One `--filter` value, parsed like Turborepo 2.11's `TargetSelector`.
+@derive(std.Eq, std.Show)
+pub struct Selector {
+    /// the value as given, for messages
+    pub raw: str,
+    /// `!sel`: subtract what `sel` selects
+    pub exclude: bool,
+    /// `sel...`: add the selected packages' dependencies
+    pub include_dependencies: bool,
+    /// `...sel`: add the selected packages' dependents
+    pub include_dependents: bool,
+    /// `^` next to `...`: leave the selected packages themselves out
+    pub exclude_self: bool,
+    /// package name or `*` glob; `""` when the selector names none
+    pub name_pattern: str,
+    /// directory glob relative to the workspace root (`apps/*`, `.` for the root)
+    pub parent_dir: Option<str>,
+}
+
+/// Parses one `--filter` value. Git ranges (`[main...HEAD]`) and tags are refused as not
+/// supported yet.
+pub fn parse(raw: str) -> Selector fails { clot.Error } {
+    let s = Selector {
+        raw: raw.clone(),
+        exclude: false,
+        include_dependencies: false,
+        include_dependents: false,
+        exclude_self: false,
+        name_pattern: "",
+        parent_dir: .None,
+    }
+    let rest = raw.clone()
+    if rest.starts_with("!") {
+        s.exclude = true
+        rest = rest[1..rest.len()].clone()
+    }
+    if rest.ends_with("...") {
+        s.include_dependencies = true
+        rest = rest[0..rest.len() - 3].clone()
+        if rest.ends_with("^") {
+            s.exclude_self = true
+            rest = rest[0..rest.len() - 1].clone()
+        }
+    }
+    if rest.starts_with("...") {
+        s.include_dependents = true
+        rest = rest[3..rest.len()].clone()
+        if rest.starts_with("^") {
+            s.exclude_self = true
+            rest = rest[1..rest.len()].clone()
+        }
+    }
+    if rest.contains("[") && rest.ends_with("]") {
+        fail clot.Error { message: "--filter=$raw: git range filters (`[main...HEAD]`) are not supported yet" }
+    }
+    if rest.starts_with("tag:") {
+        fail clot.Error { message: "--filter=$raw: tag filters are not supported yet" }
+    }
+    // `name{dir}` (Turborepo's selector regex without the git range part)
+    if is_name(rest) {
+        s.name_pattern = rest
+        return s
+    }
+    if braced(rest) is .Some(nd) {
+        let (name, dir) = nd
+        if dir == "" {
+            fail clot.Error { message: "--filter=$raw: empty path specification" }
+        }
+        s.name_pattern = name
+        s.parent_dir = .Some(anchored(dir, raw)?)
+        return s
+    }
+    if rest == "." || rest == ".." || rest.starts_with("./") || rest.starts_with("../") {
+        s.parent_dir = .Some(anchored(rest, raw)?)
+        return s
+    }
+    s.name_pattern = rest
+    s
+}
+
+/// `("name", "dir")` from `name{dir}`, when `name` is a valid name group.
+priv fn braced(s: str) -> Option<(str, str)> {
+    if !s.ends_with("}") { return .None }
+    let .Ok(kv) = try std.text.split_once(s, "{") else { return .None }
+    let dir = kv.after[0..kv.after.len() - 1].clone()
+    if dir.contains("}") || !is_name(kv.before) { return .None }
+    .Some((kv.before, dir))
+}
+
+/// The `name` group of Turborepo's selector regex: empty, or no `{}[]`, not starting with `.`
+/// and (when longer than one character) not ending with `.`.
+priv fn is_name(s: str) -> bool {
+    if s == "" { return true }
+    for c in ["{", "}", "[", "]"] {
+        if s.contains(c) { return false }
+    }
+    if s.starts_with(".") { return false }
+    s.len() == 1 || !s.ends_with(".")
+}
+
+/// `path_clean` of a relative directory, `/`-separated; `.` for the root. Absolute paths are
+/// refused.
+priv fn anchored(dir: str, raw: str) -> str fails { clot.Error } {
+    if dir.starts_with("/") {
+        fail clot.Error { message: "--filter=$raw: invalid anchored path: $dir" }
+    }
+    let parts: Vec<str> = []
+    for seg in std.text.split(dir, "/") {
+        if seg == "" || seg == "." { continue }
+        if seg == ".." && !parts.is_empty() && parts[parts.len() - 1] != ".." {
+            let _ = parts.pop() ?? ""
+            continue
+        }
+        parts.push(seg.clone())
+    }
+    if parts.is_empty() { return "." }
+    std.text.join(parts, "/")
+}
+
+/// The packages a run is scoped to by `selectors` (names sorted; `//` is the root package),
+/// following Turborepo 2.11: include selectors add up, exclude selectors are subtracted, and
+/// only excludes means "every package but". Only excludes keep the root package's tasks
+/// unless an exclude names the root (`!//`, `!.`). Directory selectors are matched, not
+/// checked for existence: [[select]] does that.
+pub fn resolve(ws: clot.workspace.Workspace, selectors: Vec<Selector>) -> Vec<str> fails { clot.Error } {
+    let includes: Vec<Selector> = []
+    let excludes: Vec<Selector> = []
+    for s in selectors {
+        if s.exclude { excludes.push(s.clone()) } else { includes.push(s.clone()) }
+    }
+    let g = PackageGraph.of(ws)
+    let chosen: Set<str> = Set.new()
+    if includes.is_empty() {
+        for p in ws.packages { chosen.insert(p.name.clone()) }
+    } else {
+        for n in g.select_all(includes)? { chosen.insert(n.clone()) }
+    }
+    for n in g.select_all(excludes)? { chosen.remove(n) }
+    if includes.is_empty() {
+        // Turborepo adds the root back after subtracting: `!./**` still keeps root tasks
+        let root_excluded = false
+        for s in excludes {
+            if matches_root(s) { root_excluded = true }
+        }
+        if !root_excluded { chosen.insert(clot.workspace.ROOT_NAME.clone()) }
+    }
+    let out: Vec<str> = []
+    for n in chosen.items_view() { out.push(n.clone()) }
+    out.sort()
+    out
+}
+
+/// Whether an exclude-only selector names the root package (Turborepo's
+/// `selector_matches_root`): by a name pattern matching `//`, or the directory `.`.
+priv fn matches_root(s: Selector) -> bool {
+    if s.name_pattern != "" && name_matches(s.name_pattern, clot.workspace.ROOT_NAME) { return true }
+    s.parent_dir == .Some(".")
+}
+
+/// Package names and their internal dependencies; the root package's dependencies count as
+/// dependencies of every other package (Turborepo's root inputs).
+priv struct PackageGraph {
+    /// `//` first, then the workspace packages
+    names: Vec<str>,
+    dirs: Vec<str>,
+    deps: Vec<Vec<u64>>,
+}
+
+priv fn PackageGraph.of(ws: clot.workspace.Workspace) -> PackageGraph {
+    let names: Vec<str> = [clot.workspace.ROOT_NAME]
+    let dirs: Vec<str> = ["."]
+    for p in ws.packages {
+        names.push(p.name.clone())
+        dirs.push(p.dir.clone())
+    }
+    let root_deps = index_of(names, ws.root_package.deps)
+    let deps: Vec<Vec<u64>> = [root_deps.clone()]
+    for p in ws.packages {
+        let ds = index_of(names, p.deps)
+        for r in root_deps {
+            if !ds.contains(r) { ds.push(r) }
+        }
+        deps.push(ds)
+    }
+    PackageGraph { names, dirs, deps }
+}
+
+priv fn index_of(names: Vec<str>, wanted: Vec<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..names.len() {
+        if wanted.contains(names[i]) { out.push(i) }
+    }
+    out
+}
+
+/// Everything the selectors select together (Turborepo's `filter_graph_with_selectors`).
+priv fn PackageGraph.select_all(g: PackageGraph, selectors: Vec<Selector>) -> Vec<str> fails { clot.Error } {
+    let n = g.names.len()
+    let picked: Vec<bool> = Vec.filled(n, false)
+    for s in selectors {
+        for i in g.entry(s)? {
+            if s.include_dependencies {
+                for d in g.closure(g.deps, [i], false) { picked[d] = true }
+            }
+            if s.include_dependents {
+                let rev = g.reversed()
+                let dependents = g.closure(rev, [i], false)
+                for d in dependents { picked[d] = true }
+                if s.include_dependencies && !dependents.is_empty() {
+                    for d in g.closure(g.deps, dependents, true) { picked[d] = true }
+                }
+            }
+            if !s.exclude_self || (!s.include_dependencies && !s.include_dependents) {
+                picked[i] = true
+            }
+        }
+    }
+    let out: Vec<str> = []
+    for i in 0..n {
+        if picked[i] { out.push(g.names[i].clone()) }
+    }
+    out
+}
+
+/// The packages a selector matches by name and directory, before any `...` walk.
+priv fn PackageGraph.entry(g: PackageGraph, s: Selector) -> Vec<u64> fails { clot.Error } {
+    if s.name_pattern == "" && s.parent_dir is .None {
+        fail clot.Error { message: "--filter=${s.raw}: selector must have a reference, directory, or name pattern" }
+    }
+    let exact = s.name_pattern != "" && !s.name_pattern.contains("*")
+    if exact && !g.names.contains(s.name_pattern) {
+        fail clot.Error { message: "No package found with name '${s.name_pattern}' in workspace" }
+    }
+    let out: Vec<u64> = []
+    for i in 0..g.names.len() {
+        if s.name_pattern != "" && !name_matches(s.name_pattern, g.names[i]) { continue }
+        if s.parent_dir is .Some(dir) {
+            if dir == "." {
+                if i != 0 { continue }
+            } else if !walk.glob_at_bytes(dir, std.bytes.of_str(g.dirs[i]), .Sensitive) {
+                continue
+            }
+        }
+        out.push(i)
+    }
+    out
+}
+
+priv fn PackageGraph.reversed(g: PackageGraph) -> Vec<Vec<u64>> {
+    let rev: Vec<Vec<u64>> = []
+    for _ in 0..g.names.len() { rev.push([]) }
+    for i in 0..g.names.len() {
+        for d in g.deps[i] { rev[d].push(i) }
+    }
+    rev
+}
+
+/// Nodes reachable from `seeds` over `edges`; the seeds themselves only when `with_seeds`.
+priv fn PackageGraph.closure(g: PackageGraph, edges: Vec<Vec<u64>>, seeds: Vec<u64>, with_seeds: bool) -> Vec<u64> {
+    let seen: Vec<bool> = Vec.filled(g.names.len(), false)
+    let stack: Vec<u64> = []
+    for s in seeds {
+        for d in edges[s] { stack.push(d) }
+    }
+    while !stack.is_empty() {
+        let i = stack.pop() ?? 0
+        if seen[i] { continue }
+        seen[i] = true
+        for d in edges[i] { stack.push(d) }
+    }
+    for s in seeds {
+        seen[s] = with_seeds
+    }
+    let out: Vec<u64> = []
+    for i in 0..seen.len() {
+        if seen[i] { out.push(i) }
+    }
+    out
+}
+
+/// Turborepo's `SimpleGlob`: no `*` means an exact name; otherwise the pattern is a regex
+/// with `*` as `.*` (so `.` matches any one character), anchored at both ends.
+priv fn name_matches(pattern: str, name: str) -> bool {
+    if !pattern.contains("*") { return pattern == name }
+    simple_glob(std.bytes.of_str(pattern), 0, std.bytes.of_str(name), 0)
+}
+
+priv fn simple_glob(p: [u8], pi: u64, t: [u8], ti: u64) -> bool {
+    if pi == p.len() { return ti == t.len() }
+    if p[pi] == 42 {
+        for k in ti..t.len() + 1 {
+            if simple_glob(p, pi + 1, t, k) { return true }
+        }
+        return false
+    }
+    if ti == t.len() { return false }
+    if p[pi] == 46 || p[pi] == t[ti] { return simple_glob(p, pi + 1, t, ti + 1) }
+    false
+}
+
+/// The packages `filters` (`--filter` values) scope a run to: [[parse]], a check that every
+/// directory selector's fixed part exists (as Turborepo does), then [[resolve]].
+pub fn select(ws: clot.workspace.Workspace, filters: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { clot.Error } {
+    let selectors: Vec<Selector> = []
+    for f in filters { selectors.push(parse(f)?) }
+    for s in selectors {
+        let .Some(dir) = s.parent_dir.clone() else { continue }
+        let path = clot.workspace.join_rel(ws.root, literal_prefix(dir))
+        let exists = std.sys.Fs.exists(path) catch {
+            std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read $path: $kind" },
+        }
+        if !exists {
+            fail clot.Error { message: "Directory '$path' specified in filter does not exist" }
+        }
+    }
+    resolve(ws, selectors)?
+}
+
+/// The leading segments of a directory glob that hold no wildcard (`apps` of `apps/*`).
+priv fn literal_prefix(glob: str) -> str {
+    let parts: Vec<str> = []
+    for seg in std.text.split(glob, "/") {
+        if seg.contains("*") || seg.contains("?") || seg.contains("[") || seg.contains("{") { break }
+        parts.push(seg.clone())
+    }
+    std.text.join(parts, "/")
+}
