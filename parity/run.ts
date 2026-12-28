@@ -155,7 +155,14 @@ function consistency(r: ScenarioResult): string[] {
   const out: string[] = [];
   for (const s of r.steps) {
     if (s.kind !== "run") continue;
-    const ran = new Set(s.executed);
+    // Single-package Turborepo runs report bare task names (`build`), while the fixture's
+    // npm lifecycle env still logs `pkg#build`; map those back to the bare task id.
+    const bare = new Set(Object.keys(s.tasks).filter((id) => !id.includes("#")));
+    const ran = new Set(s.executed.map((id) => {
+      if (!id.includes("#") || s.tasks[id]) return id;
+      const task = id.split("#").pop()!;
+      return bare.has(task) ? task : id;
+    }));
     for (const [id, t] of Object.entries(s.tasks)) {
       if (t.cache === "hit" && ran.has(id)) out.push(`step ${s.step}: ${id} reported as hit but its script ran`);
       if (t.cache === "miss" && !ran.has(id)) out.push(`step ${s.step}: ${id} reported as miss but its script did not run`);

@@ -1,0 +1,242 @@
+{
+  "scenario": "single-package",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "dry",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      }
+    },
+    {
+      "step": 2,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      },
+      "executed": [
+        "parity-single#build"
+      ],
+      "artifacts": {
+        "dist/env.txt": "2f9c4d00cbc9",
+        "dist/index.txt": "1feab31a5dbf"
+      }
+    },
+    {
+      "step": 3,
+      "kind": "dry",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      }
+    },
+    {
+      "step": 4,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "dist/env.txt": "2f9c4d00cbc9",
+        "dist/index.txt": "1feab31a5dbf"
+      }
+    },
+    {
+      "step": 5,
+      "kind": "edit",
+      "description": "delete dist"
+    },
+    {
+      "step": 6,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      },
+      "executed": [],
+      "artifacts": {
+        "dist/env.txt": "2f9c4d00cbc9",
+        "dist/index.txt": "1feab31a5dbf"
+      }
+    },
+    {
+      "step": 7,
+      "kind": "read",
+      "path": "dist/index.txt",
+      "content": "--- index.ts\nexport const single = 1;\n"
+    },
+    {
+      "step": 8,
+      "kind": "run",
+      "args": [
+        "test"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        },
+        "test": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "build"
+          ],
+          "inputs": [
+            ".gitignore",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      },
+      "executed": [
+        "parity-single#test"
+      ],
+      "artifacts": {
+        "dist/env.txt": "2f9c4d00cbc9",
+        "dist/index.txt": "1feab31a5dbf"
+      }
+    },
+    {
+      "step": 9,
+      "kind": "dry",
+      "args": [
+        "build",
+        "test"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            ".gitignore",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        },
+        "test": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "build"
+          ],
+          "inputs": [
+            ".gitignore",
+            "package.json",
+            "src/index.ts",
+            "tools/build.mjs",
+            "tools/check.mjs",
+            "tools/exec-log.mjs",
+            "turbo.json"
+          ]
+        }
+      }
+    }
+  ]
+}

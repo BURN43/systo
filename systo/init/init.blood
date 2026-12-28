@@ -48,13 +48,17 @@ fn read_text(path: str) -> str needs { std.sys.Fs } fails { systo.Error } {
 
 fn write_text(path: str, text: str) needs { std.sys.Fs } fails { systo.Error } {
     let parent = std.path.parent(path) ?? "."
-    std.sys.Fs.make_dir_all(parent) catch {
-        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot create $parent: $kind" },
+    if parent != "" {
+        std.sys.Fs.make_dir_all(parent) catch {
+            std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot create $parent: $kind" },
+        }
     }
     std.sys.Fs.write(path, std.bytes.of_str(text)) catch {
         std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot write $path: $kind" },
     }
 }
+
+
 
 /// Records the tree of the root package and every workspace package under `root`.
 pub fn snapshot(ws: systo.workspace.Workspace) -> Snapshot needs { std.sys.Fs, std.sys.Env } fails { systo.Error } {
@@ -223,6 +227,7 @@ fn load_observation(opts: systo.cli.InitOptions) -> Option<(Snapshot, Snapshot)>
 /// Framework guess for a package (or package override globs from observation).
 fn framework_of(p: systo.workspace.Package) -> str {
     let deps = p.external_deps.clone()
+    if deps.contains("@react-router/dev") || deps.contains("react-router") { return "react-router" }
     let slug = systo.env.detect_slug(deps.clone()) ?? ""
     if slug == "astro" || slug == "vite" || slug == "remix" || slug == "sveltekit" || slug == "nuxtjs" || slug == "nextjs" || slug == "expo" {
         return slug
@@ -319,14 +324,22 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
         fail systo.Error { message: "no package scripts to configure: none of build, test, lint, typecheck, check-types, dev or start was found; pass `--task NAME` to include another script" }
     }
 
+    let build_pkgs: Vec<systo.workspace.Package> = []
+    if ws.single_package {
+        if ws.root_package.scripts.contains("build") { build_pkgs.push(ws.root_package.clone()) }
+    } else {
+        for p in ws.packages {
+            if p.scripts.contains("build") { build_pkgs.push(p.clone()) }
+        }
+    }
     let build_names: Vec<str> = []
-    for p in ws.packages {
-        if p.scripts.contains("build") { build_names.push(p.name.clone()) }
+    for p in build_pkgs {
+        build_names.push(p.name.clone())
     }
     let per_pkg: Map<str, Vec<str>> = Map.new()
     let default_outputs: Vec<str> = []
     if observed is .Some(obs) {
-        for p in ws.packages {
+        for p in build_pkgs {
             if !p.scripts.contains("build") { continue }
             let seen = obs.get_cloned(p.name.clone()) ?? []
             if !seen.is_empty() {
@@ -345,7 +358,7 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
         let (d, _) = split_outputs(per_pkg, build_names)
         default_outputs = d
     } else {
-        for p in ws.packages {
+        for p in build_pkgs {
             if !p.scripts.contains("build") { continue }
             let globs = package_outputs(p)
             per_pkg.insert(p.name.clone(), globs.clone())
@@ -361,16 +374,18 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
     let mut_default = default_outputs
     let overrides: Vec<(str, Vec<str>)> = []
     let default_key = set_key(mut_default.clone())
-    if observed is .Some(_) {
-        for name in build_names {
-            let globs = per_pkg.get_cloned(name.clone()) ?? []
-            if set_key(globs.clone()) != default_key { overrides.push((name.clone(), globs)) }
-        }
-    } else {
-        for name in build_names {
-            let globs = per_pkg.get_cloned(name.clone()) ?? []
-            if !globs.is_empty() && set_key(globs.clone()) != default_key {
-                overrides.push((name.clone(), globs))
+    if !ws.single_package {
+        if observed is .Some(_) {
+            for name in build_names {
+                let globs = per_pkg.get_cloned(name.clone()) ?? []
+                if set_key(globs.clone()) != default_key { overrides.push((name.clone(), globs)) }
+            }
+        } else {
+            for name in build_names {
+                let globs = per_pkg.get_cloned(name.clone()) ?? []
+                if !globs.is_empty() && set_key(globs.clone()) != default_key {
+                    overrides.push((name.clone(), globs))
+                }
             }
         }
     }
@@ -385,21 +400,27 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
     for name in tasks {
         let lines: Vec<str> = []
         if name == "build" {
-            lines.push("\"dependsOn\": [\"^build\"]")
+            if !ws.single_package { lines.push("\"dependsOn\": [\"^build\"]") }
             if !mut_default.is_empty() { lines.push("\"outputs\": $outputs_json") }
         } else if name == "test" {
-            if has_both {
+            if ws.single_package {
+                if has_both { lines.push("\"dependsOn\": [\"build\"]") }
+            } else if has_both {
                 lines.push("\"dependsOn\": [\"^build\", \"build\"]")
             } else {
                 lines.push("\"dependsOn\": [\"^build\"]")
             }
         } else if name == "lint" || name == "typecheck" || name == "check-types" {
-            lines.push("\"dependsOn\": [\"^build\"]")
+            if !ws.single_package { lines.push("\"dependsOn\": [\"^build\"]") }
         } else if name == "dev" || name == "start" {
             lines.push("\"cache\": false")
             lines.push("\"persistent\": true")
         } else {
-            lines.push("\"dependsOn\": [\"^$name\"]")
+            if !ws.single_package { lines.push("\"dependsOn\": [\"^$name\"]") }
+        }
+        if lines.is_empty() {
+            entries.push("    \"$name\": {}")
+            continue
         }
         let sep = if lines.len() > 1 { ",\n      " } else { "" }
         entries.push("    \"$name\": {\n      ${std.text.join(lines, sep)}\n    }")

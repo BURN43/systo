@@ -45,6 +45,8 @@ pub struct RunOptions {
     pub watch: bool = false,
     /// `--config`: load the root turbo.json from this file instead of `<root>/turbo.json`
     pub config_file: Option<str> = .None,
+    /// `--single-package`: treat the root package.json as the only package, ignoring workspaces
+    pub single_package: bool = false,
 }
 
 /// Options of `systo init`.
@@ -113,6 +115,7 @@ Options:
   --watch              run once, then rerun affected tasks when input files change until Ctrl-C
   --config=<file>      load turbo.json from this file instead of <root>/turbo.json
                        (also SYSTO_CONFIG; --config wins)
+  --single-package     treat the root package.json as the only package, ignoring workspaces
   --color, --no-color  force or suppress colored task prefixes (default: auto; honors
                        NO_COLOR, FORCE_COLOR, and disables color when stdout is not a tty)
   -v, -vv              verbose: -v prints notes (e.g. ignored turbo.json keys); -vv also
@@ -123,7 +126,7 @@ Options:
 
 /// Turborepo flags systo knows but does not implement yet: refused by name, never ignored.
 priv fn not_yet(flag: str) -> bool {
-    let known: Vec<str> = ["--parallel", "--affected", "--graph", "--only", "--log-order", "--log-prefix", "--profile", "--remote-only", "--global-deps", "--single-package", "--ui", "--token", "--team", "--api", "--daemon", "--no-daemon", "--cwd", "--root-turbo-json", "--pkg-inference-root", "--anon-profile", "--summarize-format"]
+    let known: Vec<str> = ["--parallel", "--affected", "--graph", "--only", "--log-order", "--log-prefix", "--profile", "--remote-only", "--global-deps", "--ui", "--token", "--team", "--api", "--daemon", "--no-daemon", "--cwd", "--root-turbo-json", "--pkg-inference-root", "--anon-profile", "--summarize-format"]
     known.contains(flag)
 }
 
@@ -197,6 +200,8 @@ pub fn parse(args: Vec<str>) -> Command fails { systo.Error } {
             } else {
                 fail systo.Error { message: "`--cache-dir` needs a directory" }
             }
+        } else if flag == "--single-package" {
+            o.single_package = bool_value(flag, value)?
         } else if flag == "--force" {
             o.force = bool_value(flag, value)?
         } else if flag == "--color" || flag == "--no-color" {

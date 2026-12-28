@@ -48,6 +48,7 @@ Status legend:
 | Flag | Status | Note |
 |---|---|---|
 | `systo run <task>...`, `systo <task>...` | Supported | Shorthand for `run`; `pkg#task` selects one package's task. |
+| Single-package repositories | Supported | A root `package.json` with no workspace config is a single-package workspace, as in Turborepo 2.11.17: task ids are bare names (`build`), `^task` dependencies are accepted and ignored, `--filter=./` and `--filter=//` select the root, and `--single-package` forces the root package of a monorepo into this mode. |
 | `systo dev` / persistent tasks | Supported | Runs persistent tasks uncached, in parallel, until Ctrl-C; process groups get SIGTERM then SIGKILL. |
 | `--filter`/`-F` names, `*` globs, `pkg...`, `...pkg`, `^`, `!`, directories, `{dir}` | Supported | `filter` scenario; `systo/filter/filter.blood`. |
 | `--filter` git ranges `[base...head]`, `[base..head]`, `[base]` | Supported | Includes uncommitted changes where Turborepo does (`[HEAD^1]`). |

@@ -7,6 +7,15 @@ pre-release.
 
 ## Unreleased
 
+### Added
+
+- **Single-package repositories** (one `package.json`, no workspaces) like
+  Turborepo 2.11.17: bare task ids (`build`), ignored `^` dependencies,
+  `--filter=./` / `--filter=//`, and `--single-package` for monorepos.
+  `systo init` supports them too (tasks without `^build`, framework or
+  observed root outputs). Parity scenarios cover dry-run equality and cache
+  hit/miss with output restore.
+
 ### Fixed
 
 - **`systo init` package overrides keep the generic task definition.** A

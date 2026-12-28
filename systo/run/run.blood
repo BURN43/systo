@@ -48,7 +48,7 @@ pub fn effective_config(cli: Option<str>) -> Option<str> needs { std.sys.Env } {
 
 pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { systo.Error } {
     let explicit = effective_config(opts.config_file)
-    let root = if explicit is .Some(_) {
+    let root = if explicit is .Some(_) || opts.single_package {
         systo.workspace.find_root(cwd)?
     } else {
         match systo.v2.detect(cwd)? {
@@ -56,7 +56,11 @@ pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
             .V1 => systo.workspace.find_root(cwd)?,
         }
     }
-    let ws = systo.workspace.load(root)?
+    let ws = if opts.single_package {
+        systo.workspace.load_single_package(root)?
+    } else {
+        systo.workspace.load(root)?
+    }
     if !systo.inputs.in_git_repo(root)? {
         std.sys.Stdio.eprintln("systo: warning: not a git repository: inputs are the files on disk not matched by .gitignore")
     }

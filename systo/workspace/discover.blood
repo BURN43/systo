@@ -35,11 +35,13 @@ pub struct Workspace {
     pub package_manager: PackageManager,
     pub root_package: Package,
     pub packages: Vec<Package>,
+    /// A repo root with a package.json but no workspace config: Turborepo's single-package mode.
+    pub single_package: bool = false,
 }
 
 /// The package named `name` (`//` is the root package), without copying it.
 pub fn Workspace.package_view(ws: Workspace, name: str) -> Option<view Package> {
-    if name == ROOT_NAME { return .Some(ws.root_package) }
+    if name == ROOT_NAME || (ws.single_package && name == ws.root_package.name) { return .Some(ws.root_package) }
     for i in 0..ws.packages.len() {
         if ws.packages[i].name == name { return ws.packages.get_view(i) }
     }
@@ -48,20 +50,52 @@ pub fn Workspace.package_view(ws: Workspace, name: str) -> Option<view Package> 
 
 /// Reads the workspace rooted at `root` (an absolute directory).
 pub fn load(root: str) -> Workspace needs { std.sys.Fs } fails { systo.Error } {
+    load_impl(root, false)?
+}
+
+/// Loads `root` as a single package even when it has workspace config (`--single-package`).
+pub fn load_single_package(root: str) -> Workspace needs { std.sys.Fs } fails { systo.Error } {
+    load_impl(root, true)?
+}
+
+priv fn load_impl(root: str, force_single: bool) -> Workspace needs { std.sys.Fs } fails { systo.Error } {
     let root_manifest = read_manifest(join_rel(root, "package.json"))?
     let pm = detect_package_manager(root, root_manifest)?
     let globs: Vec<str> = []
     let link = true
-    if pm == PackageManager.Pnpm {
-        let path = join_rel(root, "pnpm-workspace.yaml")
-        if !exists(path)? {
-            fail systo.Error { message: "$root: pnpm workspace without pnpm-workspace.yaml" }
+    let single = false
+    let pnpm_ws = join_rel(root, "pnpm-workspace.yaml")
+    if force_single {
+        single = true
+    } else if pm == PackageManager.Pnpm {
+        if exists(pnpm_ws)? {
+            let pw = parse_pnpm_workspace(read_text(pnpm_ws)?, pnpm_ws)?
+            globs = pw.packages
+            link = pw.link_workspace_packages ?? npmrc_link(root)? ?? pnpm_links_by_default(root_manifest.package_manager)
+        } else {
+            single = true
         }
-        let pw = parse_pnpm_workspace(read_text(path)?, path)?
-        globs = pw.packages
-        link = pw.link_workspace_packages ?? npmrc_link(root)? ?? pnpm_links_by_default(root_manifest.package_manager)
-    } else {
+    } else if root_manifest.workspaces is .Some(_) {
         globs = root_manifest.workspaces.clone() ?? []
+    } else {
+        single = true
+    }
+    if single {
+        let ext = external_dep_names(root_manifest, [])
+        let name = root_manifest.name.clone() ?? "root"
+        return Workspace {
+            root: root.clone(),
+            package_manager: pm,
+            root_package: Package {
+                name,
+                dir: "",
+                scripts: root_manifest.scripts.clone(),
+                deps: [],
+                external_deps: ext,
+            },
+            packages: [],
+            single_package: true,
+        }
     }
     let dirs = package_dirs(root, globs)?
     let manifests: Vec<Manifest> = []
@@ -108,6 +142,7 @@ pub fn load(root: str) -> Workspace needs { std.sys.Fs } fails { systo.Error } {
             external_deps: root_external,
         },
         packages,
+        single_package: false,
     }
 }
 
@@ -173,17 +208,20 @@ pub fn detect_package_manager(root: str, m: Manifest) -> PackageManager needs { 
 /// a `package.json` that has `workspaces`.
 pub fn find_root(start: str) -> str needs { std.sys.Fs } fails { systo.Error } {
     let dir = std.path.normalize(start)
+    let nearest = ""
     loop {
         if exists(join_rel(dir, "pnpm-workspace.yaml"))? { return dir }
         let manifest = join_rel(dir, "package.json")
         if exists(manifest)? {
             if read_manifest(manifest)?.workspaces is .Some(_) { return dir }
+            if nearest == "" { nearest = dir.clone() }
         }
         let .Ok(up) = try std.path.parent(dir) else { break }
         if up == dir || up == "" { break }
         dir = up
     }
-    fail systo.Error { message: "no workspace found at or above $start (looked for pnpm-workspace.yaml or a package.json with \"workspaces\")" }
+    if nearest != "" { return nearest }
+    fail systo.Error { message: "no workspace found at or above $start (looked for pnpm-workspace.yaml, a package.json with \"workspaces\", or a package.json for single-package mode)" }
 }
 
 priv fn exists(path: str) -> bool needs { std.sys.Fs } fails { systo.Error } {

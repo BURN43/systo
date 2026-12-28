@@ -27,6 +27,29 @@ over `SYSTO_CONFIG`; without either, `<root>/turbo.json` (and then
 exist, and its contents are hashed as the root `turbo.json` would be: moving the
 same file to `<root>/turbo.json` gives the same task hashes.
 
+## Single-package repositories
+
+A repository root with a `package.json` and no workspace config
+(`pnpm-workspace.yaml` or a `workspaces` field) is a single-package workspace,
+matching Turborepo 2.11.17 single-package mode:
+
+- Task ids are bare names: `build`, not `//#build` or `pkg#build`.
+- `tasks.build` in `turbo.json` applies to the root package. `dependsOn`
+  entries starting with `^` are accepted and ignored (there are no internal
+  dependencies); a plain `build` dependency in `build` is a cycle error.
+- `systo run build --filter=./` and `--filter=//` select the root package;
+  filters by package name fail as in Turborepo.
+- `--single-package` on a monorepo treats the root `package.json` as the only
+  package, ignoring workspaces.
+- src/package hash and cache work as usual (package root is the repo root).
+
+`systo init` on a single-package repo emits the common script tasks without
+`^build` dependencies (`test` depends on `build` when both exist), infers
+`build` outputs from the root package's framework, and learns them from
+`--snapshot`/`--observe` of the root directory. `--config` works the same way.
+`systo.toml` v2 loading is not yet adapted to single-package repos; use
+`turbo.json` (or `--config`).
+
 ## Repos without a task runner
 
 For a plain pnpm, npm, yarn or bun workspace (for example one that only runs
