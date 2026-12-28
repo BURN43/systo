@@ -17,10 +17,24 @@ pub struct Selector {
     pub name_pattern: str,
     /// directory glob relative to the workspace root (`apps/*`, `.` for the root)
     pub parent_dir: Option<str>,
+    /// `name...[range]`: keep packages that themselves or whose dependencies changed
+    pub match_dependencies: bool,
+    /// `[base...head]`, `[base..head]` or `[base]`: filter by files changed in git
+    pub git_range: Option<GitRange>,
 }
 
-/// Parses one `--filter` value. Git ranges (`[main...HEAD]`) and tags are refused as not
-/// supported yet.
+/// A git commit range attached to a selector (Turborepo's `GitRange`).
+@derive(std.Eq, std.Show)
+pub struct GitRange {
+    pub from_ref: str,
+    pub to_ref: Option<str>,
+    /// `[base]`: also count staged, unstaged and untracked files
+    pub include_uncommitted: bool,
+    /// `[base...head]`: start at merge-base(base, head)
+    pub merge_base: bool,
+}
+
+/// Parses one `--filter` value. Tags (`tag:ci`) are refused as not supported yet.
 pub fn parse(raw: str) -> Selector fails { clot.Error } {
     let s = Selector {
         raw: raw.clone(),
@@ -30,6 +44,8 @@ pub fn parse(raw: str) -> Selector fails { clot.Error } {
         exclude_self: false,
         name_pattern: "",
         parent_dir: .None,
+        match_dependencies: false,
+        git_range: .None,
     }
     let rest = raw.clone()
     if rest.starts_with("!") {
@@ -52,16 +68,75 @@ pub fn parse(raw: str) -> Selector fails { clot.Error } {
             rest = rest[1..rest.len()].clone()
         }
     }
-    if rest.contains("[") && rest.ends_with("]") {
-        fail clot.Error { message: "--filter=$raw: git range filters (`[main...HEAD]`) are not supported yet" }
-    }
     if rest.starts_with("tag:") {
         fail clot.Error { message: "--filter=$raw: tag filters are not supported yet" }
     }
-    // `name{dir}` (Turborepo's selector regex without the git range part)
-    if is_name(rest) {
-        s.name_pattern = rest
+    if range_at(rest) is .Some(at) {
+        let reference = rest[0..at].clone()
+        let range = parse_range(rest[at + 1..rest.len() - 1].clone())?
+        let pre = if reference.ends_with("...") {
+            s.match_dependencies = true
+            reference[0..reference.len() - 3].clone()
+        } else {
+            reference
+        }
+        parse_reference(mut s, pre, raw)?
+        s.git_range = .Some(range)
         return s
+    }
+    parse_reference(mut s, rest, raw)?
+    s
+}
+
+/// Index of the `[` that starts a trailing `[git range]`, when the rest is a valid
+/// `name{dir}[range]` shape for Turborepo's selector regex.
+priv fn range_at(s: str) -> Option<u64> {
+    if !s.ends_with("]") { return .None }
+    let .Some(at) = find_byte(s, '[') else { return .None }
+    if s[0..at].contains("[") || s[0..at].contains("]") { return .None }
+    let inner = s[at + 1..s.len() - 1]
+    if inner.contains("[") || inner.contains("]") { return .None }
+    .Some(at)
+}
+
+priv fn find_byte(s: str, b: u8) -> Option<u64> {
+    for i in 0..s.len() {
+        if s.byte(i) == b { return .Some(i) }
+    }
+    .None
+}
+
+/// `[base...head]`, `[base..head]` or `[base]` as Turborepo parses them.
+priv fn parse_range(inner: str) -> GitRange fails { clot.Error } {
+    let bad = if inner == "" { true } else { false }
+    if inner.contains("...") {
+        let .Ok(kv) = try std.text.split_once(inner, "...") else {
+            fail clot.Error { message: "invalid git range selector: $inner" }
+        }
+        if kv.before == "" || kv.after == "" {
+            fail clot.Error { message: "invalid git range selector: $inner" }
+        }
+        return GitRange { from_ref: kv.before.clone(), to_ref: .Some(kv.after.clone()), include_uncommitted: false, merge_base: true }
+    }
+    if inner.contains("..") {
+        let .Ok(kv) = try std.text.split_once(inner, "..") else {
+            fail clot.Error { message: "invalid git range selector: $inner" }
+        }
+        if kv.before == "" || kv.after == "" {
+            fail clot.Error { message: "invalid git range selector: $inner" }
+        }
+        return GitRange { from_ref: kv.before.clone(), to_ref: .Some(kv.after.clone()), include_uncommitted: false, merge_base: false }
+    }
+    if bad { fail clot.Error { message: "invalid git range selector: $inner" } }
+    GitRange { from_ref: inner.clone(), to_ref: .None, include_uncommitted: true, merge_base: false }
+}
+
+/// The name, `name{dir}` or directory part before a git range (or the whole selector).
+priv fn parse_reference(mut s: Selector, rest: str, raw: str) fails { clot.Error } {
+    if rest == "" { return }
+    if is_name(rest) {
+        s.name_pattern = rest.clone()
+        return
     }
     if braced(rest) is .Some(nd) {
         let (name, dir) = nd
@@ -70,14 +145,13 @@ pub fn parse(raw: str) -> Selector fails { clot.Error } {
         }
         s.name_pattern = name
         s.parent_dir = .Some(anchored(dir, raw)?)
-        return s
+        return
     }
     if rest == "." || rest == ".." || rest.starts_with("./") || rest.starts_with("../") {
         s.parent_dir = .Some(anchored(rest, raw)?)
-        return s
+        return
     }
-    s.name_pattern = rest
-    s
+    s.name_pattern = rest.clone()
 }
 
 /// `("name", "dir")` from `name{dir}`, when `name` is a valid name group.
@@ -124,7 +198,7 @@ priv fn anchored(dir: str, raw: str) -> str fails { clot.Error } {
 /// only excludes means "every package but". Only excludes keep the root package's tasks
 /// unless an exclude names the root (`!//`, `!.`). Directory selectors are matched, not
 /// checked for existence: [[select]] does that.
-pub fn resolve(ws: clot.workspace.Workspace, selectors: Vec<Selector>) -> Vec<str> fails { clot.Error } {
+pub fn resolve(ws: clot.workspace.Workspace, selectors: Vec<Selector>) -> Vec<str> needs { std.sys.Fs } fails { clot.Error } {
     let includes: Vec<Selector> = []
     let excludes: Vec<Selector> = []
     for s in selectors {
@@ -162,6 +236,8 @@ priv fn matches_root(s: Selector) -> bool {
 /// Package names and their internal dependencies; the root package's dependencies count as
 /// dependencies of every other package (Turborepo's root inputs).
 priv struct PackageGraph {
+    /// workspace root on disk, for git range filters
+    root: str,
     /// `//` first, then the workspace packages
     names: Vec<str>,
     dirs: Vec<str>,
@@ -184,7 +260,7 @@ priv fn PackageGraph.of(ws: clot.workspace.Workspace) -> PackageGraph {
         }
         deps.push(ds)
     }
-    PackageGraph { names, dirs, deps }
+    PackageGraph { root: ws.root.clone(), names, dirs, deps }
 }
 
 priv fn index_of(names: Vec<str>, wanted: Vec<str>) -> Vec<u64> {
@@ -196,7 +272,7 @@ priv fn index_of(names: Vec<str>, wanted: Vec<str>) -> Vec<u64> {
 }
 
 /// Everything the selectors select together (Turborepo's `filter_graph_with_selectors`).
-priv fn PackageGraph.select_all(g: PackageGraph, selectors: Vec<Selector>) -> Vec<str> fails { clot.Error } {
+priv fn PackageGraph.select_all(g: PackageGraph, selectors: Vec<Selector>) -> Vec<str> needs { std.sys.Fs } fails { clot.Error } {
     let n = g.names.len()
     let picked: Vec<bool> = Vec.filled(n, false)
     let rev = g.reversed()
@@ -224,14 +300,24 @@ priv fn PackageGraph.select_all(g: PackageGraph, selectors: Vec<Selector>) -> Ve
     out
 }
 
-/// The packages a selector matches by name and directory, before any `...` walk.
-priv fn PackageGraph.entry(g: PackageGraph, s: Selector) -> Vec<u64> fails { clot.Error } {
-    if s.name_pattern == "" && s.parent_dir is .None {
+/// The packages a selector matches by name, directory and git range, before any `...` walk.
+priv fn PackageGraph.entry(g: PackageGraph, s: Selector) -> Vec<u64> needs { std.sys.Fs } fails { clot.Error } {
+    if s.name_pattern == "" && s.parent_dir is .None && s.git_range is .None {
         fail clot.Error { message: "--filter=${s.raw}: selector must have a reference, directory, or name pattern" }
     }
     let exact = s.name_pattern != "" && !s.name_pattern.contains("*")
     if exact && !g.names.contains(s.name_pattern) {
         fail clot.Error { message: "No package found with name '${s.name_pattern}' in workspace" }
+    }
+    let changed: Vec<bool> = if s.git_range is .Some(range) {
+        g.changed(range)?
+    } else {
+        Vec.filled(g.names.len(), false)
+    }
+    let depends_on_changed: Vec<bool> = if s.match_dependencies {
+        g.depends_on(changed)
+    } else {
+        Vec.filled(g.names.len(), false)
     }
     let out: Vec<u64> = []
     for i in 0..g.names.len() {
@@ -243,9 +329,139 @@ priv fn PackageGraph.entry(g: PackageGraph, s: Selector) -> Vec<u64> fails { clo
                 continue
             }
         }
+        if s.git_range is .Some(_) {
+            if s.match_dependencies {
+                if !((changed[i] && !s.exclude_self) || depends_on_changed[i]) { continue }
+            } else if !changed[i] { continue }
+        }
         out.push(i)
     }
     out
+}
+
+/// Whether each package transitively depends on a changed package.
+priv fn PackageGraph.depends_on(g: PackageGraph, changed: Vec<bool>) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(g.names.len(), false)
+    for i in 0..g.names.len() {
+        let seen: Vec<bool> = Vec.filled(g.names.len(), false)
+        let stack: Vec<u64> = []
+        for d in g.deps[i] { stack.push(d) }
+        while !stack.is_empty() {
+            let d = stack.pop() ?? 0
+            if seen[d] { continue }
+            seen[d] = true
+            if changed[d] {
+                out[i] = true
+                break
+            }
+            for x in g.deps[d] { stack.push(x) }
+        }
+    }
+    out
+}
+
+/// Packages that own files changed between the range's commits (and, for `[base]`, the
+/// working tree). `//` owns files outside every workspace package.
+priv fn PackageGraph.changed(g: PackageGraph, range: GitRange) -> Vec<bool> needs { std.sys.Fs } fails { clot.Error } {
+    let files = changed_files(g.root, range)?
+    let out: Vec<bool> = Vec.filled(g.names.len(), false)
+    for path in files {
+        let owner: u64 = 0
+        let owner_len: u64 = 0
+        for i in 1..g.names.len() {
+            let dir = g.dirs[i]
+            let n = dir.len()
+            if n == 0 || n <= owner_len { continue }
+            if path.starts_with(dir) && (path.len() == n || path.byte(n) == '/') {
+                owner = i
+                owner_len = n
+            }
+        }
+        out[owner] = true
+    }
+    out
+}
+
+/// Paths changed by `range`, relative to the workspace root.
+priv fn changed_files(root: str, range: GitRange) -> Vec<str> needs { std.sys.Fs } fails { clot.Error } {
+    let repo = git.index.resolve(root) catch {
+        std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read $path: $kind" },
+        e => if e == git.index.Error.NotARepo {
+            fail clot.Error { message: "$root is not part of a Git repository. Git is required for operations based on source control" }
+        } else {
+            fail clot.Error { message: "Unable to query SCM: Git error: $e" }
+        },
+    }
+    if repo.bare {
+        fail clot.Error { message: "$root is not part of a Git repository. Git is required for operations based on source control" }
+    }
+    let store = git.object.Store.open(repo) catch {
+        std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read $path: $kind" },
+        e => fail clot.Error { message: "Unable to query SCM: Git error: $e" },
+    }
+    let from_oid = resolve_rev(repo, mut store, range.from_ref)?
+    let to_spec = range.to_ref ?? "HEAD"
+    let to_oid = resolve_rev(repo, mut store, to_spec)?
+    let base_tree = if range.merge_base {
+        let (a, _) = git.object.Store.peel_to_commit(mut store, from_oid) catch {
+            std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read $path: $kind" },
+            e => fail clot.Error { message: "Unable to query SCM: Git error: $e" },
+        }
+        let (b, _) = git.object.Store.peel_to_commit(mut store, to_oid) catch {
+            std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read $path: $kind" },
+            e => fail clot.Error { message: "Unable to query SCM: Git error: $e" },
+        }
+        let base = git.rev.merge_base(mut store, a, b) catch {
+            std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read $path: $kind" },
+            e => fail clot.Error { message: "Unable to query SCM: Git error: $e" },
+        }
+        let .Some(base) = base else {
+            fail clot.Error { message: "Unable to query SCM: Git error: no merge base for '${range.from_ref}' and '$to_spec'" }
+        }
+        git.object.Store.peel_to_tree(mut store, base) catch {
+            std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read $path: $kind" },
+            e => fail clot.Error { message: "Unable to query SCM: Git error: $e" },
+        }
+    } else {
+        git.object.Store.peel_to_tree(mut store, from_oid) catch {
+            std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read $path: $kind" },
+            e => fail clot.Error { message: "Unable to query SCM: Git error: $e" },
+        }
+    }
+    let new_tree = git.object.Store.peel_to_tree(mut store, to_oid) catch {
+        std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read $path: $kind" },
+        e => fail clot.Error { message: "Unable to query SCM: Git error: $e" },
+    }
+    let diffs = git.diff.diff_trees(mut store, .Some(base_tree), .Some(new_tree), git.diff.TreeDiffOptions.default()) catch {
+        std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read $path: $kind" },
+        e => fail clot.Error { message: "Unable to query SCM: Git error: $e" },
+    }
+    let raw: Vec<str> = []
+    for d in diffs { raw.push(d.path.clone()) }
+    if range.include_uncommitted {
+        let entries = git.status.status(repo, git.status.Options.default()) catch {
+            std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read $path: $kind" },
+            e => fail clot.Error { message: "Unable to query SCM: Git error: $e" },
+        }
+        for e in entries { raw.push(e.path.clone()) }
+    }
+    let prefix = repo.prefix.clone()
+    let out: Vec<str> = []
+    for path in raw {
+        if prefix == "" {
+            out.push(path.clone())
+        } else if path.starts_with(prefix) {
+            out.push(path[prefix.len()..].clone())
+        }
+    }
+    out
+}
+
+priv fn resolve_rev(repo: git.Repo, mut store: git.object.Store, spec: str) -> git.Oid needs { std.sys.Fs } fails { clot.Error } {
+    git.rev.rev_parse(repo, mut store, spec) catch {
+        std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read $path: $kind" },
+        e => fail clot.Error { message: "Unable to query SCM: Git error: unknown revision or path '$spec': $e" },
+    }
 }
 
 priv fn PackageGraph.reversed(g: PackageGraph) -> Vec<Vec<u64>> {

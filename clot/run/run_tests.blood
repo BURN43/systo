@@ -256,7 +256,7 @@ test "--dry=text prints the tasks without running them" {
 }
 
 @timeout(ms: 120000)
-test "--filter scopes the run; a git range filter is refused as not supported yet" {
+test "--filter scopes the run; a git range filter outside a repository is an error" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-run")?
         let root = t.path()
@@ -272,7 +272,7 @@ test "--filter scopes the run; a git range filter is refused as not supported ye
         assert doc.get("tasks")?.len() == 2
         assert doc.get("tasks")?.at(1)?.get("taskId")?.as_str() == .Some("ui#build")
         assert code2 == 1
-        assert err.contains("clot: --filter=[main...HEAD]: git range filters (`[main...HEAD]`) are not supported yet")
+        assert err.contains("is not part of a Git repository")
     }
 }
 

@@ -65,8 +65,10 @@ Options:
   --continue           keep running after a task fails
   -F, --filter=<sel>   run only in the selected packages: `web`, `lib-*`, `web...` (with its
                        dependencies), `...lib` (with its dependents), `^` (without the
-                       package itself), `!docs` (exclude), `./apps/*` (by directory);
-                       repeatable. Git ranges like `[main...HEAD]` are not supported yet
+                       package itself), `!docs` (exclude), `./apps/*` (by directory),
+                       `[main...HEAD]` (packages changed between merge-base and HEAD),
+                       `[HEAD^1]` (also uncommitted changes), `web{apps/*}` (by directory);
+                       repeatable
   --concurrency=<n>    run at most n tasks at once (default: turbo.json's
                        "concurrency", else 10)
   --env-mode=<mode>    `strict` (default): tasks see only Turborepo's built-in variables and
