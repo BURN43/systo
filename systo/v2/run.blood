@@ -16,6 +16,7 @@ pub fn detect(start: str) -> Loader needs { std.sys.Fs } fails { systo.Error } {
         let turbo_jsonc = file_exists(systo.workspace.join_rel(dir, "turbo.jsonc"))?
         let toml = file_exists(systo.workspace.join_rel(dir, "systo.toml"))?
         let blood = file_exists(systo.workspace.join_rel(dir, "workspace.blood"))?
+        let blood_pkg = file_exists(systo.workspace.join_rel(dir, "package.blood"))?
         let pnpm = file_exists(systo.workspace.join_rel(dir, "pnpm-workspace.yaml"))?
         let manifest = systo.workspace.join_rel(dir, "package.json")
         let js_ws = if file_exists(manifest)? {
@@ -29,7 +30,7 @@ pub fn detect(start: str) -> Loader needs { std.sys.Fs } fails { systo.Error } {
             fail systo.Error { message: "$dir has both turbo.json and systo.toml; keep one (turbo.json uses the Turborepo-compatible v1 loader, systo.toml the v2 loader)" }
         }
         if turbo { return .V1 }
-        if toml || blood { return .V2(dir) }
+        if toml || blood || blood_pkg { return .V2(dir) }
         if pnpm || js_ws { return .V1 }
         let .Ok(up) = try std.path.parent(dir) else { break }
         if up == dir || up == "" { break }
@@ -113,13 +114,18 @@ pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, root: str) -> u8 ne
 
 priv fn config_source(root: str) -> str needs { std.sys.Fs } {
     let has_toml = std.sys.Fs.exists(systo.workspace.join_rel(root.clone(), "systo.toml")) catch { std.sys.IoError { .. } => false }
-    let has_blood = std.sys.Fs.exists(systo.workspace.join_rel(root, "workspace.blood")) catch { std.sys.IoError { .. } => false }
+    let has_blood = std.sys.Fs.exists(systo.workspace.join_rel(root.clone(), "workspace.blood")) catch { std.sys.IoError { .. } => false }
+    let has_pkg = std.sys.Fs.exists(systo.workspace.join_rel(root, "package.blood")) catch { std.sys.IoError { .. } => false }
     if has_toml && has_blood {
         "systo.toml and workspace.blood built-ins"
+    } else if has_toml && has_pkg {
+        "systo.toml and package.blood built-ins"
     } else if has_toml {
         "systo.toml"
     } else if has_blood {
         "workspace.blood built-ins"
+    } else if has_pkg {
+        "package.blood built-ins"
     } else {
         "systo.toml"
     }

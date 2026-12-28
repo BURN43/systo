@@ -399,6 +399,33 @@ test "Blood root member inputs skip nested members unless a dependency edge conn
 }
 
 @timeout(ms: 120000)
+test "single-package Blood repo with only package.blood gets the default Blood tasks" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-solo")?
+        let root = t.path()
+        let r = try t_put("$root/package.blood", "Package {\n    name: \"solo\"\n    entry: \"solo.main\"\n}\n")
+        let r2 = try t_put("$root/main.blood", "pub fn main() -> u8 { 0 }\n")
+        let r3 = try t_put("$root/solo_tests.blood", "test \"solo ok\" { assert true }\n")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["run", "test", "check", "lint", "build", "--dry=json"], root)
+        let out = stdout_text()
+        let parsed = try std.json.Value.parse(out)
+        t.close()?
+        let doc = parsed?
+        r?
+        r2?
+        r3?
+        assert code == 0
+        assert doc.get("packageManager")?.as_str() == .Some("blood")
+        assert out.contains("solo#test") && out.contains("solo#build")
+        assert out.contains("//#check") && out.contains("//#lint")
+        assert out.contains("blood build solo.main -o out/solo")
+        assert out.contains("blood test solo_tests.blood --slot systo-solo-test")
+    }
+}
+
+@timeout(ms: 120000)
 test "Blood workspace: build orders package.blood deps and a dependency change misses dependents" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("systo-v2-blood-order")?

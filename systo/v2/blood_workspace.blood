@@ -22,27 +22,33 @@ priv struct BloodDep {
 pub fn blood_packages(root: str) -> Vec<BloodPkg> needs { std.sys.Fs } fails { systo.Error } {
     let out: Vec<BloodPkg> = []
     let ws_path = systo.workspace.join_rel(root, "workspace.blood")
-    if !exists(ws_path)? { return out }
-    let text = read_text(ws_path)?
-    let .Some(members) = members_of(text) else {
-        fail systo.Error { message: "$ws_path: no `members` list" }
-    }
-    let dirs: Set<str> = Set.new()
-    for g in members {
-        let clean = trim_glob(g)
-        let excluded = clean.starts_with("!")
-        let pat = if excluded { trim_glob(clean[1..clean.len()].clone()) } else { clean.clone() }
-        for dir in expand_dirs(root, pat)? {
-            if excluded {
-                dirs.remove(dir.clone())
-            } else if exists(systo.workspace.join_rel(root, systo.workspace.join_rel(dir, "package.blood")))? {
-                dirs.insert(dir.clone())
+    let pkg_path = systo.workspace.join_rel(root, "package.blood")
+    let sorted: Vec<str> = []
+    if exists(ws_path)? {
+        let text = read_text(ws_path)?
+        let .Some(members) = members_of(text) else {
+            fail systo.Error { message: "$ws_path: no `members` list" }
+        }
+        let dirs: Set<str> = Set.new()
+        for g in members {
+            let clean = trim_glob(g)
+            let excluded = clean.starts_with("!")
+            let pat = if excluded { trim_glob(clean[1..clean.len()].clone()) } else { clean.clone() }
+            for dir in expand_dirs(root, pat)? {
+                if excluded {
+                    dirs.remove(dir.clone())
+                } else if exists(systo.workspace.join_rel(root, systo.workspace.join_rel(dir, "package.blood")))? {
+                    dirs.insert(dir.clone())
+                }
             }
         }
+        for d in dirs.items_view() { sorted.push(d.clone()) }
+        sorted.sort()
+    } else if exists(pkg_path)? {
+        sorted.push("")
+    } else {
+        return out
     }
-    let sorted: Vec<str> = []
-    for d in dirs.items_view() { sorted.push(d.clone()) }
-    sorted.sort()
     let specs: Vec<Vec<BloodDep>> = []
     for dir in sorted {
         let path = systo.workspace.join_rel(root, systo.workspace.join_rel(dir, "package.blood"))
