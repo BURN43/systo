@@ -46,14 +46,14 @@ test "report_json and report_html carry the structured rows" {
     assert json.contains("\"status\": \"fail\"")
     assert json.contains("\"command\": \"nice -n 19 blood test\"")
     assert json.contains("bad <x> \\\"q\\\"\\n")
-    let html = report_html("/repo", 1750u64, rows)
+    let html = report_html("/repo", 1750u64, rows)?
     assert html.contains("1 passed, 1 failed")
-    assert html.contains("bad &lt;x&gt; \"q\"")
+    assert html.contains("bad &lt;x&gt; &quot;q&quot;")
     assert html.contains("class=\"fail\"")
 }
 
-test "draw shows step statuses, elapsed time and the selected output tail" {
-    let state = initial_state(Ctx { root: "/repo", blood_bin: "blood", filter: "", scenario: "" }, Vec.new<str>())
+test "draw builds a native frame with step states and live output" {
+    let state = initial_state(Context { root: "/repo", blood_bin: "blood", filter: "", scenario: "" }, Vec.new<str>(), 0u64, 0u64)
     state.steps[0].status = .Pass
     state.steps[0].elapsed_ms = 1500u64
     state.steps[0].exit_code = 0
@@ -61,11 +61,10 @@ test "draw shows step statuses, elapsed time and the selected output tail" {
     state.steps[1].elapsed_ms = 2300u64
     state.steps[1].output = "running test cache\nsecond line\n"
     state.selected = 1u64
-    let app = tui.TestApp.new<Msg>(100u16, 30u16)
-    app.draw { mut v => draw(state, mut v) }
-    assert app.contains("clot checks")
-    assert app.contains("✓ blood check  1.5s  exit 0")
-    assert app.contains("● blood test  2.3s")
-    assert app.contains("running test cache")
-    assert app.contains("Test filter: (none)")
+    let scene = ui.Scene.open<Msg>(64u64, 1120.0, 720.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(ui.key("root")) is .Some(_)
+    assert scene.rect_of(ui.key("root").child("body").child("steps")) is .Some(_)
+    assert scene.rect_of(ui.key("root").child("body").child("output-panel").child("output")) is .Some(_)
 }

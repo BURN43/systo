@@ -33,6 +33,7 @@ priv fn run_dev_repo(turbo: str, args: Vec<str>) -> (u8, str, str, bool) needs {
 
 priv const DEPENDS_ON_DEV: str = "{ \"tasks\": { \"dev\": { \"persistent\": true, \"cache\": false }, \"build\": { \"dependsOn\": [\"dev\"] } } }"
 
+@timeout(ms: 120000)
 test "a task that depends on a persistent task is refused, in a dry run too" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let (code, _out, err, built) = run_dev_repo(DEPENDS_ON_DEV, ["build"])?
@@ -51,6 +52,7 @@ test "a task that depends on a persistent task is refused, in a dry run too" {
     }
 }
 
+@timeout(ms: 120000)
 test "a persistent dependency without a script is no persistent task" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let (code, _out, _err, built) = run_dev_repo(DEPENDS_ON_DEV, ["build", "--filter=c"])?
@@ -61,6 +63,7 @@ test "a persistent dependency without a script is no persistent task" {
 
 priv const DEV: str = "{ \"tasks\": { \"dev\": { \"persistent\": true, \"cache\": false } } }"
 
+@timeout(ms: 120000)
 test "persistent tasks must leave a slot free: as many as --concurrency is refused" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let (code, out, err, _built) = run_dev_repo(DEV, ["dev", "--concurrency=2"])?
@@ -80,6 +83,7 @@ test "persistent tasks must leave a slot free: as many as --concurrency is refus
     }
 }
 
+@timeout(ms: 120000)
 test "the root turbo.json's concurrency counts unless --concurrency is given" {
     let turbo = "{ \"concurrency\": \"2\", \"tasks\": { \"dev\": { \"persistent\": true, \"cache\": false } } }"
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {

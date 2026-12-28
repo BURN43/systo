@@ -148,6 +148,18 @@ test "env patterns match non-ASCII names by bytes" {
     assert names(matching(v, ["FOO_é*"])) == ["FOO_é1"]
 }
 
+@budget(max_heap_allocs: 64)
+priv fn budget_matching(vars: Map<str, str>, patterns: Vec<str>) -> u64 {
+    matching(vars, patterns).len()
+}
+
+test "env.matching stays within a small heap budget" {
+    let vars: Map<str, str> = Map.new()
+    vars.insert("A", "1")
+    vars.insert("B", "2")
+    assert budget_matching(vars, ["A", "!B*"]) == 1u64
+}
+
 test "pathological wildcard patterns match without exponential backtracking" {
     let long = long_a(60)
     let yes = vars([("${long}b", "1"), ("${long}c", "2")])

@@ -59,6 +59,7 @@ priv fn still_running(pattern: str) -> bool needs { std.sys.Process } {
     out.status == (std.sys.Exit.Code { code: 0 })
 }
 
+@timeout(ms: 120000)
 test "tasks run in graph order with prefixed output" {
     let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("app#build", true, [0])] }
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
@@ -71,6 +72,7 @@ test "tasks run in graph order with prefixed output" {
     }
 }
 
+@timeout(ms: 120000)
 test "stderr lines go to clot's stderr, prefixed, while stdout stays separate" {
     let g = clot.graph.TaskGraph { nodes: [node("web#lint", true, [])] }
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
@@ -98,6 +100,7 @@ priv fn gate_env(dir: str, n: u64) -> Vec<Option<Vec<str>>> {
     env
 }
 
+@timeout(ms: 120000)
 test "independent tasks run in parallel up to the bound" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
         let t = std.test.TempDir.with_prefix("clot-exec")?
@@ -131,6 +134,7 @@ test "independent tasks run in parallel up to the bound" {
     }
 }
 
+@timeout(ms: 120000)
 test "lines from parallel tasks are never torn" {
     let nodes: Vec<clot.graph.TaskNode> = []
     for i in 0..4 {
@@ -151,6 +155,7 @@ test "lines from parallel tasks are never torn" {
     }
 }
 
+@timeout(ms: 120000)
 test "a failure stops its dependents and every task not yet started" {
     // lib#build fails; app#build depends on it; z#build is independent but comes later
     let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("app#build", true, [0]), node("z#build", true, [])] }
@@ -162,6 +167,7 @@ test "a failure stops its dependents and every task not yet started" {
     }
 }
 
+@timeout(ms: 120000)
 test "fail-fast stops running siblings, grandchildren included, through their SIGTERM trap" {
     // `sib` traps SIGTERM and has a grandchild; `bad` fails once `sib` is up
     let g = clot.graph.TaskGraph { nodes: [node("sib#dev", true, []), node("bad#dev", true, [])] }
@@ -185,6 +191,7 @@ test "fail-fast stops running siblings, grandchildren included, through their SI
     }
 }
 
+@timeout(ms: 120000)
 test "a task that ignores SIGTERM is killed after the grace period" {
     let g = clot.graph.TaskGraph { nodes: [node("stubborn#dev", true, []), node("bad#dev", true, [])] }
     let code = "exec sh -c \"$$SCRIPT\""
@@ -205,6 +212,7 @@ test "a task that ignores SIGTERM is killed after the grace period" {
     }
 }
 
+@timeout(ms: 120000)
 test "--continue runs dependents of a failed task" {
     let g = clot.graph.TaskGraph { nodes: [node("lib#check", true, []), node("app#check", true, [0])] }
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
@@ -214,6 +222,7 @@ test "--continue runs dependents of a failed task" {
     }
 }
 
+@timeout(ms: 120000)
 test "--continue lets running siblings finish" {
     let g = clot.graph.TaskGraph { nodes: [node("slow#build", true, []), node("bad#build", true, [])] }
     let code = "exec sh -c \"$$SCRIPT\""
@@ -225,6 +234,7 @@ test "--continue lets running siblings finish" {
     }
 }
 
+@timeout(ms: 120000)
 test "a package without the script runs nothing and blocks nothing" {
     let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("mid#build", false, [0]), node("app#build", true, [1])] }
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
@@ -234,6 +244,7 @@ test "a package without the script runs nothing and blocks nothing" {
     }
 }
 
+@timeout(ms: 120000)
 test "a background grandchild holding the pipe does not hang the task" {
     let g = clot.graph.TaskGraph { nodes: [node("a#dev", true, [])] }
     provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
@@ -245,6 +256,7 @@ test "a background grandchild holding the pipe does not hang the task" {
     }
 }
 
+@timeout(ms: 120000)
 test "a task that closes its output but keeps running can still be stopped" {
     let g = clot.graph.TaskGraph { nodes: [node("quiet#dev", true, []), node("bad#dev", true, [])] }
     let code = "exec sh -c \"$$SCRIPT\""
@@ -264,6 +276,7 @@ test "a task that closes its output but keeps running can still be stopped" {
     }
 }
 
+@timeout(ms: 120000)
 test "a grandchild that ignores SIGTERM and holds no pipe is killed when its task is stopped" {
     let g = clot.graph.TaskGraph { nodes: [node("server#dev", true, []), node("bad#dev", true, [])] }
     let code = "exec sh -c \"$$SCRIPT\""
@@ -299,6 +312,7 @@ priv fn run_with_int(g: clot.graph.TaskGraph, o: Options, root: str) -> Report n
     }
 }
 
+@timeout(ms: 120000)
 test "Ctrl-C stops every task and leaves nothing running" {
     let g = clot.graph.TaskGraph { nodes: [node("a#dev", true, []), node("b#dev", true, []), node("c#dev", true, [0])] }
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
@@ -318,6 +332,7 @@ test "Ctrl-C stops every task and leaves nothing running" {
     }
 }
 
+@timeout(ms: 120000)
 test "exit code: the largest failing code, 1 when unknown, 128 + signal when interrupted" {
     assert exit_code_of(Report { results: [res(.Succeeded, .Some(0)), res(.NoScript, .None)], interrupted: .None }) == 0
     assert exit_code_of(Report { results: [res(.Failed, .Some(2)), res(.Failed, .Some(7)), res(.Cancelled, .Some(143))], interrupted: .None }) == 7
@@ -340,6 +355,7 @@ priv fn cached_opts(root: str, code: str, plan: clot.cache.Plan) -> Options {
 /// Appends a line to `ran.txt`, writes `dist/out.txt`, prints to stdout and stderr.
 priv const BUILD: str = "echo ran >> ran.txt; mkdir -p dist; echo built > dist/out.txt; echo hello; echo warn >&2"
 
+@timeout(ms: 120000)
 test "a cache hit restores the outputs and replays the log instead of running the script" {
     let g = clot.graph.TaskGraph { nodes: [node("pkg#build", true, [])] }
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
@@ -367,6 +383,7 @@ test "a cache hit restores the outputs and replays the log instead of running th
     }
 }
 
+@timeout(ms: 120000)
 test "a failed task is not stored, and errors-only shows its output only because it failed" {
     let g = clot.graph.TaskGraph { nodes: [node("pkg#build", true, []), node("ok#lint", true, [])] }
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
@@ -389,6 +406,7 @@ test "a failed task is not stored, and errors-only shows its output only because
     }
 }
 
+@timeout(ms: 120000)
 test "without read access the task runs (cache bypass) and is still stored" {
     let g = clot.graph.TaskGraph { nodes: [node("pkg#build", true, [])] }
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {

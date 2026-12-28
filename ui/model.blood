@@ -14,7 +14,7 @@ pub struct StepSpec {
     pub title: str
 }
 
-pub struct Ctx {
+pub struct Context {
     pub root: str
     pub blood_bin: str
     pub filter: str
@@ -206,33 +206,24 @@ pub fn command_text(kind: StepKind, blood_bin: str, filter: str, scenario: str) 
     std.text.join(command_for(kind, blood_bin, filter, scenario), " ")
 }
 
-fn push_escaped(mut b: std.bytes.Bytes, s: str, json: bool) {
+priv fn push_html(mut b: std.bytes.Bytes, s: str) {
     for c in s.chars() {
-        if c == 34u32 {
-            if json { b.push_str("\\\"") } else { b.push_str("\"") }
-        } else if c == 92u32 {
-            b.push_str("\\\\")
-        } else if c == 10u32 {
-            b.push_str("\\n")
-        } else if c == 13u32 {
-            b.push_str("\\r")
-        } else if c == 9u32 {
-            b.push_str("\\t")
-        } else if c < 32u32 {
-            b.push_str("?")
-        } else if !json && c == 38u32 {
-            b.push_str("&amp;")
-        } else if !json && c == 60u32 {
-            b.push_str("&lt;")
-        } else if !json && c == 62u32 {
-            b.push_str("&gt;")
+        if c == 38u32 { b.push_str("&amp;") }
+        else if c == 60u32 { b.push_str("&lt;") }
+        else if c == 62u32 { b.push_str("&gt;") }
+        else if c == 34u32 { b.push_str("&quot;") }
+        else if c == 39u32 { b.push_str("&#39;") }
+        else if (c < 32u32 && c != 10u32 && c != 9u32) || c == 127u32 {
+            b.push_str("&#")
+            b.push_u64(c.to_u64())
+            b.push_str(";")
         } else {
             let _ = b.push_scalar(c)
         }
     }
 }
 
-fn count_status(rows: Vec<ResultRow>, want: Status) -> u64 {
+priv fn count_status(rows: Vec<ResultRow>, want: Status) -> u64 {
     let n = 0u64
     for r in rows {
         if r.status == want { n += 1 }
@@ -240,53 +231,57 @@ fn count_status(rows: Vec<ResultRow>, want: Status) -> u64 {
     n
 }
 
+@derive(std.Json)
+priv struct Report {
+    version: u64,
+    root: str,
+    started_at_ms: i64,
+    elapsed_ms: u64,
+    passed: u64,
+    failed: u64,
+    steps: Vec<ReportStep>,
+}
+
+@derive(std.Json)
+priv struct ReportStep {
+    id: str,
+    title: str,
+    command: str,
+    status: str,
+    exit_code: i64,
+    elapsed_ms: u64,
+    output: str,
+}
+
 /// Stable JSON report: the single structured source for the TUI, CI artifacts and HTML.
 pub fn report_json(root: str, started_ms: i64, elapsed_ms: u64, rows: Vec<ResultRow>) -> str {
-    let b = std.bytes.Bytes.new()
-    b.push_str("{\n")
-    b.push_str("  \"version\": 1,\n")
-    b.push_str("  \"root\": \"")
-    push_escaped(mut b, root, true)
-    b.push_str("\",\n")
-    b.push_str("  \"started_at_ms\": ")
-    b.push_i64(started_ms)
-    b.push_str(",\n")
-    b.push_str("  \"elapsed_ms\": ")
-    b.push_u64(elapsed_ms)
-    b.push_str(",\n")
-    b.push_str("  \"passed\": ")
-    b.push_u64(count_status(rows, .Pass))
-    b.push_str(",\n")
-    b.push_str("  \"failed\": ")
-    b.push_u64(count_status(rows, .Fail))
-    b.push_str(",\n")
-    b.push_str("  \"steps\": [\n")
-    for i in 0..rows.len() {
-        let r = rows[i]
-        b.push_str("    {\"id\": \"")
-        push_escaped(mut b, r.id, true)
-        b.push_str("\", \"title\": \"")
-        push_escaped(mut b, r.title, true)
-        b.push_str("\", \"command\": \"")
-        push_escaped(mut b, r.command, true)
-        b.push_str("\", \"status\": \"")
-        push_escaped(mut b, status_label(r.status), true)
-        b.push_str("\", \"exit_code\": ")
-        b.push_i64(r.exit_code)
-        b.push_str(", \"elapsed_ms\": ")
-        b.push_u64(r.elapsed_ms)
-        b.push_str(", \"output\": \"")
-        push_escaped(mut b, r.output, true)
-        b.push_str("\"}")
-        if i + 1 < rows.len() { b.push_str(",") }
-        b.push_str("\n")
+    let steps: Vec<ReportStep> = []
+    for r in rows {
+        steps.push(ReportStep {
+            id: r.id.clone(),
+            title: r.title.clone(),
+            command: r.command.clone(),
+            status: status_label(r.status).clone(),
+            exit_code: r.exit_code,
+            elapsed_ms: r.elapsed_ms,
+            output: r.output.clone(),
+        })
     }
-    b.push_str("  ]\n}\n")
-    b.to_str() ?? ""
+    let report = Report {
+        version: 1,
+        root: root.clone(),
+        started_at_ms: started_ms,
+        elapsed_ms: elapsed_ms,
+        passed: count_status(rows, .Pass),
+        failed: count_status(rows, .Fail),
+        steps: steps,
+    }
+    let text = std.json.encode_pretty_with(report, std.json.PrettyOptions { indent: 2, max_output: 0, escape_non_ascii: false })
+    "$text\n"
 }
 
 /// Static single-file HTML report built from the same rows as the JSON.
-pub fn report_html(root: str, elapsed_ms: u64, rows: Vec<ResultRow>) -> str {
+pub fn report_html(root: str, elapsed_ms: u64, rows: Vec<ResultRow>) -> str fails { std.Malformed } {
     let b = std.bytes.Bytes.new()
     b.push_str("<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n")
     b.push_str("<title>clot check report</title>\n")
@@ -300,29 +295,29 @@ pub fn report_html(root: str, elapsed_ms: u64, rows: Vec<ResultRow>) -> str {
     b.push_str(" passed, ")
     b.push_u64(count_status(rows, .Fail))
     b.push_str(" failed</strong> in ")
-    push_escaped(mut b, duration_label(elapsed_ms), false)
+    push_html(mut b, duration_label(elapsed_ms))
     b.push_str(" &middot; <code>")
-    push_escaped(mut b, root, false)
+    push_html(mut b, root)
     b.push_str("</code></p>\n<table>\n<tr><th>step</th><th>status</th><th>elapsed</th><th>exit</th><th>output</th></tr>\n")
     for i in 0..rows.len() {
         let r = rows[i]
         let cls = if r.status == .Fail { "fail" } else { "pass" }
         b.push_str("<tr><td><strong>")
-        push_escaped(mut b, r.title, false)
+        push_html(mut b, r.title)
         b.push_str("</strong><br><code>")
-        push_escaped(mut b, r.command, false)
+        push_html(mut b, r.command)
         b.push_str("</code></td><td class=\"")
         b.push_str(cls)
         b.push_str("\">")
-        push_escaped(mut b, status_label(r.status), false)
+        push_html(mut b, status_label(r.status))
         b.push_str("</td><td>")
-        push_escaped(mut b, duration_label(r.elapsed_ms), false)
+        push_html(mut b, duration_label(r.elapsed_ms))
         b.push_str("</td><td>")
         b.push_i64(r.exit_code)
         b.push_str("</td><td><pre>")
-        push_escaped(mut b, r.output, false)
+        push_html(mut b, r.output)
         b.push_str("</pre></td></tr>\n")
     }
     b.push_str("</table>\n</body></html>\n")
-    b.to_str() ?? ""
+    b.to_str()?
 }
