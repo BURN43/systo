@@ -41,6 +41,8 @@ pub struct RunOptions {
     /// `--framework-inference`: hash and pass the variables of a package's framework
     /// (`NEXT_PUBLIC_*` for Next.js); default on
     pub framework_inference: bool = true,
+    /// `--watch`: rerun affected tasks when input files change, until Ctrl-C
+    pub watch: bool = false,
 }
 
 @derive(std.Eq, std.Show)
@@ -85,6 +87,7 @@ Options:
                        them in the local cache (restored transparently)
   --output-logs=<mode> `full` (default), `hash-only`, `new-only`, `errors-only` or `none`;
                        overrides `outputLogs` from turbo.json
+  --watch              run once, then rerun affected tasks when input files change until Ctrl-C
   --color, --no-color  force or suppress colored task prefixes (default: auto; honors
                        NO_COLOR, FORCE_COLOR, and disables color when stdout is not a tty)
   -v, -vv              verbose: -v prints notes (e.g. ignored turbo.json keys); -vv also
@@ -106,12 +109,13 @@ pub fn parse(args: Vec<str>) -> Command fails { clot.Error } {
     if first == "--version" || first == "-V" { return .Version }
     if first == "--help" || first == "-h" || first == "help" { return .Help }
     let rest: Vec<str> = []
-    if first == "run" {
+    let watch_word = first == "watch"
+    if first == "run" || watch_word {
         for i in 1..args.len() { rest.push(args[i].clone()) }
     } else {
         rest = args.clone()
     }
-    let o = RunOptions { tasks: [], summarize: false, dry: .Off, cache_dir: .None, continue_on_error: false, filters: [], concurrency: clot.exec.DEFAULT_CONCURRENCY }
+    let o = RunOptions { tasks: [], summarize: false, dry: .Off, cache_dir: .None, continue_on_error: false, filters: [], concurrency: clot.exec.DEFAULT_CONCURRENCY, watch: watch_word }
     let i: u64 = 0
     while i < rest.len() {
         let a = rest[i].clone()
@@ -122,6 +126,8 @@ pub fn parse(args: Vec<str>) -> Command fails { clot.Error } {
             return .Help
         } else if flag == "--summarize" {
             o.summarize = bool_value(flag, value)?
+        } else if flag == "--watch" {
+            o.watch = bool_value(flag, value)?
         } else if flag == "--continue" {
             o.continue_on_error = continue_value(value)?
         } else if flag == "--concurrency" {

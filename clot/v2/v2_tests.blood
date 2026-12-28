@@ -48,7 +48,7 @@ command = "mkdir -p dist && echo hi > dist/out.txt && echo ran >> runs.txt"
 
 @timeout(ms: 120000)
 test "clot.toml shell tasks run, cache hit restores outputs, input change misses" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-v2")?
         let root = t.path()
         let r = try toml_repo(root)
@@ -88,7 +88,7 @@ test "clot.toml shell tasks run, cache hit restores outputs, input change misses
 
 @timeout(ms: 120000)
 test "clot.toml per-package override and explicit dependencies for non-JS packages" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-v2")?
         let root = t.path()
         let r = try t_put("$root/clot.toml", """
@@ -151,7 +151,7 @@ command = "echo test"
 
 @timeout(ms: 120000)
 test "both turbo.json and clot.toml is refused" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-v2")?
         let root = t.path()
         let r = try t_put("$root/turbo.json", "{ \"tasks\": { \"build\": {} } }")
@@ -168,7 +168,7 @@ test "both turbo.json and clot.toml is refused" {
 
 @timeout(ms: 120000)
 test "Blood workspace: packages and default build/test tasks are discovered with no config" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-v2-blood")?
         let root = t.path()
         let r = try t_put("$root/workspace.blood", """
@@ -205,7 +205,7 @@ Package {
 
 @timeout(ms: 120000)
 test "mixed repo: JS package with a script and Blood package under one config" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-v2-mixed")?
         let root = t.path()
         let r = try t_put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"workspaces\": [\"web\"] }")

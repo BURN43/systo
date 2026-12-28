@@ -74,7 +74,7 @@ priv fn still_running(pattern: str) -> bool needs { std.sys.Process } {
 @timeout(ms: 120000)
 test "tasks run in graph order with prefixed output" {
     let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("app#build", true, [0])] }
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let rep = run(g, opts("echo \"hello from $$0\"; printf 'tail'", false, 10))?
         assert outcomes(rep.results) == [Outcome.Succeeded, Outcome.Succeeded]
         let out = std.sys.Stdio.Capture.stdout_text()?
@@ -87,7 +87,7 @@ test "tasks run in graph order with prefixed output" {
 @timeout(ms: 120000)
 test "stderr lines go to clot's stderr, prefixed, while stdout stays separate" {
     let g = clot.graph.TaskGraph { nodes: [node("web#lint", true, [])] }
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let rep = run(g, opts("echo out1; echo err1 >&2; echo out2; printf 'err-tail' >&2", false, 10))?
         assert outcomes(rep.results) == [Outcome.Succeeded]
         assert std.sys.Stdio.Capture.stdout_text()? == "web:lint: out1\nweb:lint: out2\n"
@@ -114,7 +114,7 @@ priv fn gate_env(dir: str, n: u64) -> Vec<Option<Vec<str>>> {
 
 @timeout(ms: 120000)
 test "independent tasks run in parallel up to the bound" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-exec")?
         let root = t.path()
         let r: Option<()> = try {
@@ -155,7 +155,7 @@ test "lines from parallel tasks are never torn" {
     let g = clot.graph.TaskGraph { nodes }
     // 300 lines of 700 bytes each per task: longer than an atomic pipe write
     let code = "i=0; while [ $$i -lt 300 ]; do printf '%0700d\\n' $$i; i=$$((i+1)); done"
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let rep = run(g, opts(code, false, 4))?
         assert outcomes(rep.results) == [Outcome.Succeeded, Outcome.Succeeded, Outcome.Succeeded, Outcome.Succeeded]
         let lines = std.sys.Stdio.Capture.stdout_text()?.lines()
@@ -171,7 +171,7 @@ test "lines from parallel tasks are never torn" {
 test "a failure stops its dependents and every task not yet started" {
     // lib#build fails; app#build depends on it; z#build is independent but comes later
     let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("app#build", true, [0]), node("z#build", true, [])] }
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let rep = run(g, opts("exit 3", false, 1))?
         assert outcomes(rep.results) == [Outcome.Failed, Outcome.Skipped, Outcome.Skipped]
         assert rep.results[0].exit_code == .Some(3)
@@ -184,7 +184,7 @@ test "fail-fast stops running siblings, grandchildren included, through their SI
     // `sib` traps SIGTERM and has a grandchild; `bad` fails once `sib` is up
     let g = clot.graph.TaskGraph { nodes: [node("sib#dev", true, []), node("bad#dev", true, [])] }
     let code = "exec sh -c \"$$SCRIPT\""
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-exec")?
         let up = "${t.path()}/up"
         let sib = "trap 'echo got TERM; exit 143' TERM; echo up; touch $up; sleep 42517 & wait"
@@ -207,7 +207,7 @@ test "fail-fast stops running siblings, grandchildren included, through their SI
 test "a task that ignores SIGTERM is killed after the grace period" {
     let g = clot.graph.TaskGraph { nodes: [node("stubborn#dev", true, []), node("bad#dev", true, [])] }
     let code = "exec sh -c \"$$SCRIPT\""
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-exec")?
         // `bad` fails only once `stubborn` ignores SIGTERM, however slow the machine is
         let up = "${t.path()}/up"
@@ -227,7 +227,7 @@ test "a task that ignores SIGTERM is killed after the grace period" {
 @timeout(ms: 120000)
 test "--continue runs dependents of a failed task" {
     let g = clot.graph.TaskGraph { nodes: [node("lib#check", true, []), node("app#check", true, [0])] }
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let rep = run(g, opts("echo \"$$0 fails\"; exit 1", true, 10))?
         assert outcomes(rep.results) == [Outcome.Failed, Outcome.Failed]
         assert exit_code_of(rep) == 1
@@ -239,7 +239,7 @@ test "--continue lets running siblings finish" {
     let g = clot.graph.TaskGraph { nodes: [node("slow#build", true, []), node("bad#build", true, [])] }
     let code = "exec sh -c \"$$SCRIPT\""
     let o = Options { root: "/tmp", command: fake_pm(code), continue_on_error: true, concurrency: 10, env: [.Some(["SCRIPT=sleep 0.4; echo done", "PATH=/usr/bin:/bin"]), .Some(["SCRIPT=exit 2", "PATH=/usr/bin:/bin"])] }
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let rep = run(g, o)?
         assert outcomes(rep.results) == [Outcome.Succeeded, Outcome.Failed]
         assert std.sys.Stdio.Capture.stdout_text()? == "slow:build: done\n"
@@ -249,7 +249,7 @@ test "--continue lets running siblings finish" {
 @timeout(ms: 120000)
 test "a package without the script runs nothing and blocks nothing" {
     let g = clot.graph.TaskGraph { nodes: [node("lib#build", true, []), node("mid#build", false, [0]), node("app#build", true, [1])] }
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let rep = run(g, opts("echo ran", false, 10))?
         assert outcomes(rep.results) == [Outcome.Succeeded, Outcome.NoScript, Outcome.Succeeded]
         assert std.sys.Stdio.Capture.stdout_text()? == "lib:build: ran\napp:build: ran\n"
@@ -259,7 +259,7 @@ test "a package without the script runs nothing and blocks nothing" {
 @timeout(ms: 120000)
 test "a background grandchild holding the pipe does not hang the task" {
     let g = clot.graph.TaskGraph { nodes: [node("a#dev", true, [])] }
-    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t0 = std.sys.Clock.now()
         let rep = run(g, opts("sleep 42519 & echo started; exit 0", false, 10))?
         assert outcomes(rep.results) == [Outcome.Succeeded]
@@ -272,7 +272,7 @@ test "a background grandchild holding the pipe does not hang the task" {
 test "a task that closes its output but keeps running can still be stopped" {
     let g = clot.graph.TaskGraph { nodes: [node("quiet#dev", true, []), node("bad#dev", true, [])] }
     let code = "exec sh -c \"$$SCRIPT\""
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-exec")?
         let up = "${t.path()}/up"
         let quiet = "exec >/dev/null 2>&1; touch $up; sleep 42520"
@@ -292,7 +292,7 @@ test "a task that closes its output but keeps running can still be stopped" {
 test "a grandchild that ignores SIGTERM and holds no pipe is killed when its task is stopped" {
     let g = clot.graph.TaskGraph { nodes: [node("server#dev", true, []), node("bad#dev", true, [])] }
     let code = "exec sh -c \"$$SCRIPT\""
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-exec")?
         let up = "${t.path()}/up"
         let server = "(trap '' TERM; touch $up; exec sleep 42522 >/dev/null 2>&1) & echo up; wait"
@@ -327,7 +327,7 @@ priv fn run_with_int(g: clot.graph.TaskGraph, o: Options, root: str) -> Report n
 @timeout(ms: 120000)
 test "Ctrl-C stops every task and leaves nothing running" {
     let g = clot.graph.TaskGraph { nodes: [node("a#dev", true, []), node("b#dev", true, []), node("c#dev", true, [0])] }
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-exec")?
         let root = t.path()
         let script = "touch $$MARK; sleep 42521 & sleep 42521 & wait"
@@ -370,7 +370,7 @@ priv const BUILD: str = "echo ran >> ran.txt; mkdir -p dist; echo built > dist/o
 @timeout(ms: 120000)
 test "a cache hit restores the outputs and replays the log instead of running the script" {
     let g = clot.graph.TaskGraph { nodes: [node("pkg#build", true, [])] }
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-exec-cache")?
         let root = t.path()
         let r: Option<()> = try {
@@ -398,7 +398,7 @@ test "a cache hit restores the outputs and replays the log instead of running th
 @timeout(ms: 120000)
 test "a failed task is not stored, and errors-only shows its output only because it failed" {
     let g = clot.graph.TaskGraph { nodes: [node("pkg#build", true, []), node("ok#lint", true, [])] }
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-exec-cache")?
         let root = t.path()
         let r: Option<()> = try {
@@ -421,7 +421,7 @@ test "a failed task is not stored, and errors-only shows its output only because
 @timeout(ms: 120000)
 test "without read access the task runs (cache bypass) and is still stored" {
     let g = clot.graph.TaskGraph { nodes: [node("pkg#build", true, [])] }
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
         let t = std.test.TempDir.with_prefix("clot-exec-cache")?
         let root = t.path()
         let r: Option<()> = try {
