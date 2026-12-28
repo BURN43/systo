@@ -116,6 +116,15 @@ and a warning is printed on stderr; a package whose framework is also unknown
 gets `outputs: []` with a louder warning that cache hits will not restore
 files. Without `--observe`, framework detection is used directly.
 
+Files the baseline build created that are not gitignored (for example
+`tsconfig.tsbuildinfo`) are added to that package's `build` outputs and
+excluded from its inputs (`"inputs": ["$TURBO_DEFAULT$", "!tsconfig.tsbuildinfo"]`;
+root files go to `//#build`), so they are cached and restored instead of
+changing the task hash after every build. `init` also prints a note when the
+repo nests another task runner (package `wireit`, `nx.json`, `lerna.json`
+with `useNx`, `rush.json`, `.moon`); for wireit, set `WIREIT_CACHE=none` when
+running systo so wireit's own cache cannot skip work systo decided to run.
+
 When the main app lives in the workspace root (for example a Shopify app with
 root `build`/`lint`/`typecheck` and script-less `extensions/*`), every selected
 root script also gets a root task `"//#<task>"` with the same dependencies as

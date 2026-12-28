@@ -1315,6 +1315,21 @@ test "measure state machine records steps, failure and stop" {
     }
 }
 
+test "measure-public demo shows react-router with the real measured numbers" {
+    let c = demo_compare("measure-public")
+    assert c.repo_name == "react-router"
+    assert c.no_runner
+    assert c.repo_info.contains("31 packages")
+    match c.measure_result {
+        .Some(m) => {
+            assert m.ok
+            assert m.baseline.ms == 7520u64 && m.cold.ms == 7680u64 && m.warm.ms == 3820u64
+            assert m.tasks == 30u64 && m.cache_hits == 12u64 && m.cache_total == 30u64
+        },
+        .None => assert false,
+    }
+}
+
 test "measure wording is honest about speed and cache" {
     assert measure_verdict(220000u64, 112000u64, 4000u64) == "2× faster on the first run, 55× with cache"
     assert measure_hero(220000u64, 112000u64, 4000u64) == "today 3m40s · systo 1m52s · cached 4.0s"

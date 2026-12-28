@@ -220,6 +220,18 @@ fn demo_no_runner() -> CompareState {
     c
 }
 
+fn demo_public_no_runner() -> CompareState {
+    let c = demo_no_runner()
+    c.path = "/Users/alex/code/react-router"
+    c.repo = c.path.clone()
+    c.repo_name = "react-router"
+    c.repo_info = "pnpm workspace · 31 packages · no task runner"
+    c.repo_packages = 31u64
+    c.tasks = ["build", "test", "lint", "typecheck", "dev", "start"]
+    c.baseline_cmd = "pnpm run build"
+    c
+}
+
 fn demo_measure_view(ok: bool, move stage: str) -> MeasureView {
     MeasureView {
         ok,
@@ -365,6 +377,33 @@ pub fn demo_compare(name: str) -> CompareState {
             c.busy = "measure"
             c.measure_steps = 4u8
             c.measure_base_ms = 220000u64
+            c
+        },
+        "repo-public" => demo_public_no_runner(),
+        "measuring-public" => {
+            let c = demo_public_no_runner()
+            c.busy = "measure"
+            c.measure_steps = 4u8
+            c.measure_base_ms = 7520u64
+            c
+        },
+        "measure-public" => {
+            // Real react-router build measurement (2026-12-28, Apple M5): baseline pnpm run build
+            // 7.52 s, systo cold 7.68 s, systo cached 3.82 s (mean of 5, hyperfine); 30 build tasks,
+            // 12 cache hits (15 playground tasks produced no dist outputs and rerun).
+            let c = demo_public_no_runner()
+            c.measure_steps = 6u8
+            c.measure_base_ms = 7520u64
+            c.measure_cold_ms = 7680u64
+            c.measure_warm_ms = 3820u64
+            let view = demo_measure_view(true, "")
+            view.baseline = ToolRun { ok: true, exit_code: 0, ms: 7520u64, out: "pnpm run build\nScope: 10 of 31 workspace projects\nDone in 7.5s\n", err: "" }
+            view.cold = ToolRun { ok: true, exit_code: 0, ms: 7680u64, out: "28 tasks built\nTime: 7.7s\n", err: "" }
+            view.warm = ToolRun { ok: true, exit_code: 0, ms: 3820u64, out: "Cached: 12 of 30 tasks\nTime: 3.8s\n", err: "" }
+            view.tasks = 30u64
+            view.cache_hits = 12u64
+            view.cache_total = 30u64
+            c.measure_result = .Some(view)
             c
         },
         "measure-result" => {
