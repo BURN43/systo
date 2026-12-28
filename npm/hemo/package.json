@@ -1,0 +1,14 @@
+{
+  "name": "hemo",
+  "version": "0.0.0",
+  "description": "hemo: a Turborepo-compatible monorepo task runner. Installs the prebuilt hemo binary for your platform.",
+  "keywords": ["monorepo", "task-runner", "turborepo", "build", "cache"],
+  "license": "MIT",
+  "homepage": "https://github.com/BURN43/hemo#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/BURN43/hemo.git", "directory": "npm/hemo" },
+  "bugs": "https://github.com/BURN43/hemo/issues",
+  "bin": { "hemo": "bin/hemo.js" },
+  "files": ["bin/hemo.js", "README.md", "LICENSE", "THIRD-PARTY-NOTICES.md"],
+  "engines": { "node": ">=18" },
+  "optionalDependencies": {}
+}

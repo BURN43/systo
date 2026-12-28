@@ -1,5 +1,5 @@
 // Shared types for the parity harness. Everything here is runner-independent:
-// turbo and clot results are both normalized into `ScenarioResult`.
+// turbo and hemo results are both normalized into `ScenarioResult`.
 
 /** One step of a scenario, as written in scenarios/*.json. */
 export type Step =

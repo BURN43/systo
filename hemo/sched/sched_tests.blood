@@ -1,0 +1,64 @@
+namespace hemo.sched
+
+test "all reachable scheduler states keep dependency, concurrency and fail-stop invariants" {
+    let fail_fast = Model { n: 4u8, width: 2u8, cont: false, deps: four_task_deps(), bug: 0u8 }
+    let space = verify.spec<Model, State, Act>(fail_fast).explore(.{ name: "scheduler-fail-fast" })
+    assert space.states_len() > 10u64
+    for idx in 0..space.states_len() {
+        let .Some(s) = space.get_cloned(idx) else { continue }
+        assert s.late == 0u8
+        let acts: Vec<Act> = []
+        verify.Model.actions(fail_fast, s, mut acts)
+        if acts.is_empty() {
+            // a quiescent state has no task left pending or running
+            for i in 0u8..4u8 {
+                let v = status(s, i)
+                assert v == OK || v == FAILED || v == SKIPPED || v == CANCELLED
+            }
+        }
+        let running = running_count(fail_fast, s)
+        assert running <= fail_fast.width
+    }
+}
+
+test "with --continue a dependent of a failed task runs, and every terminal state is closed" {
+    let cont = Model { n: 4u8, width: 2u8, cont: true, deps: four_task_deps(), bug: 0u8 }
+    let space = verify.spec<Model, State, Act>(cont).explore(.{ name: "scheduler-continue" })
+    let saw_dependent_after_failure = false
+    for idx in 0..space.states_len() {
+        let .Some(s) = space.get_cloned(idx) else { continue }
+        if status(s, 2u8) == OK && (status(s, 0u8) == FAILED || status(s, 1u8) == FAILED) {
+            saw_dependent_after_failure = true
+        }
+        let acts: Vec<Act> = []
+        verify.Model.actions(cont, s, mut acts)
+        if acts.is_empty() {
+            for i in 0u8..4u8 {
+                let v = status(s, i)
+                assert v == OK || v == FAILED || v == SKIPPED || v == CANCELLED
+            }
+        }
+    }
+    assert saw_dependent_after_failure
+}
+
+test "a one-worker scheduler still explores a nonempty state space" {
+    let m = Model { n: 4u8, width: 1u8, cont: false, deps: four_task_deps(), bug: 0u8 }
+    let space = verify.spec<Model, State, Act>(m).explore(.{ name: "scheduler-one-worker" })
+    assert space.states_len() > 5u64
+    for idx in 0..space.states_len() {
+        let .Some(s) = space.get_cloned(idx) else { continue }
+        assert running_count(m, s) <= 1u8
+    }
+}
+
+test "each broken scheduler rule is caught by the invariant it violates" {
+    let deps = verify.spec<Model, State, Act>(Model { n: 4u8, width: 2u8, cont: false, deps: four_task_deps(), bug: 1u8 }).try_explore(.{ name: "broken-deps" })
+    verify.breaks("ignores dependencies", deps.verdict, .{ op: .Some("scheduler"), kind: .Some(verify.FailureKind.Custom("dependency-order")) }).assert_caught()
+
+    let width = verify.spec<Model, State, Act>(Model { n: 4u8, width: 1u8, cont: false, deps: four_task_deps(), bug: 2u8 }).try_explore(.{ name: "broken-width" })
+    verify.breaks("ignores concurrency limit", width.verdict, .{ op: .Some("scheduler"), kind: .Some(verify.FailureKind.Custom("concurrency-exceeded")) }).assert_caught()
+
+    let stop = verify.spec<Model, State, Act>(Model { n: 4u8, width: 2u8, cont: false, deps: four_task_deps(), bug: 3u8 }).try_explore(.{ name: "broken-fail-stop" })
+    verify.breaks("starts after failure", stop.verdict, .{ op: .Some("scheduler"), kind: .Some(verify.FailureKind.Custom("start-after-failure")) }).assert_caught()
+}

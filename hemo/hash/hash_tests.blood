@@ -1,0 +1,535 @@
+namespace hemo.hash
+
+priv fn write_file(path: str, text: str) needs { std.sys.Fs } fails { hemo.Error } {
+    let r = try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+    }
+    if r is .Err(std.sys.IoError { kind, .. }) { fail hemo.Error { message: "write $path: $kind" } }
+}
+
+priv fn io(r: Result<(), std.sys.IoError>) fails { hemo.Error } {
+    if r is .Err(std.sys.IoError { kind, path }) { fail hemo.Error { message: "$path: $kind" } }
+}
+
+priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { hemo.Error } {
+    let cmd = std.sys.command("git")
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = dir.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME=$dir", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid"])
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { kind, .. } => fail hemo.Error { message: "git: $kind" },
+        std.sys.Nonzero { output } => fail hemo.Error { message: "git ${std.text.join(args, " ")}: ${output.stderr}" },
+    }
+    out.stdout
+}
+
+priv fn parts(files: Vec<FileHash>, deps: Vec<(str, str)>) -> TaskParts {
+    TaskParts { task_id: "web#build", definition: hemo.config.TaskDef { outputs: .Some(["dist/**"]) }, files: files.clone(), deps: deps.clone(), global: "", env: "", external_deps: "" }
+}
+
+/// A tiny deterministic generator: xorshift64* seeded per test case.
+@derive(Copy)
+priv struct Gen { state: u64 }
+
+@overflow(wrap)
+priv fn Gen.next(mut g: Gen) -> u64 {
+    let x = g.state
+    x = x ^ (x >> 12)
+    x = x ^ (x << 25)
+    x = x ^ (x >> 27)
+    g.state = x
+    x * 2685821657736338717
+}
+
+priv fn Gen.word(mut g: Gen) -> str {
+    let n = g.next() % 6 + 1
+    let s = ""
+    for _ in 0..n {
+        let c = (g.next() % 26).to_u8() + 'a'
+        s.push(std.text.from_utf8([c]) ?? "x")
+    }
+    s
+}
+
+priv fn files(dir: str, entries: Vec<hemo.inputs.Entry>) -> Vec<FileHash> needs { std.sys.Fs, std.tasks.Tasks } fails { hemo.Error } {
+    let cache: Map<str, str> = Map.new()
+    files_cached(dir, entries, mut cache)?
+}
+
+priv fn global_part(ws: hemo.workspace.Workspace, turbo: hemo.config.TurboJson, lock: hemo.lockfile.Lockfile) -> str needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { hemo.Error } {
+    let cache: Map<str, str> = Map.new()
+    let icache = hemo.inputs.Cache.new()
+    global_part_cached(ws, turbo, lock, mut cache, mut icache)?
+}
+
+priv fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.sys.Fs } fails { hemo.Error } {
+    let cache: Map<str, str> = Map.new()
+    global_files_cached(root, patterns, mut cache)?
+}
+
+priv fn package_files(ws: hemo.workspace.Workspace, dir: str) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { hemo.Error } {
+    let cache: Map<str, str> = Map.new()
+    let icache = hemo.inputs.Cache.new()
+    package_files_cached(ws, dir, mut cache, mut icache)?
+}
+
+priv fn task_files(ws: hemo.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { hemo.Error } {
+    let cache: Map<str, str> = Map.new()
+    let icache = hemo.inputs.Cache.new()
+    task_files_cached(ws, dir, inputs, outputs, mut cache, mut icache)?
+}
+
+test "a file is hashed by content, a symlink by its target" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("hemo-hash")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/a.txt", "one\n")?
+            write_file("$root/b.txt", "one\n")?
+            write_file("$root/target", "a.txt")?
+            io(try std.sys.Fs.symlink("a.txt", "$root/link"))?
+            let a = file("$root/a.txt", .File)?
+            let b = file("$root/b.txt", .File)?
+            let link = file("$root/link", .Symlink)?
+            let target_text = file("$root/target", .File)?
+            write_file("$root/a.txt", "two\n")?
+            let a2 = file("$root/a.txt", .File)?
+            let link_after_edit = file("$root/link", .Symlink)?
+            io(try std.sys.Fs.remove("$root/link"))?
+            io(try std.sys.Fs.symlink("b.txt", "$root/link"))?
+            let retargeted = file("$root/link", .Symlink)?
+            (a, b, link, target_text, a2, link_after_edit, retargeted)
+        }
+        t.close()?
+        let (a, b, link, target_text, a2, link_after_edit, retargeted) = r?
+        assert a == b
+        assert a != a2
+        // the link's target text, not the content it points to; and not like a file holding that text
+        assert link == link_after_edit
+        assert link != target_text
+        assert link != retargeted
+    }
+}
+
+test "the run cache keeps a path hashed as a file and as a symlink apart" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("hemo-hash")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/a.txt", "one\n")?
+            io(try std.sys.Fs.symlink("a.txt", "$root/l"))?
+            let cache: Map<str, str> = Map.new()
+            let as_file = files_cached(root, [hemo.inputs.Entry { path: "l", kind: .File }], mut cache)?
+            let as_link = files_cached(root, [hemo.inputs.Entry { path: "l", kind: .Symlink }], mut cache)?
+            let direct_file = file("$root/a.txt", .File)?
+            let direct_link = file("$root/l", .Symlink)?
+            (as_file, as_link, direct_file, direct_link)
+        }
+        t.close()?
+        let (as_file, as_link, direct_file, direct_link) = r?
+        assert as_file[0].hash == direct_file
+        assert as_link[0].hash == direct_link
+        assert as_file[0].hash != as_link[0].hash
+    }
+}
+
+test "an unreadable input fails instead of being skipped" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("hemo-hash")?
+        let root = t.path()
+        let entries: Vec<hemo.inputs.Entry> = [hemo.inputs.Entry { path: "missing.txt", kind: .File }]
+        let r = try files(root, entries)
+        t.close()?
+        assert r.is_err()
+    }
+}
+
+test "a dangling symlink is hashed by its target" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("hemo-hash")?
+        let root = t.path()
+        let r = try {
+            io(try std.sys.Fs.symlink("nowhere", "$root/l"))?
+            files(root, [hemo.inputs.Entry { path: "l", kind: .Symlink }])?
+        }
+        t.close()?
+        assert r?.len() == 1
+    }
+}
+
+test "same inputs give the same task hash regardless of order" (seed: u64) {
+    let g = Gen { state: seed * 7919 + 17 }
+    let fs: Vec<FileHash> = []
+    let n = g.next() % 8
+    for i in 0..n {
+        fs.push(FileHash { path: "${g.word()}/$i.ts", hash: g.word() })
+    }
+    let ds: Vec<(str, str)> = []
+    let m = g.next() % 4
+    for i in 0..m {
+        ds.push(("p$i#build", g.word()))
+    }
+    let h1 = task(parts(fs, ds))
+    // reversed order: same set, same hash
+    let rf: Vec<FileHash> = []
+    let k = fs.len()
+    for i in 0..k { rf.push(fs[k - 1 - i].clone()) }
+    let rd: Vec<(str, str)> = []
+    let j = ds.len()
+    for i in 0..j { rd.push(ds[j - 1 - i].clone()) }
+    assert task(parts(rf, rd)) == h1
+    assert task(parts(fs, ds)) == h1
+    // one more file, a changed dependency hash, a changed extension part: different hashes
+    let more = fs.clone()
+    more.push(FileHash { path: "extra.ts", hash: "e" })
+    assert task(parts(more, ds)) != h1
+    if !ds.is_empty() {
+        let changed = ds.clone()
+        changed[0] = ("p0#build", "${ds[0].1}x")
+        assert task(parts(fs, changed)) != h1
+    }
+    let p = parts(fs, ds)
+    p.global = "g"
+    assert task(p) != h1
+    let q = parts(fs, ds)
+    q.env = "API_URL=1"
+    assert task(q) != h1
+    let x = parts(fs, ds)
+    x.external_deps = "is-number@7"
+    assert task(x) != h1
+    let d = parts(fs, ds)
+    d.definition.outputs = .Some(["out/**"])
+    assert task(d) != h1
+}
+
+test "field boundaries can't be shifted to collide" {
+    let a = task(parts([FileHash { path: "ab", hash: "c" }], []))
+    let b = task(parts([FileHash { path: "a", hash: "bc" }], []))
+    assert a != b
+}
+
+/// The global hash of the workspace at `root` with `globalDependencies` = `deps`.
+priv fn global_of(root: str, deps: Vec<str>) -> str needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { hemo.Error } {
+    let ws = hemo.workspace.load(root)?
+    let turbo = hemo.config.TurboJson { global_dependencies: .Some(deps.clone()) }
+    global_part(ws, turbo, hemo.lockfile.load(root, ws.package_manager)?)?
+}
+
+test "git-tracked files matched by outputs are inputs even with explicit inputs" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("hemo-outputs-input")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"pnpm@10.4.1\" }")?
+            write_file("$root/pnpm-workspace.yaml", "packages:\n  - packages/*\n")?
+            write_file("$root/packages/app/package.json", "{ \"name\": \"app\", \"scripts\": { \"build\": \"echo\" } }")?
+            write_file("$root/packages/app/src/index.ts", "1")?
+            write_file("$root/packages/app/dist/out.js", "tracked")?
+            write_file("$root/packages/app/dist/untracked.js", "ignored")?
+            write_file("$root/packages/app/.gitignore", "dist/\n")?
+            let _ = git(root, ["init", "-q"])?
+            let _ = git(root, ["add", "-A"])?
+            let _ = git(root, ["add", "-f", "packages/app/dist/out.js"])?
+            let _ = git(root, ["commit", "-q", "-m", "init"])?
+            let ws = hemo.workspace.load(root)?
+            let got = task_files(ws, "packages/app", .Some(["src/**"]), .Some(["dist/**"]))?
+            let paths: Vec<str> = []
+            for f in got { paths.push(f.path.clone()) }
+            paths
+        }
+        t.close()?
+        let got = r?
+        assert got.contains("dist/out.js")
+        assert got.contains("src/index.ts")
+        assert !got.contains("dist/untracked.js")
+    }
+}
+
+test "a package's files include files of packages nested inside it, as in Turborepo" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("hemo-nested")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"pnpm@10.4.1\" }")?
+            write_file("$root/pnpm-workspace.yaml", "packages:\n  - packages/**\n")?
+            write_file("$root/packages/parent/package.json", "{ \"name\": \"parent\" }")?
+            write_file("$root/packages/parent/src/x.ts", "1")?
+            write_file("$root/packages/parent/nested/package.json", "{ \"name\": \"nested\" }")?
+            write_file("$root/packages/parent/nested/src/n.ts", "2")?
+            let ws = hemo.workspace.load(root)?
+            let got = package_files(ws, "packages/parent")?
+            let paths: Vec<str> = []
+            for f in got { paths.push(f.path.clone()) }
+            paths
+        }
+        t.close()?
+        let paths = r?
+        assert paths.contains("nested/package.json")
+        assert paths.contains("nested/src/n.ts")
+    }
+}
+
+test "globalDependencies normalises paths, follows symlinks to content and rejects invalid forms" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("hemo-global-deps")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/shared/target.env", "one")?
+            write_file("$root/targetdir/a.env", "a")?
+            io(try std.sys.Fs.symlink("shared/target.env", "$root/link.env"))?
+            io(try std.sys.Fs.symlink("targetdir", "$root/linkdir"))?
+            let normalized = global_files(root, ["shared/../shared/target.env"])?
+            let symlink = global_files(root, ["link.env"])?
+            let symlink_dir = global_files(root, ["linkdir"])?
+            write_file("$root/shared/target.env", "two")?
+            let normalized_changed = global_files(root, ["shared/../shared/target.env"])?
+            let symlink_changed = global_files(root, ["link.env"])?
+            write_file("$root/targetdir/a.env", "b")?
+            let symlink_dir_changed = global_files(root, ["linkdir"])?
+            let env_error = try global_files(root, ["$$TURBO_ROOT$/shared/target.env"])
+            let slash_error = try global_files(root, [".//shared/target.env"])
+            let abs_error = try global_files(root, ["/shared/target.env"])
+            (normalized, normalized_changed, symlink, symlink_changed, symlink_dir, symlink_dir_changed, env_error, slash_error, abs_error)
+        }
+        t.close()?
+        let (normalized, normalized_changed, symlink, symlink_changed, symlink_dir, symlink_dir_changed, env_error, slash_error, abs_error) = r?
+        assert normalized.len() == 1
+        assert normalized[0].path == "shared/target.env"
+        assert normalized[0].hash != normalized_changed[0].hash
+        assert symlink.len() == 1
+        assert symlink[0].hash != symlink_changed[0].hash
+        assert symlink_dir.len() >= 1
+        assert symlink_dir[0].hash != symlink_dir_changed[0].hash
+        assert env_error.is_err()
+        assert slash_error.is_err()
+        assert abs_error.is_err()
+    }
+}
+
+test "global hash follows transitive root dependencies" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("hemo-global-closure")?
+        let root = t.path()
+        let lock = "lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    devDependencies:
+      a:
+        specifier: workspace:*
+        version: link:packages/a
+
+  packages/a:
+    dependencies:
+      b:
+        specifier: workspace:*
+        version: link:../b
+
+  packages/b: {}
+
+  packages/c: {}
+
+packages: {}
+
+snapshots: {}
+"
+        let r = try {
+            write_file("$root/package.json", "{ \"name\": \"root\", \"packageManager\": \"pnpm@10.4.1\", \"devDependencies\": { \"a\": \"workspace:*\" } }")?
+            write_file("$root/pnpm-workspace.yaml", "packages:\n  - packages/*\n")?
+            write_file("$root/pnpm-lock.yaml", lock)?
+            write_file("$root/packages/a/package.json", "{ \"name\": \"a\", \"dependencies\": { \"b\": \"workspace:*\" } }")?
+            write_file("$root/packages/a/src/a.ts", "a")?
+            write_file("$root/packages/b/package.json", "{ \"name\": \"b\" }")?
+            write_file("$root/packages/b/src/b.ts", "b")?
+            write_file("$root/packages/c/package.json", "{ \"name\": \"c\" }")?
+            write_file("$root/packages/c/src/c.ts", "c")?
+            let base = global_of(root, [])?
+            write_file("$root/packages/a/src/a.ts", "a2")?
+            let direct = global_of(root, [])?
+            write_file("$root/packages/b/src/b.ts", "b2")?
+            let transitive = global_of(root, [])?
+            write_file("$root/packages/c/src/c.ts", "c2")?
+            let unrelated = global_of(root, [])?
+            (base, direct, transitive, unrelated)
+        }
+        t.close()?
+        let (base, direct, transitive, unrelated) = r?
+        assert direct != base
+        assert transitive != direct
+        assert unrelated == transitive
+    }
+}
+
+test "global hash: globalDependencies files, root engines, root dependencies and the lockfile" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("hemo-global")?
+        let root = t.path()
+        let lock = "lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    devDependencies:
+      typescript:
+        specifier: ^5.0.0
+        version: 5.4.0
+
+  packages/a: {}
+
+  packages/b:
+    dependencies:
+      is-number:
+        specifier: ^7.0.0
+        version: 7.0.0
+
+packages:
+
+  typescript@5.4.0:
+    resolution: {integrity: sha512-ts}
+
+  is-number@7.0.0:
+    resolution: {integrity: sha512-isn}
+
+snapshots:
+
+  typescript@5.4.0: {}
+
+  is-number@7.0.0: {}
+"
+        let manifest = "{ \"name\": \"root\", \"packageManager\": \"pnpm@10.4.1\", \"devDependencies\": { \"a\": \"workspace:*\" } }"
+        let deps: Vec<str> = ["config/**", "!config/skip.json", "tsconfig.json", "assets", "missing.txt"]
+        let r = try {
+            write_file("$root/package.json", manifest)?
+            write_file("$root/pnpm-workspace.yaml", "packages:\n  - packages/*\n")?
+            write_file("$root/pnpm-lock.yaml", lock)?
+            write_file("$root/packages/a/package.json", "{ \"name\": \"a\" }")?
+            write_file("$root/packages/a/src/x.ts", "1")?
+            write_file("$root/packages/b/package.json", "{ \"name\": \"b\" }")?
+            write_file("$root/packages/b/src/x.ts", "1")?
+            write_file("$root/config/shared.json", "{}")?
+            write_file("$root/config/skip.json", "{}")?
+            write_file("$root/tsconfig.json", "{}")?
+            write_file("$root/assets/logo.svg", "<svg/>")?
+            write_file("$root/.gitignore", "assets/\n")?
+            write_file("$root/config/node_modules/x/a.json", "{}")?
+            write_file("$root/README.md", "hi")?
+            let base = global_of(root, deps)?
+            let same = global_of(root, deps)?
+            write_file("$root/README.md", "changed")?
+            write_file("$root/config/skip.json", "{ \"changed\": 1 }")?
+            write_file("$root/config/node_modules/x/a.json", "{ \"changed\": 1 }")?
+            write_file("$root/packages/b/src/x.ts", "2")?
+            write_file("$root/pnpm-lock.yaml", "$lock\n\n")?
+            write_file("$root/package.json", "{ \"name\": \"root\", \"description\": \"x\", \"packageManager\": \"pnpm@10.4.1\", \"devDependencies\": { \"a\": \"workspace:*\" } }")?
+            let unrelated = global_of(root, deps)?
+            write_file("$root/config/shared.json", "{ \"changed\": 1 }")?
+            let dep_file = global_of(root, deps)?
+            write_file("$root/config/shared.json", "{}")?
+            write_file("$root/assets/logo.svg", "<svg></svg>")?
+            let ignored_dir_file = global_of(root, deps)?
+            write_file("$root/assets/logo.svg", "<svg/>")?
+            write_file("$root/new.json", "{}")?
+            let new_pattern = global_of(root, ["config/**", "!config/skip.json", "tsconfig.json", "assets", "missing.txt", "*.json"])?
+            write_file("$root/package.json", "{ \"name\": \"root\", \"engines\": { \"node\": \">=18\" }, \"packageManager\": \"pnpm@10.4.1\", \"devDependencies\": { \"a\": \"workspace:*\" } }")?
+            let engines = global_of(root, deps)?
+            write_file("$root/package.json", manifest)?
+            let back = global_of(root, deps)?
+            write_file("$root/packages/a/src/x.ts", "2")?
+            let root_internal = global_of(root, deps)?
+            write_file("$root/pnpm-lock.yaml", lock.replace("sha512-ts", "sha512-ts2"))?
+            let root_external = global_of(root, deps)?
+            (base, same, unrelated, dep_file, ignored_dir_file, new_pattern, engines, back, root_internal, root_external)
+        }
+        t.close()?
+        let (base, same, unrelated, dep_file, ignored_dir_file, new_pattern, engines, back, root_internal, root_external) = r?
+        assert base == same
+        // other root files, excluded and node_modules files, packages the root doesn't use,
+        // lockfile whitespace and package.json fields besides engines and dependencies: no change
+        assert unrelated == base
+        assert dep_file != base
+        // a directory pattern covers its files, even git-ignored ones
+        assert ignored_dir_file != base
+        assert new_pattern != base
+        assert engines != base
+        assert back == base
+        // the root's workspace dependency `a` and its external dependency closure
+        assert root_internal != back
+        assert root_external != root_internal
+    }
+}
+
+priv fn git_in(dir: str, args: Vec<str>) needs { std.sys.Process } fails { hemo.Error } {
+    let cmd = std.sys.command("git")
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = dir.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME=$dir", "GIT_CONFIG_NOSYSTEM=1"])
+    let _ = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { kind, .. } => fail hemo.Error { message: "git: $kind" },
+        std.sys.Nonzero { output } => fail hemo.Error { message: "git: ${output.stderr}" },
+    }
+}
+
+test "globalDependencies symlink loops terminate and list each file once" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("hemo-global-loop")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/shared/a.env", "a")?
+            io(try std.sys.Fs.make_dir_all("$root/shared/sub"))?
+            io(try std.sys.Fs.symlink("..", "$root/shared/sub/loop"))?
+            write_file("$root/other/b.env", "b")?
+            io(try std.sys.Fs.make_dir_all("$root/other/sub"))?
+            io(try std.sys.Fs.symlink("..", "$root/other/sub/loop"))?
+            let by_dir = global_files(root, ["shared"])?
+            let by_glob = global_files(root, ["**"])?
+            (by_dir, by_glob)
+        }
+        t.close()?
+        let (by_dir, by_glob) = r?
+        let dir_paths: Vec<str> = []
+        for f in by_dir { dir_paths.push(f.path.clone()) }
+        let glob_paths: Vec<str> = []
+        for f in by_glob { glob_paths.push(f.path.clone()) }
+        assert dir_paths == ["shared/a.env"]
+        assert glob_paths == ["other/b.env", "shared/a.env"]
+    }
+}
+
+test "globalDependencies a sparse checkout left out are still hashed" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.tasks.PoolTasks } {
+        let t = std.test.TempDir.with_prefix("hemo-hash")?
+        let root = t.path()
+        let r = try {
+            std.sys.Fs.make_dir_all("$root/cfg")?
+            std.sys.Fs.write("$root/cfg/c.json", std.bytes.of_str("{}"))?
+        }
+        let g = try {
+            let _ = git_in(root, ["init", "-q"])?
+            let _ = git_in(root, ["add", "-A"])?
+            let _ = git_in(root, ["sparse-checkout", "set", "--no-cone", "/*", "!/cfg/"])?
+        }
+        let on_disk = std.sys.Fs.exists("$root/cfg/c.json") ?? true
+        let got = try global_files(root, ["cfg/**"])
+        let excluded = try global_files(root, ["cfg/**", "!cfg/c.json"])
+        t.close()?
+        assert r is .Ok(_)
+        assert g is .Ok(_)
+        assert !on_disk
+        let found: Vec<str> = []
+        for f in got? { found.push(f.path.clone()) }
+        assert found == ["cfg/c.json"]
+        assert excluded?.is_empty()
+    }
+}
+
+@budget(max_heap_allocs: 32)
+priv fn budget_task(p: TaskParts) -> str {
+    task(p)
+}
+
+test "task hash stays within a small heap budget" {
+    let p = parts([], [])
+    assert budget_task(p).len() == 64u64
+}

@@ -1,0 +1,104 @@
+namespace hemo.run
+
+/// npm workspace: `a` and `b` have `dev` and `build` scripts, `c` only `build`. Each `build`
+/// touches `built` in its package. `turbo` is the root turbo.json.
+priv fn dev_repo(root: str, turbo: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<(str, str)> = [
+        ("package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"npm@11.0.0\", \"workspaces\": [\"packages/*\"] }"),
+        ("turbo.json", turbo.clone()),
+        ("packages/a/package.json", "{ \"name\": \"a\", \"version\": \"1.0.0\", \"scripts\": { \"dev\": \"echo dev a\", \"build\": \"touch built\" } }"),
+        ("packages/b/package.json", "{ \"name\": \"b\", \"version\": \"1.0.0\", \"scripts\": { \"dev\": \"echo dev b\", \"build\": \"touch built\" } }"),
+        ("packages/c/package.json", "{ \"name\": \"c\", \"version\": \"1.0.0\", \"scripts\": { \"build\": \"touch built\" } }"),
+    ]
+    for f in files {
+        let (rel, text) = f
+        let path = "$root/$rel"
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+    }
+}
+
+/// Exit code, stdout and stderr of `hemo <args>` in a fresh `dev_repo`, and whether any
+/// `build` ran.
+priv fn run_dev_repo(turbo: str, args: Vec<str>) -> (u8, str, str, bool) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals, std.sys.Stdio.CaptureControl, std.os.Libc } fails { std.sys.IoError } {
+    let t = std.test.TempDir.with_prefix("hemo-dev")?
+    let root = t.path()
+    let r = try dev_repo(root, turbo)
+    let code = execute(args, root)
+    let built = (std.sys.Fs.exists("$root/packages/a/built") ?? true) || (std.sys.Fs.exists("$root/packages/c/built") ?? true)
+    t.close()?
+    r?
+    (code, std.sys.Stdio.CaptureControl.stdout_text() ?? "", std.sys.Stdio.CaptureControl.stderr_text() ?? "", built)
+}
+
+priv const DEPENDS_ON_DEV: str = "{ \"tasks\": { \"dev\": { \"persistent\": true, \"cache\": false }, \"build\": { \"dependsOn\": [\"dev\"] } } }"
+
+@timeout(ms: 120000)
+test "a task that depends on a persistent task is refused, in a dry run too" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let (code, _out, err, built) = run_dev_repo(DEPENDS_ON_DEV, ["build"])?
+        assert code == 1
+        assert !built
+        assert err.contains("\"a#dev\" is a persistent task, \"a#build\" cannot depend on it\n")
+        assert err.contains("\"b#dev\" is a persistent task, \"b#build\" cannot depend on it\n")
+        // c has no dev script: its build may depend on c#dev (Turborepo 2.11.17)
+        assert !err.contains("c#")
+    }
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let (code, out, err, _built) = run_dev_repo(DEPENDS_ON_DEV, ["build", "--dry=json"])?
+        assert code == 1
+        assert out == ""
+        assert err.contains("\"a#dev\" is a persistent task, \"a#build\" cannot depend on it")
+    }
+}
+
+@timeout(ms: 120000)
+test "a persistent dependency without a script is no persistent task" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let (code, _out, _err, built) = run_dev_repo(DEPENDS_ON_DEV, ["build", "--filter=c"])?
+        assert code == 0
+        assert built
+    }
+}
+
+priv const DEV: str = "{ \"tasks\": { \"dev\": { \"persistent\": true, \"cache\": false } } }"
+
+@timeout(ms: 120000)
+test "persistent tasks must leave a slot free: as many as --concurrency is refused" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let (code, out, err, _built) = run_dev_repo(DEV, ["dev", "--concurrency=2"])?
+        assert code == 1
+        assert out == ""
+        assert err.contains("You have 2 persistent tasks but `hemo` is configured for concurrency of 2. Set `--concurrency` to at least 3")
+    }
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let (code, out, _err, _built) = run_dev_repo(DEV, ["dev", "--concurrency=3"])?
+        assert code == 0
+        assert out.contains("a:dev: dev a\n") && out.contains("b:dev: dev b\n")
+    }
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        // a dry run doesn't check the concurrency
+        let (code, _out, _err, _built) = run_dev_repo(DEV, ["dev", "--concurrency=1", "--dry=json"])?
+        assert code == 0
+    }
+}
+
+@timeout(ms: 120000)
+test "the root turbo.json's concurrency counts unless --concurrency is given" {
+    let turbo = "{ \"concurrency\": \"2\", \"tasks\": { \"dev\": { \"persistent\": true, \"cache\": false } } }"
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let (code, _out, err, _built) = run_dev_repo(turbo, ["dev"])?
+        assert code == 1
+        assert err.contains("configured for concurrency of 2.")
+    }
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let (code, _out, _err, _built) = run_dev_repo(turbo, ["dev", "--concurrency=3"])?
+        assert code == 0
+    }
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        // Turborepo wants a string
+        let (code, _out, err, _built) = run_dev_repo("{ \"concurrency\": 2, \"tasks\": {} }", ["dev"])?
+        assert code == 1
+        assert err.contains("concurrency")
+    }
+}

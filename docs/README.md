@@ -1,10 +1,10 @@
-# clot documentation
+# hemo documentation
 
 User-facing documentation:
 
 - [installing.md](installing.md) — install script, Homebrew, npm package,
   releases, platforms and the macOS Compare app
-- [configuration.md](configuration.md) — `clot.toml` (v2) and native Blood
+- [configuration.md](configuration.md) — `hemo.toml` (v2) and native Blood
   workspaces
 - [COMPATIBILITY.md](COMPATIBILITY.md) — Turborepo 2.11.17 feature matrix and
   known differences
@@ -17,7 +17,7 @@ Contributor and agent notes:
 - [../CONTRIBUTING.md](../CONTRIBUTING.md) — build, test, parity and pull
   requests
 - [../AGENTS.md](../AGENTS.md) — short note for AI agents
-- [../clot/README.md](../clot/README.md) — package map for contributors
+- [../hemo/README.md](../hemo/README.md) — package map for contributors
 - [../parity/README.md](../parity/README.md) — Turborepo parity harness and
   scenarios
 - [../bench/](../bench/) — benchmark harness and raw results

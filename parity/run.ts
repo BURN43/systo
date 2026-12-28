@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Parity harness for clot. See parity/README.md.
+// Parity harness for hemo. See parity/README.md.
 //
 //   node parity/run.ts --runner turbo              run all scenarios, print results
 //   node parity/run.ts --runner turbo --record     ...and write baselines/turbo/*.json
-//   node parity/run.ts --runner clot --baseline    compare clot against the turbo baselines
-//   node parity/run.ts --compare turbo,clot        run both now and compare
+//   node parity/run.ts --runner hemo --baseline    compare hemo against the turbo baselines
+//   node parity/run.ts --compare turbo,hemo        run both now and compare
 //   node parity/run.ts --repeat 2                  check a runner is stable across runs
 //
 // Exit codes: 0 equal/ok, 1 differences or inconsistent runner, 2 usage or harness error.
@@ -18,7 +18,7 @@ import { listScenarios, loadScenario } from "./lib/scenario.ts";
 import { executeScenario } from "./lib/execute.ts";
 import { diffResults, summarize, type CompareFields } from "./lib/compare.ts";
 import { turboRunner } from "./lib/runners/turbo.ts";
-import { clotRunner } from "./lib/runners/clot.ts";
+import { hemoRunner } from "./lib/runners/hemo.ts";
 import { checkExpectations, parseExpectedFailures } from "./lib/expectations.ts";
 import type { Runner, ScenarioResult } from "./lib/types.ts";
 
@@ -29,14 +29,14 @@ const BASELINES = join(HERE, "baselines");
 
 const USAGE = `usage: node parity/run.ts [options] [scenario...]
 
-  --runner <turbo|clot>     runner to execute (default: turbo)
+  --runner <turbo|hemo>     runner to execute (default: turbo)
   --compare <a,b>           run both runners and diff their results
   --baseline                diff the runner against baselines/turbo/<scenario>.json
   --record                  write baselines/<runner>/<scenario>.json
   --repeat <n>              run each scenario n times, fail if results differ
   --scenario <a,b>          only these scenarios (also as positional args)
   --turbo-bin <path>        default: $TURBO_BIN or parity/node_modules/.bin/turbo
-  --clot-bin <path>         default: $CLOT_BIN or "clot" on PATH
+  --hemo-bin <path>         default: $HEMO_BIN or "hemo" on PATH
   --expected-failures <f>   exactly the scenarios listed in <f> must fail (see README)
   --no-inputs               do not compare per-task input file lists
   --no-artifacts            do not compare output files after runs
@@ -63,7 +63,7 @@ const { values: opt, positionals } = (() => {
         repeat: { type: "string", default: "1" },
         scenario: { type: "string", multiple: true },
         "turbo-bin": { type: "string" },
-        "clot-bin": { type: "string" },
+        "hemo-bin": { type: "string" },
         "expected-failures": { type: "string" },
         "no-inputs": { type: "boolean", default: false },
         "no-artifacts": { type: "boolean", default: false },
@@ -127,15 +127,15 @@ function makeRunner(id: string): Runner {
     // A custom binary may be a different version on purpose (upgrade checks).
     return turboRunner(bin, custom ? null : pinnedTurboVersion());
   }
-  if (id === "clot") {
-    const bin = opt["clot-bin"] ?? process.env.CLOT_BIN ?? "clot";
-    return clotRunner(bin.includes("/") ? resolve(bin) : bin);
+  if (id === "hemo") {
+    const bin = opt["hemo-bin"] ?? process.env.HEMO_BIN ?? "hemo";
+    return hemoRunner(bin.includes("/") ? resolve(bin) : bin);
   }
-  die(`unknown runner "${id}" (turbo or clot)`);
+  die(`unknown runner "${id}" (turbo or hemo)`);
 }
 
 const runnerIds = opt.compare ? opt.compare.split(",").map((s) => s.trim()) : [opt.runner!];
-if (opt.compare && runnerIds.length !== 2) die("--compare needs exactly two runners, e.g. turbo,clot");
+if (opt.compare && runnerIds.length !== 2) die("--compare needs exactly two runners, e.g. turbo,hemo");
 
 const runners = runnerIds.map((id) => {
   const r = makeRunner(id);
@@ -146,7 +146,7 @@ const runners = runnerIds.map((id) => {
   }
 });
 
-const workRoot = mkdtempSync(join(resolve(opt["work-dir"] ?? process.env.PARITY_WORK_DIR ?? tmpdir()), "clot-parity-"));
+const workRoot = mkdtempSync(join(resolve(opt["work-dir"] ?? process.env.PARITY_WORK_DIR ?? tmpdir()), "hemo-parity-"));
 let failures = 0;
 let keepWork = opt.keep;
 

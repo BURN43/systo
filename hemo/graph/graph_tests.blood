@@ -1,0 +1,181 @@
+namespace hemo.graph
+
+priv fn pkg(name: str, scripts: Vec<str>, deps: Vec<str>) -> hemo.workspace.Package {
+    let m: Map<str, str> = Map.new()
+    for s in scripts {
+        m.insert(s.clone(), "echo $s")
+    }
+    hemo.workspace.Package { name: name.clone(), dir: "packages/$name", scripts: m, deps: deps.clone(), external_deps: [] }
+}
+
+priv fn ws(packages: Vec<hemo.workspace.Package>) -> hemo.workspace.Workspace {
+    hemo.workspace.Workspace {
+        root: "/r",
+        package_manager: .Pnpm,
+        root_package: hemo.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [], external_deps: [] },
+        packages: packages.clone(),
+    }
+}
+
+priv fn turbo(src: str) -> hemo.config.TurboJson fails { hemo.Error } {
+    hemo.config.parse_turbo(src, "turbo.json")?
+}
+
+priv fn ids(g: TaskGraph) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in g.nodes {
+        out.push(n.id.clone())
+    }
+    out
+}
+
+priv fn deps_of(g: TaskGraph, id: str) -> Vec<str> {
+    for n in g.nodes {
+        if n.id == id {
+            let out: Vec<str> = []
+            for d in n.deps {
+                out.push(g.nodes[d].id.clone())
+            }
+            return out
+        }
+    }
+    ["<missing $id>"]
+}
+
+priv fn graph_error(w: hemo.workspace.Workspace, t: hemo.config.TurboJson, tasks: Vec<str>) -> str {
+    match try build(w, t, tasks) {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}
+
+test "^build follows workspace dependencies, dependencies first" {
+    let w = ws([pkg("app", ["build"], ["ui"]), pkg("lib", ["build"], []), pkg("ui", ["build"], ["lib"])])
+    let g = build(w, turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] } } }")?, ["build"])?
+    assert ids(g) == ["lib#build", "ui#build", "app#build"]
+    assert deps_of(g, "app#build") == ["ui#build"]
+    assert deps_of(g, "lib#build").is_empty()
+}
+
+test "a task depending on its own package's task runs after it" {
+    let w = ws([pkg("app", ["build", "test"], ["lib"]), pkg("lib", ["build", "test"], [])])
+    let t = turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] }, \"test\": { \"dependsOn\": [\"build\"] } } }")?
+    let g = build(w, t, ["test"])?
+    assert ids(g) == ["lib#build", "app#build", "app#test", "lib#test"]
+    assert deps_of(g, "app#test") == ["app#build"]
+    assert deps_of(g, "app#build") == ["lib#build"]
+}
+
+test "pkg#task dependencies and pkg#task definitions" {
+    let w = ws([pkg("app", ["deploy"], []), pkg("lib", ["gen"], [])])
+    let t = turbo("{ \"tasks\": { \"gen\": {}, \"app#deploy\": { \"dependsOn\": [\"lib#gen\"] } } }")?
+    let g = build(w, t, ["deploy"])?
+    assert ids(g) == ["lib#gen", "app#deploy"]
+    assert deps_of(g, "app#deploy") == ["lib#gen"]
+}
+
+test "a package without the script stays in the graph as a no-op" {
+    let w = ws([pkg("app", ["build"], ["mid"]), pkg("lib", ["build"], []), pkg("mid", [], ["lib"])])
+    let g = build(w, turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] } } }")?, ["build"])?
+    assert ids(g) == ["lib#build", "mid#build", "app#build"]
+    assert g.nodes[1].script.is_none()
+    assert g.nodes[0].script == .Some("echo build")
+}
+
+test "an empty script is no script, as in Turborepo" {
+    let p = pkg("app", [], [])
+    p.scripts.insert("build", "")
+    let g = build(ws([p]), turbo("{ \"tasks\": { \"build\": {} } }")?, ["build"])?
+    assert g.nodes[0].script.is_none()
+}
+
+test "a cycle is reported with its path" {
+    let w = ws([pkg("a", ["build"], ["b"]), pkg("b", ["build"], ["c"]), pkg("c", ["build"], ["a"])])
+    let msg = graph_error(w, turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] } } }")?, ["build"])
+    assert msg == "cyclic dependency detected: a#build -> b#build -> c#build -> a#build"
+}
+
+test "an unknown task is an error" {
+    let w = ws([pkg("a", ["build"], [])])
+    let msg = graph_error(w, turbo("{ \"tasks\": { \"build\": {} } }")?, ["deploy"])
+    assert msg.contains("deploy")
+}
+
+test "root tasks run only when declared as //#task" {
+    let w = ws([pkg("a", ["lint"], [])])
+    let g = build(w, turbo("{ \"tasks\": { \"lint\": {}, \"//#lint\": {} } }")?, ["lint"])?
+    assert ids(g) == ["//#lint", "a#lint"]
+    let g2 = build(w, turbo("{ \"tasks\": { \"lint\": {} } }")?, ["lint"])?
+    assert ids(g2) == ["a#lint"]
+}
+
+test "a package turbo.json with extends false leaves the task out of that package" {
+    let w = ws([pkg("web", ["build"], ["ui"]), pkg("ui", ["build"], [])])
+    let root = turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] } } }")?
+    let web = hemo.config.parse_package("{ \"extends\": [\"//\"], \"tasks\": { \"build\": { \"extends\": false } } }", "packages/web/turbo.json")?.turbo
+    let t = hemo.config.resolve(root, [hemo.config.PackageConfig { name: "web", path: "packages/web/turbo.json", turbo: web }])?
+    let g = build(w, t, ["build"])?
+    assert ids(g) == ["ui#build"]
+    assert graph_error(w, t, ["web#build"]).contains("web#build")
+}
+
+test "an excluded dependency task stays as a no-op node and edge" {
+    let w = ws([pkg("web", ["build"], ["ui"]), pkg("ui", ["build"], [])])
+    let root = turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] } } }")?
+    let ui = hemo.config.parse_package("{ \"extends\": [\"//\"], \"tasks\": { \"build\": { \"extends\": false } } }", "packages/ui/turbo.json")?.turbo
+    let t = hemo.config.resolve(root, [hemo.config.PackageConfig { name: "ui", path: "packages/ui/turbo.json", turbo: ui }])?
+    let g = build(w, t, ["build"])?
+    assert ids(g) == ["ui#build", "web#build"]
+    assert deps_of(g, "web#build") == ["ui#build"]
+    assert g.nodes[0].script.is_none()
+    // started as a pkg#task, the same excluded dependency stays too
+    let g2 = build(w, t, ["web#build"])?
+    assert ids(g2) == ["ui#build", "web#build"]
+    assert deps_of(g2, "web#build") == ["ui#build"]
+}
+
+test "a task only a package turbo.json defines runs in that package" {
+    let w = ws([pkg("web", ["build", "deploy"], []), pkg("ui", ["build", "deploy"], [])])
+    let root = turbo("{ \"tasks\": { \"build\": {} } }")?
+    let web = hemo.config.parse_package("{ \"extends\": [\"//\"], \"tasks\": { \"deploy\": { \"dependsOn\": [\"build\"] } } }", "packages/web/turbo.json")?.turbo
+    let t = hemo.config.resolve(root, [hemo.config.PackageConfig { name: "web", path: "packages/web/turbo.json", turbo: web }])?
+    let g = build(w, t, ["deploy"])?
+    assert ids(g) == ["web#build", "web#deploy"]
+}
+
+test "a root task excluded with extends false is not found" {
+    let w = ws([pkg("web", ["build"], [])])
+    let t = turbo("{ \"tasks\": { \"build\": { \"extends\": false } } }")?
+    assert graph_error(w, t, ["build"]).contains("could not find task `build`")
+}
+
+test "a root task can be run and depended on as //#task" {
+    let w = ws([pkg("a", ["build"], [])])
+    let t = turbo("{ \"tasks\": { \"//#gen\": {}, \"build\": { \"dependsOn\": [\"//#gen\"] } } }")?
+    assert ids(build(w, t, ["//#gen"])?) == ["//#gen"]
+    let g = build(w, t, ["build"])?
+    assert deps_of(g, "a#build") == ["//#gen"]
+}
+
+// Expected graphs: turbo 2.11.17 `--dry=json` with the same filters.
+test "a package scope limits where unqualified tasks start" {
+    let w = ws([pkg("app", ["build", "lint"], ["ui"]), pkg("docs", ["build", "lint"], ["lib"]), pkg("lib", ["build", "lint"], []), pkg("ui", ["build", "lint"], ["lib"])])
+    let t = turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] }, \"lint\": {}, \"//#lint\": {} } }")?
+    // dependencies still come from outside the scope
+    assert ids(build_scoped(w, t, ["build"], ["docs"])?) == ["lib#build", "docs#build"]
+    assert ids(build_scoped(w, t, ["lint"], ["docs", "ui"])?) == ["docs#lint", "ui#lint"]
+    // the root package's tasks run only when the scope holds `//`
+    assert ids(build_scoped(w, t, ["lint"], ["//", "lib"])?) == ["//#lint", "lib#lint"]
+    // pkg#task always runs, and its package joins the scope for the other tasks
+    assert ids(build_scoped(w, t, ["lint", "app#build"], ["docs"])?) == ["app#lint", "docs#lint", "lib#build", "ui#build", "app#build"]
+    // an empty scope runs nothing; a task unknown everywhere is still an error
+    assert ids(build_scoped(w, t, ["lint"], [])?).is_empty()
+    assert graph_error_scoped(w, t, ["nope"], ["docs"]).contains("could not find task `nope`")
+}
+
+priv fn graph_error_scoped(w: hemo.workspace.Workspace, t: hemo.config.TurboJson, tasks: Vec<str>, scope: Vec<str>) -> str {
+    match try build_scoped(w, t, tasks, scope) {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}

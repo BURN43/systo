@@ -1,0 +1,105 @@
+namespace hemo.jsonc
+
+priv fn prop_json_str(mut t: std.Tape) -> str {
+    match t.pick(4u64) {
+        0u64 => "\"a\"",
+        1u64 => "\"//not a comment\"",
+        2u64 => "\"a\\\"//b\"",
+        _ => "\"/* still a string */\"",
+    }
+}
+
+priv fn prop_trivia(mut t: std.Tape) -> str {
+    match t.pick(4u64) {
+        0u64 => "",
+        1u64 => " ",
+        2u64 => " // line comment\n  ",
+        _ => " /* block\n comment */ ",
+    }
+}
+
+priv fn prop_jsonc(mut t: std.Tape, depth: u64) -> str {
+    if depth == 0u64 || t.pick(3u64) == 0u64 {
+        match t.pick(3u64) {
+            0u64 => prop_json_str(mut t),
+            1u64 => "${t.pick(100u64)}",
+            _ => if t.bool() { "true" } else { "null" },
+        }
+    } else if t.bool() {
+        let out = "{"
+        let n = t.pick(3u64)
+        for i in 0..n {
+            out.push(prop_trivia(mut t))
+            out.push("\"k$i\"")
+            out.push(prop_trivia(mut t))
+            out.push(":")
+            out.push(prop_trivia(mut t))
+            out.push(prop_jsonc(mut t, depth - 1u64))
+            if i + 1u64 < n || t.bool() { out.push(",") }
+        }
+        out.push(prop_trivia(mut t))
+        out.push("}")
+        out
+    } else {
+        let out = "["
+        let n = t.pick(4u64)
+        for i in 0..n {
+            out.push(prop_trivia(mut t))
+            out.push(prop_jsonc(mut t, depth - 1u64))
+            if i + 1u64 < n || t.bool() { out.push(",") }
+        }
+        out.push(prop_trivia(mut t))
+        out.push("]")
+        out
+    }
+}
+
+test "strip is idempotent, offset-preserving and leaves valid JSONC parseable" {
+    verify.property(seed: 21u64, trials: 200u64) { mut t =>
+        let src = prop_jsonc(mut t, 3u64)
+        let clean = match try strip(src) {
+            .Ok(v) => v,
+            .Err(_) => return false,
+        }
+        if clean.len() != src.len() { return false }
+        let twice = match try strip(clean) {
+            .Ok(v) => v,
+            .Err(_) => return false,
+        }
+        if twice != clean { return false }
+        let parsed = match try std.json.Value.parse(clean) {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+        if !parsed { return false }
+        let at = if src.len() == 0u64 { 0u64 } else { t.uint_span(0u64, src.len()) }
+        position(src, at) == position(clean, at)
+    }
+}
+
+test "strip of arbitrary ASCII keeps length and is idempotent" {
+    verify.property(seed: 22u64, trials: 200u64) { mut t =>
+        let len = t.pick(40u64)
+        let src = ""
+        for _ in 0..len {
+            let c: u64 = t.pick(5u64)
+            let ch = match c {
+                0u64 => '"',
+                1u64 => '/',
+                2u64 => '*',
+                3u64 => '\\',
+                _ => t.pick(2u64).to_u8() + 'a',
+            }
+            src.push(std.text.from_utf8([ch]) ?? "x")
+        }
+        let clean = match try strip(src) {
+            .Ok(v) => v,
+            .Err(_) => return false,
+        }
+        if clean.len() != src.len() { return false }
+        match try strip(clean) {
+            .Ok(v) => v == clean,
+            .Err(_) => false,
+        }
+    }
+}

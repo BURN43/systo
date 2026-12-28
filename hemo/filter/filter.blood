@@ -1,0 +1,561 @@
+namespace hemo.filter
+
+/// One `--filter` value, parsed like Turborepo 2.11's `TargetSelector`.
+@derive(std.Eq, std.Show)
+pub struct Selector {
+    /// the value as given, for messages
+    pub raw: str,
+    /// `!sel`: subtract what `sel` selects
+    pub exclude: bool,
+    /// `sel...`: add the selected packages' dependencies
+    pub include_dependencies: bool,
+    /// `...sel`: add the selected packages' dependents
+    pub include_dependents: bool,
+    /// `^` next to `...`: leave the selected packages themselves out
+    pub exclude_self: bool,
+    /// package name or `*` glob; `""` when the selector names none
+    pub name_pattern: str,
+    /// directory glob relative to the workspace root (`apps/*`, `.` for the root)
+    pub parent_dir: Option<str>,
+    /// `name...[range]`: keep packages that themselves or whose dependencies changed
+    pub match_dependencies: bool,
+    /// `[base...head]`, `[base..head]` or `[base]`: filter by files changed in git
+    pub git_range: Option<GitRange>,
+}
+
+/// A git commit range attached to a selector (Turborepo's `GitRange`).
+@derive(std.Eq, std.Show)
+pub struct GitRange {
+    pub from_ref: str,
+    pub to_ref: Option<str>,
+    /// `[base]`: also count staged, unstaged and untracked files
+    pub include_uncommitted: bool,
+    /// `[base...head]`: start at merge-base(base, head)
+    pub merge_base: bool,
+}
+
+/// Parses one `--filter` value. Tags (`tag:ci`) are refused as not supported yet.
+pub fn parse(raw: str) -> Selector fails { hemo.Error } {
+    let s = Selector {
+        raw: raw.clone(),
+        exclude: false,
+        include_dependencies: false,
+        include_dependents: false,
+        exclude_self: false,
+        name_pattern: "",
+        parent_dir: .None,
+        match_dependencies: false,
+        git_range: .None,
+    }
+    let rest = raw.clone()
+    if rest.starts_with("!") {
+        s.exclude = true
+        rest = rest[1..rest.len()].clone()
+    }
+    if rest.ends_with("...") {
+        s.include_dependencies = true
+        rest = rest[0..rest.len() - 3].clone()
+        if rest.ends_with("^") {
+            s.exclude_self = true
+            rest = rest[0..rest.len() - 1].clone()
+        }
+    }
+    if rest.starts_with("...") {
+        s.include_dependents = true
+        rest = rest[3..rest.len()].clone()
+        if rest.starts_with("^") {
+            s.exclude_self = true
+            rest = rest[1..rest.len()].clone()
+        }
+    }
+    if rest.starts_with("tag:") {
+        fail hemo.Error { message: "--filter=$raw: tag filters are not supported yet" }
+    }
+    if range_at(rest) is .Some(at) {
+        let reference = rest[0..at].clone()
+        let range = parse_range(rest[at + 1..rest.len() - 1].clone())?
+        let pre = if reference.ends_with("...") {
+            s.match_dependencies = true
+            reference[0..reference.len() - 3].clone()
+        } else {
+            reference
+        }
+        parse_reference(mut s, pre, raw)?
+        s.git_range = .Some(range)
+        return s
+    }
+    parse_reference(mut s, rest, raw)?
+    s
+}
+
+/// Index of the `[` that starts a trailing `[git range]`, when the rest is a valid
+/// `name{dir}[range]` shape for Turborepo's selector regex.
+priv fn range_at(s: str) -> Option<u64> {
+    if !s.ends_with("]") { return .None }
+    let .Some(at) = find_byte(s, '[') else { return .None }
+    if s[0..at].contains("[") || s[0..at].contains("]") { return .None }
+    let inner = s[at + 1..s.len() - 1]
+    if inner.contains("[") || inner.contains("]") { return .None }
+    .Some(at)
+}
+
+priv fn find_byte(s: str, b: u8) -> Option<u64> {
+    for i in 0..s.len() {
+        if s.byte(i) == b { return .Some(i) }
+    }
+    .None
+}
+
+/// `[base...head]`, `[base..head]` or `[base]` as Turborepo parses them.
+priv fn parse_range(inner: str) -> GitRange fails { hemo.Error } {
+    let bad = if inner == "" { true } else { false }
+    if inner.contains("...") {
+        let .Ok(kv) = try std.text.split_once(inner, "...") else {
+            fail hemo.Error { message: "invalid git range selector: $inner" }
+        }
+        if kv.before == "" || kv.after == "" {
+            fail hemo.Error { message: "invalid git range selector: $inner" }
+        }
+        return GitRange { from_ref: kv.before.clone(), to_ref: .Some(kv.after.clone()), include_uncommitted: false, merge_base: true }
+    }
+    if inner.contains("..") {
+        let .Ok(kv) = try std.text.split_once(inner, "..") else {
+            fail hemo.Error { message: "invalid git range selector: $inner" }
+        }
+        if kv.before == "" || kv.after == "" {
+            fail hemo.Error { message: "invalid git range selector: $inner" }
+        }
+        return GitRange { from_ref: kv.before.clone(), to_ref: .Some(kv.after.clone()), include_uncommitted: false, merge_base: false }
+    }
+    if bad { fail hemo.Error { message: "invalid git range selector: $inner" } }
+    GitRange { from_ref: inner.clone(), to_ref: .None, include_uncommitted: true, merge_base: false }
+}
+
+/// The name, `name{dir}` or directory part before a git range (or the whole selector).
+priv fn parse_reference(mut s: Selector, rest: str, raw: str) fails { hemo.Error } {
+    if rest == "" { return }
+    if is_name(rest) {
+        s.name_pattern = rest.clone()
+        return
+    }
+    if braced(rest) is .Some(nd) {
+        let (name, dir) = nd
+        if dir == "" {
+            fail hemo.Error { message: "--filter=$raw: empty path specification" }
+        }
+        s.name_pattern = name
+        s.parent_dir = .Some(anchored(dir, raw)?)
+        return
+    }
+    if rest == "." || rest == ".." || rest.starts_with("./") || rest.starts_with("../") {
+        s.parent_dir = .Some(anchored(rest, raw)?)
+        return
+    }
+    s.name_pattern = rest.clone()
+}
+
+/// `("name", "dir")` from `name{dir}`, when `name` is a valid name group.
+priv fn braced(s: str) -> Option<(str, str)> {
+    if !s.ends_with("}") { return .None }
+    let .Ok(kv) = try std.text.split_once(s, "{") else { return .None }
+    let dir = kv.after[0..kv.after.len() - 1].clone()
+    if dir.contains("}") || !is_name(kv.before) { return .None }
+    .Some((kv.before, dir))
+}
+
+/// The `name` group of Turborepo's selector regex: empty, or no `{}[]`, not starting with `.`
+/// and (when longer than one character) not ending with `.`.
+priv fn is_name(s: str) -> bool {
+    if s == "" { return true }
+    for c in ["{", "}", "[", "]"] {
+        if s.contains(c) { return false }
+    }
+    if s.starts_with(".") { return false }
+    s.len() == 1 || !s.ends_with(".")
+}
+
+/// `path_clean` of a relative directory, `/`-separated; `.` for the root. Absolute paths are
+/// refused.
+priv fn anchored(dir: str, raw: str) -> str fails { hemo.Error } {
+    if dir.starts_with("/") {
+        fail hemo.Error { message: "--filter=$raw: invalid anchored path: $dir" }
+    }
+    let parts: Vec<str> = []
+    for seg in std.text.split(dir, "/") {
+        if seg == "" || seg == "." { continue }
+        if seg == ".." && !parts.is_empty() && parts[parts.len() - 1] != ".." {
+            let _ = parts.pop() ?? ""
+            continue
+        }
+        parts.push(seg.clone())
+    }
+    if parts.is_empty() { return "." }
+    std.text.join(parts, "/")
+}
+
+/// The packages a run is scoped to by `selectors` (names sorted; `//` is the root package),
+/// following Turborepo 2.11: include selectors add up, exclude selectors are subtracted, and
+/// only excludes means "every package but". Only excludes keep the root package's tasks
+/// unless an exclude names the root (`!//`, `!.`). Directory selectors are matched, not
+/// checked for existence: [[select]] does that.
+pub fn resolve(ws: hemo.workspace.Workspace, selectors: Vec<Selector>) -> Vec<str> needs { std.sys.Fs } fails { hemo.Error } {
+    let includes: Vec<Selector> = []
+    let excludes: Vec<Selector> = []
+    for s in selectors {
+        if s.exclude { excludes.push(s.clone()) } else { includes.push(s.clone()) }
+    }
+    let g = PackageGraph.of(ws)
+    let chosen: Set<str> = Set.new()
+    if includes.is_empty() {
+        for p in ws.packages { chosen.insert(p.name.clone()) }
+    } else {
+        for n in g.select_all(includes)? { chosen.insert(n.clone()) }
+    }
+    for n in g.select_all(excludes)? { chosen.remove(n) }
+    if includes.is_empty() {
+        // Turborepo adds the root back after subtracting: `!./**` still keeps root tasks
+        let root_excluded = false
+        for s in excludes {
+            if matches_root(s) { root_excluded = true }
+        }
+        if !root_excluded { chosen.insert(hemo.workspace.ROOT_NAME.clone()) }
+    }
+    let out: Vec<str> = []
+    for n in chosen.items_view() { out.push(n.clone()) }
+    out.sort()
+    out
+}
+
+/// Whether an exclude-only selector names the root package (Turborepo's
+/// `selector_matches_root`): by a name pattern matching `//`, or the directory `.`.
+priv fn matches_root(s: Selector) -> bool {
+    if s.name_pattern != "" && name_matches(s.name_pattern, hemo.workspace.ROOT_NAME) { return true }
+    s.parent_dir == .Some(".")
+}
+
+/// Package names and their internal dependencies; the root package's dependencies count as
+/// dependencies of every other package (Turborepo's root inputs).
+priv struct PackageGraph {
+    /// workspace root on disk, for git range filters
+    root: str,
+    /// `//` first, then the workspace packages
+    names: Vec<str>,
+    dirs: Vec<str>,
+    deps: Vec<Vec<u64>>,
+}
+
+priv fn PackageGraph.of(ws: hemo.workspace.Workspace) -> PackageGraph {
+    let names: Vec<str> = [hemo.workspace.ROOT_NAME]
+    let dirs: Vec<str> = ["."]
+    for p in ws.packages {
+        names.push(p.name.clone())
+        dirs.push(p.dir.clone())
+    }
+    let root_deps = index_of(names, ws.root_package.deps)
+    let deps: Vec<Vec<u64>> = [root_deps.clone()]
+    for p in ws.packages {
+        let ds = index_of(names, p.deps)
+        for r in root_deps {
+            if !ds.contains(r) { ds.push(r) }
+        }
+        deps.push(ds)
+    }
+    PackageGraph { root: ws.root.clone(), names, dirs, deps }
+}
+
+priv fn index_of(names: Vec<str>, wanted: Vec<str>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..names.len() {
+        if wanted.contains(names[i]) { out.push(i) }
+    }
+    out
+}
+
+/// Everything the selectors select together (Turborepo's `filter_graph_with_selectors`).
+priv fn PackageGraph.select_all(g: PackageGraph, selectors: Vec<Selector>) -> Vec<str> needs { std.sys.Fs } fails { hemo.Error } {
+    let n = g.names.len()
+    let picked: Vec<bool> = Vec.filled(n, false)
+    let rev = g.reversed()
+    for s in selectors {
+        for i in g.entry(s)? {
+            if s.include_dependencies {
+                for d in g.closure(g.deps, [i], false) { picked[d] = true }
+            }
+            if s.include_dependents {
+                let dependents = g.closure(rev, [i], false)
+                for d in dependents { picked[d] = true }
+                if s.include_dependencies && !dependents.is_empty() {
+                    for d in g.closure(g.deps, dependents, true) { picked[d] = true }
+                }
+            }
+            if !s.exclude_self || (!s.include_dependencies && !s.include_dependents) {
+                picked[i] = true
+            }
+        }
+    }
+    let out: Vec<str> = []
+    for i in 0..n {
+        if picked[i] { out.push(g.names[i].clone()) }
+    }
+    out
+}
+
+/// The packages a selector matches by name, directory and git range, before any `...` walk.
+priv fn PackageGraph.entry(g: PackageGraph, s: Selector) -> Vec<u64> needs { std.sys.Fs } fails { hemo.Error } {
+    if s.name_pattern == "" && s.parent_dir is .None && s.git_range is .None {
+        fail hemo.Error { message: "--filter=${s.raw}: selector must have a reference, directory, or name pattern" }
+    }
+    let exact = s.name_pattern != "" && !s.name_pattern.contains("*")
+    if exact && !g.names.contains(s.name_pattern) {
+        fail hemo.Error { message: "No package found with name '${s.name_pattern}' in workspace" }
+    }
+    let changed: Vec<bool> = if s.git_range is .Some(range) {
+        g.changed(range)?
+    } else {
+        Vec.filled(g.names.len(), false)
+    }
+    let depends_on_changed: Vec<bool> = if s.match_dependencies {
+        g.depends_on(changed)
+    } else {
+        Vec.filled(g.names.len(), false)
+    }
+    let out: Vec<u64> = []
+    for i in 0..g.names.len() {
+        if s.name_pattern != "" && !name_matches(s.name_pattern, g.names[i]) { continue }
+        if s.parent_dir is .Some(dir) {
+            if dir == "." {
+                if i != 0 { continue }
+            } else if !walk.glob_at_bytes(dir, g.dirs[i], .Sensitive) {
+                continue
+            }
+        }
+        if s.git_range is .Some(_) {
+            if s.match_dependencies {
+                if !((changed[i] && !s.exclude_self) || depends_on_changed[i]) { continue }
+            } else if !changed[i] { continue }
+        }
+        out.push(i)
+    }
+    out
+}
+
+/// Whether each package transitively depends on a changed package.
+priv fn PackageGraph.depends_on(g: PackageGraph, changed: Vec<bool>) -> Vec<bool> {
+    let out: Vec<bool> = Vec.filled(g.names.len(), false)
+    for i in 0..g.names.len() {
+        let seen: Vec<bool> = Vec.filled(g.names.len(), false)
+        let stack: Vec<u64> = []
+        for d in g.deps[i] { stack.push(d) }
+        while !stack.is_empty() {
+            let d = stack.pop() ?? 0
+            if seen[d] { continue }
+            seen[d] = true
+            if changed[d] {
+                out[i] = true
+                break
+            }
+            for x in g.deps[d] { stack.push(x) }
+        }
+    }
+    out
+}
+
+/// Packages that own files changed between the range's commits (and, for `[base]`, the
+/// working tree). `//` owns files outside every workspace package.
+priv fn PackageGraph.changed(g: PackageGraph, range: GitRange) -> Vec<bool> needs { std.sys.Fs } fails { hemo.Error } {
+    let files = changed_files(g.root, range)?
+    let out: Vec<bool> = Vec.filled(g.names.len(), false)
+    for path in files {
+        let owner: u64 = 0
+        let owner_len: u64 = 0
+        for i in 1..g.names.len() {
+            let dir = g.dirs[i]
+            let n = dir.len()
+            if n == 0 || n <= owner_len { continue }
+            if path.starts_with(dir) && (path.len() == n || path.byte(n) == '/') {
+                owner = i
+                owner_len = n
+            }
+        }
+        out[owner] = true
+    }
+    out
+}
+
+/// Paths changed by `range`, relative to the workspace root.
+priv fn changed_files(root: str, range: GitRange) -> Vec<str> needs { std.sys.Fs } fails { hemo.Error } {
+    let repo = git.index.resolve(root) catch {
+        std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read $path: $kind" },
+        e => if e == git.index.Error.NotARepo {
+            fail hemo.Error { message: "$root is not part of a Git repository. Git is required for operations based on source control" }
+        } else {
+            fail hemo.Error { message: "Unable to query SCM: Git error: $e" }
+        },
+    }
+    if repo.bare {
+        fail hemo.Error { message: "$root is not part of a Git repository. Git is required for operations based on source control" }
+    }
+    let store = git.object.Store.open(repo) catch {
+        std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read $path: $kind" },
+        e => fail hemo.Error { message: "Unable to query SCM: Git error: $e" },
+    }
+    let from_oid = resolve_rev(repo, mut store, range.from_ref)?
+    let to_spec = range.to_ref ?? "HEAD"
+    let to_oid = resolve_rev(repo, mut store, to_spec)?
+    let base_tree = if range.merge_base {
+        let (a, _) = git.object.Store.peel_to_commit(mut store, from_oid) catch {
+            std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read $path: $kind" },
+            e => fail hemo.Error { message: "Unable to query SCM: Git error: $e" },
+        }
+        let (b, _) = git.object.Store.peel_to_commit(mut store, to_oid) catch {
+            std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read $path: $kind" },
+            e => fail hemo.Error { message: "Unable to query SCM: Git error: $e" },
+        }
+        let base = git.rev.merge_base(mut store, a, b) catch {
+            std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read $path: $kind" },
+            e => fail hemo.Error { message: "Unable to query SCM: Git error: $e" },
+        }
+        let .Some(base) = base else {
+            fail hemo.Error { message: "Unable to query SCM: Git error: no merge base for '${range.from_ref}' and '$to_spec'" }
+        }
+        git.object.Store.peel_to_tree(mut store, base) catch {
+            std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read $path: $kind" },
+            e => fail hemo.Error { message: "Unable to query SCM: Git error: $e" },
+        }
+    } else {
+        git.object.Store.peel_to_tree(mut store, from_oid) catch {
+            std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read $path: $kind" },
+            e => fail hemo.Error { message: "Unable to query SCM: Git error: $e" },
+        }
+    }
+    let new_tree = git.object.Store.peel_to_tree(mut store, to_oid) catch {
+        std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read $path: $kind" },
+        e => fail hemo.Error { message: "Unable to query SCM: Git error: $e" },
+    }
+    let diffs = git.diff.diff_trees(mut store, .Some(base_tree), .Some(new_tree), git.diff.TreeDiffOptions.default()) catch {
+        std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read $path: $kind" },
+        e => fail hemo.Error { message: "Unable to query SCM: Git error: $e" },
+    }
+    let raw: Vec<str> = []
+    for d in diffs { raw.push(d.path.clone()) }
+    if range.include_uncommitted {
+        let entries = git.status.status(repo, git.status.Options.default()) catch {
+            std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read $path: $kind" },
+            e => fail hemo.Error { message: "Unable to query SCM: Git error: $e" },
+        }
+        for e in entries { raw.push(e.path.clone()) }
+    }
+    let prefix = repo.prefix.clone()
+    let out: Vec<str> = []
+    for path in raw {
+        if prefix == "" {
+            out.push(path.clone())
+        } else if path.starts_with(prefix) {
+            out.push(path[prefix.len()..].clone())
+        }
+    }
+    out
+}
+
+priv fn resolve_rev(repo: git.Repo, mut store: git.object.Store, spec: str) -> git.Oid needs { std.sys.Fs } fails { hemo.Error } {
+    git.rev.rev_parse(repo, mut store, spec) catch {
+        std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read $path: $kind" },
+        e => fail hemo.Error { message: "Unable to query SCM: Git error: unknown revision or path '$spec': $e" },
+    }
+}
+
+priv fn PackageGraph.reversed(g: PackageGraph) -> Vec<Vec<u64>> {
+    let rev: Vec<Vec<u64>> = []
+    for _ in 0..g.names.len() { rev.push([]) }
+    for i in 0..g.names.len() {
+        for d in g.deps[i] { rev[d].push(i) }
+    }
+    rev
+}
+
+/// Nodes reachable from `seeds` over `edges`; the seeds themselves only when `with_seeds`.
+priv fn PackageGraph.closure(g: PackageGraph, edges: Vec<Vec<u64>>, seeds: Vec<u64>, with_seeds: bool) -> Vec<u64> {
+    let seen: Vec<bool> = Vec.filled(g.names.len(), false)
+    let stack: Vec<u64> = []
+    for s in seeds {
+        for d in edges[s] { stack.push(d) }
+    }
+    while !stack.is_empty() {
+        let i = stack.pop() ?? 0
+        if seen[i] { continue }
+        seen[i] = true
+        for d in edges[i] { stack.push(d) }
+    }
+    for s in seeds {
+        seen[s] = with_seeds
+    }
+    let out: Vec<u64> = []
+    for i in 0..seen.len() {
+        if seen[i] { out.push(i) }
+    }
+    out
+}
+
+/// Turborepo's `SimpleGlob`: no `*` means an exact name; otherwise the pattern is a regex
+/// with `*` as `.*` (so `.` matches any one character), anchored at both ends.
+priv fn name_matches(pattern: str, name: str) -> bool {
+    if !pattern.contains("*") { return pattern == name }
+    simple_glob(pattern, name)
+}
+
+priv fn simple_glob(pattern: str, name: str) -> bool {
+    let p: [u8] = pattern
+    let t: [u8] = name
+    let pi: u64 = 0
+    let ti: u64 = 0
+    let star: u64 = std.u64.MAX
+    let mark: u64 = 0
+    while ti < t.len() {
+        if pi < p.len() && (p[pi] == 42 || p[pi] == 46 || p[pi] == t[ti]) {
+            if p[pi] == 42 {
+                star = pi
+                mark = ti
+                pi += 1
+            } else {
+                pi += 1
+                ti += 1
+            }
+        } else if star != std.u64.MAX {
+            mark += 1
+            ti = mark
+            pi = star + 1
+        } else {
+            return false
+        }
+    }
+    while pi < p.len() && p[pi] == 42 { pi += 1 }
+    pi == p.len()
+}
+
+/// The packages `filters` (`--filter` values) scope a run to: [[parse]], a check that every
+/// directory selector's fixed part exists (as Turborepo does), then [[resolve]].
+pub fn select(ws: hemo.workspace.Workspace, filters: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { hemo.Error } {
+    let selectors: Vec<Selector> = []
+    for f in filters { selectors.push(parse(f)?) }
+    for s in selectors {
+        let .Some(dir) = s.parent_dir.clone() else { continue }
+        let path = hemo.workspace.join_rel(ws.root, literal_prefix(dir))
+        let exists = std.sys.Fs.exists(path) catch {
+            std.sys.IoError { kind, .. } => fail hemo.Error { message: "cannot read $path: $kind" },
+        }
+        if !exists {
+            fail hemo.Error { message: "Directory '$path' specified in filter does not exist" }
+        }
+    }
+    resolve(ws, selectors)?
+}
+
+/// The leading segments of a directory glob that hold no wildcard (`apps` of `apps/*`).
+priv fn literal_prefix(glob: str) -> str {
+    let parts: Vec<str> = []
+    for seg in std.text.split(glob, "/") {
+        if seg.contains("*") || seg.contains("?") || seg.contains("[") || seg.contains("{") { break }
+        parts.push(seg.clone())
+    }
+    std.text.join(parts, "/")
+}

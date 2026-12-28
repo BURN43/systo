@@ -1,6 +1,6 @@
 # Parity harness
 
-clot must run the same tasks and get the same cache hits and misses as
+hemo must run the same tasks and get the same cache hits and misses as
 Turborepo, and must never report a cache hit that Turborepo would not. This
 harness checks that. It runs scenarios (a fixture monorepo plus a list of
 steps: run, edit, set env, delete, read) against a runner, normalizes what
@@ -41,23 +41,23 @@ node parity/run.ts --runner turbo                # all scenarios against turbo
 node parity/run.ts --runner turbo filter env-declared   # only some scenarios
 node parity/run.ts --repeat 2                    # run each scenario twice, fail if they differ
 node parity/run.ts --record                      # write baselines/turbo/*.json
-node parity/run.ts --runner clot --baseline      # compare clot against the committed turbo baselines
-node parity/run.ts --compare turbo,clot          # run both now and compare
-node parity/run.ts --runner clot --baseline --expected-failures parity/expected-failures.json
+node parity/run.ts --runner hemo --baseline      # compare hemo against the committed turbo baselines
+node parity/run.ts --compare turbo,hemo          # run both now and compare
+node parity/run.ts --runner hemo --baseline --expected-failures parity/expected-failures.json
 node --test parity/test/*.test.ts                # unit tests of the harness
-node parity/test/selftest.ts                     # self-test of the harness (fake clots, ~30 s)
+node parity/test/selftest.ts                     # self-test of the harness (fake hemos, ~30 s)
 node parity/run.ts --list                        # list scenarios
 node parity/run.ts --help                        # all options
 ```
 
 Exit codes: `0` everything equal, `1` a difference, a flaky result or a runner
 that contradicts what really executed, `2` usage or harness error (including
-"runner binary not found", so a missing clot never passes).
+"runner binary not found", so a missing hemo never passes).
 
 Useful options: `--work-dir <dir>` (or `$PARITY_WORK_DIR`) for where temp repos
 go, `--keep` to keep them, `--verbose` to print runner output, `--out <dir>`
 to write every result as JSON, `--no-inputs` / `--no-artifacts` to compare
-less while clot is incomplete.
+less while hemo is incomplete.
 
 All nineteen scenarios take about 30 s against turbo on an Apple Silicon Mac.
 
@@ -79,7 +79,7 @@ For each `run` step:
 inputs from `--dry=json`, and fail if anything executed. `read` steps compare
 a file's content (or that it is missing).
 
-Hash values are never compared: clot is free to hash differently, it only has
+Hash values are never compared: hemo is free to hash differently, it only has
 to agree on hit and miss.
 
 Independent of any comparison, a runner fails a scenario if it reports a hit
@@ -247,24 +247,24 @@ Rules for new fixtures:
 - Every script must call `logExecution()` from `tools/exec-log.mjs` (or append
   `pkg#task` to `<repo>/.parity-exec.log` itself), or the consistency check
   fails.
-- Outputs must be git-ignored, and `.gitignore` must list `.turbo/`, `.clot/`
+- Outputs must be git-ignored, and `.gitignore` must list `.turbo/`, `.hemo/`
   and `.parity-exec.log`.
 - Root `package.json` needs `"packageManager"` (turbo 2 requires it).
 - Commit a lockfile; generate it with `pnpm install --lockfile-only` (or
   `npm install --package-lock-only --ignore-scripts` for npm).
-- `node_modules`, `.turbo`, `.clot`, `dist` and `out` in a fixture directory
+- `node_modules`, `.turbo`, `.hemo`, `dist` and `out` in a fixture directory
   are never copied.
 
-## How clot plugs in
+## How hemo plugs in
 
-`--runner clot` runs the binary from `--clot-bin`, `$CLOT_BIN`, or `clot` on
-`PATH`. The adapter is `lib/runners/clot.ts`. clot has to provide:
+`--runner hemo` runs the binary from `--hemo-bin`, `$HEMO_BIN`, or `hemo` on
+`PATH`. The adapter is `lib/runners/hemo.ts`. hemo has to provide:
 
-1. `clot --version` exits 0.
-2. `clot run <args> --cache-dir=<dir> --summarize` runs the tasks, exits with
+1. `hemo --version` exits 0.
+2. `hemo run <args> --cache-dir=<dir> --summarize` runs the tasks, exits with
    the run's exit code, and writes exactly one JSON file into
-   `<repo>/.clot/runs/`.
-3. `clot run <args> --cache-dir=<dir> --dry=json` runs nothing and prints one
+   `<repo>/.hemo/runs/`.
+3. `hemo run <args> --cache-dir=<dir> --dry=json` runs nothing and prints one
    JSON document to stdout.
 4. Both JSON documents contain at least:
 
@@ -291,31 +291,31 @@ Rules for new fixtures:
    script are omitted or marked `"script": false`; tasks that never started
    because a dependency failed are omitted. Extra fields are ignored.
 5. Child processes get a filtered environment like turbo's strict mode, and
-   `.clot/` is ignored when hashing (the fixtures git-ignore it).
+   `.hemo/` is ignored when hashing (the fixtures git-ignore it).
 
-The design doc says clot's `--dry=json` and `--summarize` use clot's own
+The design doc says hemo's `--dry=json` and `--summarize` use hemo's own
 documented format. If that format ends up shaped differently, only
-`toTaskResults` in `lib/runners/clot.ts` changes; the scenarios and baselines
+`toTaskResults` in `lib/runners/hemo.ts` changes; the scenarios and baselines
 stay as they are.
 
-While clot is incomplete, `--no-inputs` and `--no-artifacts` narrow the
+While hemo is incomplete, `--no-inputs` and `--no-artifacts` narrow the
 comparison, and a subset of scenarios can be named on the command line. Cache
 hit/miss, the task set and the exec-log consistency check are always on.
 
-`test/fake-clot.mjs` is a reference implementation of this contract (it wraps
-turbo); `test/selftest.ts` uses it, and `test/fake-clot-wrong-hit.mjs`, to
+`test/fake-hemo.mjs` is a reference implementation of this contract (it wraps
+turbo); `test/selftest.ts` uses it, and `test/fake-hemo-wrong-hit.mjs`, to
 prove that a wrong cache hit fails both `--compare` and `--baseline`.
 
 ## Expected failures (CI)
 
-`expected-failures.json` lists the scenarios clot still fails, each with the
+`expected-failures.json` lists the scenarios hemo still fails, each with the
 reason and the ticket that fixes it. With `--expected-failures <file>` a run
 exits 0 only if **exactly** the listed scenarios (of those that ran) fail:
 
 - an unlisted scenario fails → exit 1 (a regression, or a new scenario that
   needs fixing or listing);
 - a listed scenario passes → exit 1 with "now passes: remove it from the
-  expected-failures list", so the list shrinks as clot grows;
+  expected-failures list", so the list shrinks as hemo grows;
 - a listed name that is not a scenario → exit 2.
 
 `node parity/check-shrink.ts <base-ref>` fails if the list names a scenario
@@ -326,23 +326,23 @@ the PR base (or the previous `main` commit on push).
 ## Local check (source of truth while GitHub Actions are off)
 
 ```sh
-sh scripts/check-local.sh            # this Mac: blood check/test/lint, build clot, harness
-sh scripts/check-linux.sh            # the same inside the Kiri machine clot-linux
+sh scripts/check-local.sh            # this Mac: blood check/test/lint, build hemo, harness
+sh scripts/check-linux.sh            # the same inside the Kiri machine hemo-linux
 sh scripts/check-local.sh --quick    # skip the turbo --repeat 2 run and the self-test
 ```
 
-`check-local.sh` builds clot (`blood build clot.main -o out/clot`), runs the
+`check-local.sh` builds hemo (`blood build hemo.main -o out/hemo`), runs the
 harness unit tests, turbo against its baselines (`--repeat 2`), the self-test,
-clot with `--baseline` and with `--compare turbo,clot` (both with
+hemo with `--baseline` and with `--compare turbo,hemo` (both with
 `--expected-failures`), `check-shrink.ts` against the merge-base with
 `origin/integration/v1`, and the installer tests (`test/install.test.sh`,
 `npm/test`). Steps run one at a time under `nice -n 19`; the summary names
 failed steps and the exit code is 1 if any failed.
 
-`check-linux.sh` starts `clot-linux` (Ubuntu 24.04 arm64) if it is stopped
+`check-linux.sh` starts `hemo-linux` (Ubuntu 24.04 arm64) if it is stopped
 and stops it again afterwards, clones the committed HEAD into
-`/home/clot/clot-check` inside the machine and runs `check-local.sh` there with
-`HOME=/home/clot` and Node/pnpm/Blood from `/home/clot`. The machine mounts
+`/home/hemo/hemo-check` inside the machine and runs `check-local.sh` there with
+`HOME=/home/hemo` and Node/pnpm/Blood from `/home/hemo`. The machine mounts
 `/Users`; it never builds in the shared checkout or writes Mac dotfiles.
 Uncommitted changes are not part of the Linux check.
 
@@ -352,8 +352,8 @@ when Actions are available again.
 ## Known gaps
 
 - One npm fixture; no yarn or bun fixtures (not in v1 scope).
-- Not covered yet: `persistent` tasks and `clot dev`, `globalPassThroughEnv`
-  (clot's unit tests cover it), root (`//#task`) tasks, `--cache=local:r`, `--concurrency`, dependency
+- Not covered yet: `persistent` tasks and `hemo dev`, `globalPassThroughEnv`
+  (hemo's unit tests cover it), root (`//#task`) tasks, `--cache=local:r`, `--concurrency`, dependency
   cycles (error parity), unsupported-config errors, `outputLogs` and replayed
   log output (the harness compares artifacts, not logs).
 - Baselines were recorded on macOS arm64. They are not expected to depend on
@@ -362,4 +362,4 @@ when Actions are available again.
   parallel runs aren't needed yet.
 - Wall-clock-sensitive cases (a file edited within the same second as the
   previous run) are not exercised; turbo hashes content, so they should not
-  matter, but clot's mtime shortcuts, if any, need such a scenario.
+  matter, but hemo's mtime shortcuts, if any, need such a scenario.

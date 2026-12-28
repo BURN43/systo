@@ -35,7 +35,7 @@ jobs:
           blood lint
   parity:
     # Pinned turbo must reproduce the committed baselines, the harness must
-    # catch a wrong cache hit, and clot (built from this commit) must fail
+    # catch a wrong cache hit, and hemo (built from this commit) must fail
     # exactly the scenarios in parity/expected-failures.json, both against
     # the baselines and against a live turbo run. The list may only shrink.
     strategy:
@@ -64,9 +64,9 @@ jobs:
           [ "$got" = "$BLOOD_INSTALL_SHA256" ] || { echo "::error::blood install.sh sha256 mismatch: $got"; exit 1; }
           BLOOD_VERSION="$(cat .blood-version)" sh /tmp/blood-install.sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
-      - name: Build clot
+      - name: Build hemo
         working-directory: .
-        run: blood build clot.main -o out/clot
+        run: blood build hemo.main -o out/hemo
       - run: pnpm install --frozen-lockfile
       - name: Harness unit tests
         run: node --test test/*.test.ts
@@ -74,12 +74,12 @@ jobs:
         run: node run.ts --baseline --repeat 2
       - name: Harness self-test
         run: node test/selftest.ts
-      - name: clot vs turbo baselines (expected failures)
+      - name: hemo vs turbo baselines (expected failures)
         if: ${{ !cancelled() }}
-        run: node run.ts --runner clot --clot-bin ../out/clot --baseline --expected-failures expected-failures.json
-      - name: clot vs turbo, both live (expected failures)
+        run: node run.ts --runner hemo --hemo-bin ../out/hemo --baseline --expected-failures expected-failures.json
+      - name: hemo vs turbo, both live (expected failures)
         if: ${{ !cancelled() }}
-        run: node run.ts --compare turbo,clot --clot-bin ../out/clot --expected-failures expected-failures.json
+        run: node run.ts --compare turbo,hemo --hemo-bin ../out/hemo --expected-failures expected-failures.json
       - name: Expected-failures list only shrinks
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         run: node check-shrink.ts "origin/${{ github.base_ref }}"

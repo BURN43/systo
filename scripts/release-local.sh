@@ -4,9 +4,9 @@
 #
 #   sh scripts/release-local.sh
 #
-# Output: dist/clot-<target> and dist/SHA256SUMS (override dir with
-# CLOT_RELEASE_OUT). Same flags as .github/workflows/release.yml:
-#   macOS: MACOSX_DEPLOYMENT_TARGET=14.4, codesign --sign - --identifier dev.clot.clot
+# Output: dist/hemo-<target> and dist/SHA256SUMS (override dir with
+# HEMO_RELEASE_OUT). Same flags as .github/workflows/release.yml:
+#   macOS: MACOSX_DEPLOYMENT_TARGET=14.4, codesign --sign - --identifier dev.hemo.hemo
 #   Linux: BLOOD_CPU=generic, --target <arch>-unknown-linux-musl (static)
 # Needs blood (.blood-version) on PATH or in ~/.blood/bin.
 set -eu
@@ -33,21 +33,21 @@ case "$os/$arch" in
   *) die "unsupported platform $os/$arch (prebuilt: macos-arm64, linux-x64, linux-arm64)" ;;
 esac
 
-out="${CLOT_RELEASE_OUT:-$ROOT/dist}"
+out="${HEMO_RELEASE_OUT:-$ROOT/dist}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
-binary="$out/clot-$target"
+binary="$out/hemo-$target"
 
 say "building $binary"
 if [ "$os" = Darwin ]; then
-  MACOSX_DEPLOYMENT_TARGET="${CLOT_MACOS_MIN:-14.4}" \
-    blood build clot.main --release -o "$binary"
+  MACOSX_DEPLOYMENT_TARGET="${HEMO_MACOS_MIN:-14.4}" \
+    blood build hemo.main --release -o "$binary"
   say "signing (ad hoc)"
-  codesign --force --sign - --identifier dev.clot.clot "$binary"
+  codesign --force --sign - --identifier dev.hemo.hemo "$binary"
   codesign --verify --verbose=2 "$binary"
   otool -l "$binary" | grep -A4 LC_BUILD_VERSION | grep minos || true
 else
-  BLOOD_CPU=generic blood build clot.main --release --target "$triple" -o "$binary"
+  BLOOD_CPU=generic blood build hemo.main --release --target "$triple" -o "$binary"
   if command -v readelf >/dev/null 2>&1; then
     if readelf -d "$binary" | grep -q NEEDED || readelf -l "$binary" | grep -q INTERP; then
       die "$binary is not static"
@@ -67,7 +67,7 @@ sha256_of() {
 }
 (
   cd "$out"
-  for f in clot-*; do printf '%s  %s\n' "$(sha256_of "$f")" "$f"; done > SHA256SUMS.tmp
+  for f in hemo-*; do printf '%s  %s\n' "$(sha256_of "$f")" "$f"; done > SHA256SUMS.tmp
   mv SHA256SUMS.tmp SHA256SUMS
   cat SHA256SUMS
 )
