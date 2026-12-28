@@ -1500,3 +1500,25 @@ test "no-runner wording is positive and the many-scripts fixture fits the 880x62
     assert scene.rect_of(root.child("center").child("column").child("body").child("stage-norunner").child("norunner").child("norunner-actions").child("measure-start")) is .Some(_)
     assert scene.rect_of(root.child("center").child("column").child("footer").child("versions")) is .Some(_)
 }
+
+@timeout(ms: 20000)
+test "a bare program name found only on the child's PATH starts (Finder launch has a minimal PATH)" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-bare-pm")?
+        let dir = t.path()
+        let bin = std.path.join(dir, "bin")
+        let _ = try { let _ = std.sys.Fs.make_dir_all(bin.clone())?; true } catch { std.sys.IoError { .. } => false }
+        let pm = write_test_script(bin.clone(), "fakepm-systo-test", "#!/bin/sh\necho fake-pm-ran\n")
+        assert !pm.is_empty()
+        let env: Vec<str> = ["HOME=${dir}", "PATH=${bin}:/usr/bin:/bin"].to_vec()
+        assert resolve_program("fakepm-systo-test", env) == pm
+        assert resolve_program("/bin/sh", env) == "/bin/sh"
+        assert resolve_program("not-there-xyz", env) == "not-there-xyz"
+        let stop = std.hot.box_new_shared<std.sync.Atomic<u32>>(std.sync.Atomic.new(0u32))
+        let r = capture("fakepm-systo-test", Vec.new<str>(), dir.clone(), env, stop)
+        std.hot.box_drop<std.sync.Atomic<u32>>(stop)
+        assert r.ok
+        assert r.out.contains("fake-pm-ran")
+        t.close()?
+    }
+}
