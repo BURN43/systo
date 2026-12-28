@@ -1,0 +1,173 @@
+namespace clot.filter
+
+/// `parse(raw)` as `flags|name|dir`: flags are `!` exclude, `<` dependents, `>` dependencies,
+/// `^` exclude self.
+priv fn shape(raw: str) -> str fails { clot.Error } {
+    let s = parse(raw)?
+    let f = ""
+    if s.exclude { f = "$f!" }
+    if s.include_dependents { f = "$f<" }
+    if s.include_dependencies { f = "$f>" }
+    if s.exclude_self { f = "$f^" }
+    let dir = s.parent_dir ?? "-"
+    "$f|${s.name_pattern}|$dir"
+}
+
+priv fn parse_error(raw: str) -> str {
+    match try parse(raw) {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}
+
+test "a plain name selects that package" {
+    let s = parse("lib-ui")?
+    assert s.name_pattern == "lib-ui"
+    assert !s.include_dependencies && !s.include_dependents && !s.exclude && !s.exclude_self
+    assert s.parent_dir is .None
+}
+
+// Expected shapes: Turborepo 2.11's target_selector.rs test table.
+test "selector syntax follows Turborepo's table" {
+    assert shape("foo...")? == ">|foo|-"
+    assert shape("...foo")? == "<|foo|-"
+    assert shape("...foo...")? == "<>|foo|-"
+    assert shape("foo^...")? == ">^|foo|-"
+    assert shape("...^foo")? == "<^|foo|-"
+    assert shape("!docs")? == "!|docs|-"
+    assert shape("!...^lib-core")? == "!<^|lib-core|-"
+    assert shape("@repo/*")? == "|@repo/*|-"
+    assert shape("../foo")? == "||../foo"
+    assert shape("./foo")? == "||foo"
+    assert shape("./foo/*")? == "||foo/*"
+    assert shape("...^./foo")? == "<^||foo"
+    assert shape("./foo^...")? == ">^||foo"
+    assert shape("...{./foo}")? == "<||foo"
+    assert shape("web{./apps/*}")? == "|web|apps/*"
+    assert shape(".")? == "||."
+    assert shape("..")? == "||.."
+    assert shape("./apps/")? == "||apps"
+    assert shape(".//apps//web")? == "||apps/web"
+    assert shape("./packages/lib-ui/../lib-core")? == "||packages/lib-core"
+    // not a valid name group and not a path: taken as a name (and then not found)
+    assert shape("lib-u.")? == "|lib-u.|-"
+}
+
+test "git ranges and tags are refused as not supported yet" {
+    assert parse_error("[main...HEAD]").contains("not supported yet")
+    assert parse_error("...[HEAD^1]").contains("not supported yet")
+    assert parse_error("web...[main]").contains("not supported yet")
+    assert parse_error("tag:ci").contains("not supported yet")
+    assert parse_error("{}").contains("empty path")
+}
+
+priv fn pkg(name: str, dir: str, deps: Vec<str>) -> clot.workspace.Package {
+    clot.workspace.Package { name: name.clone(), dir: dir.clone(), scripts: Map.new(), deps: deps.clone() }
+}
+
+/// The parity fixture's shape: web -> lib-ui -> lib-core <- docs.
+priv fn basic() -> clot.workspace.Workspace {
+    clot.workspace.Workspace {
+        root: "/r",
+        package_manager: .Pnpm,
+        root_package: clot.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [] },
+        packages: [
+            pkg("docs", "apps/docs", ["lib-core"]),
+            pkg("lib-core", "packages/lib-core", []),
+            pkg("lib-ui", "packages/lib-ui", ["lib-core"]),
+            pkg("web", "apps/web", ["lib-ui"]),
+        ],
+    }
+}
+
+priv fn picked(filters: Vec<str>) -> str fails { clot.Error } {
+    let sels: Vec<Selector> = []
+    for f in filters { sels.push(parse(f)?) }
+    std.text.join(resolve(basic(), sels)?, " ")
+}
+
+priv fn picked_error(filters: Vec<str>) -> str {
+    match try picked(filters) {
+        .Ok(s) => "no error: $s",
+        .Err(e) => e.message,
+    }
+}
+
+// Expected scopes: turbo 2.11.17 `--dry=json` on the same workspace (with a root package).
+test "names, globs and the dependency walks" {
+    assert picked(["lib-ui"])? == "lib-ui"
+    assert picked(["lib-*"])? == "lib-core lib-ui"
+    assert picked(["*"])? == "// docs lib-core lib-ui web"
+    assert picked(["*-ui"])? == "lib-ui"
+    assert picked(["lib.ui*"])? == "lib-ui"
+    assert picked(["nop*"])? == ""
+    assert picked(["lib-ui..."])? == "lib-core lib-ui"
+    assert picked(["...lib-ui"])? == "lib-ui web"
+    assert picked(["...lib-ui..."])? == "lib-core lib-ui web"
+    assert picked(["lib-ui^..."])? == "lib-core"
+    assert picked(["...^lib-ui"])? == "web"
+    assert picked(["...^lib-core"])? == "docs lib-ui web"
+    assert picked(["...^web"])? == ""
+    assert picked(["//"])? == "//"
+}
+
+test "exclusions, directories and several filters" {
+    assert picked(["!docs"])? == "// lib-core lib-ui web"
+    assert picked(["!lib-*"])? == "// docs web"
+    assert picked(["!docs", "!web"])? == "// lib-core lib-ui"
+    assert picked(["!//"])? == "docs lib-core lib-ui web"
+    assert picked(["!."])? == "docs lib-core lib-ui web"
+    assert picked(["!./apps/*"])? == "// lib-core lib-ui"
+    assert picked(["!...lib-ui"])? == "// docs lib-core"
+    assert picked(["!nop*"])? == "// docs lib-core lib-ui web"
+    // only a name matching `//` or the directory `.` drops the root from an exclude-only run
+    assert picked(["!./**"])? == "//"
+    assert picked(["!*"])? == ""
+    assert picked(["lib-*", "!lib-core"])? == "lib-ui"
+    assert picked(["lib-ui", "!lib-ui..."])? == ""
+    assert picked(["nop*", "!docs"])? == ""
+    assert picked(["!//", "web"])? == "web"
+    assert picked(["web", "docs"])? == "docs web"
+    assert picked(["lib-ui...", "...^lib-core"])? == "docs lib-core lib-ui web"
+    assert picked(["./apps/*"])? == "docs web"
+    assert picked(["{./apps/*}"])? == "docs web"
+    assert picked(["./apps/web"])? == "web"
+    assert picked(["./apps"])? == ""
+    assert picked(["./apps/w*"])? == "web"
+    assert picked(["./apps/{web,docs}"])? == "docs web"
+    assert picked(["./apps/?eb"])? == "web"
+    assert picked(["./apps/**"])? == "docs web"
+    assert picked(["."])? == "//"
+    assert picked(["./*"])? == "//"
+    assert picked(["./**"])? == "// docs lib-core lib-ui web"
+    assert picked([".."])? == ""
+    assert picked(["web{./apps/*}"])? == "web"
+    assert picked(["...{./packages/lib-core}"])? == "docs lib-core lib-ui web"
+}
+
+test "unknown exact names and empty selectors are errors" {
+    assert picked_error(["nope"]) == "No package found with name 'nope' in workspace"
+    assert picked_error(["!nope"]) == "No package found with name 'nope' in workspace"
+    assert picked_error(["lib-u."]).contains("'lib-u.'")
+    assert picked_error(["..."]).contains("must have a reference, directory, or name pattern")
+    assert picked_error(["!"]).contains("must have")
+    assert picked_error([""]).contains("must have")
+}
+
+priv fn select_error(filters: Vec<str>) -> str needs { std.sys.Fs } {
+    match try select(basic(), filters) {
+        .Ok(s) => "no error: ${std.text.join(s, " ")}",
+        .Err(e) => e.message,
+    }
+}
+
+test "directory filters must point at an existing directory" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/r/apps/web")?
+        std.sys.Fs.make_dir_all("/r/apps/docs")?
+        assert std.text.join(select(basic(), ["./apps/*", "!docs"])?, " ") == "web"
+        assert std.text.join(select(basic(), ["./**"])?, " ") == "// docs lib-core lib-ui web"
+        assert select_error(["./nope/*"]) == "Directory '/r/nope' specified in filter does not exist"
+        assert select_error(["[main...HEAD]"]).contains("not supported yet")
+    }
+}
