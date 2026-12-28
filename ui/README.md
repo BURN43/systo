@@ -97,7 +97,7 @@ overwrites), **Copy config**, **Details** and **Measure again**.
 ```
 
 `<state>` is one of `empty`, `repo`, `turbo-missing`, `running`, `result-faster`,
-`result-slower`, `mismatch`, `error`, `no-runner`, `no-deps`, `measuring`,
+`result-public`, `result-slower`, `mismatch`, `error`, `no-runner`, `no-deps`, `measuring`,
 `measure-result`, `measure-failed`, `save-config-confirm`; seeded data only, no binary
 lookup and no process. `result-faster-mid`, `result-details`, `consent`,
 `measure-consent` and `measure-details` are extra screenshot states.

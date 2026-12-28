@@ -1446,7 +1446,7 @@ fn draw_result(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
         v.col("hero", ui.Box { w: .Fill, gap: S4 }, |mut v| {
             if !matched { v.text("diff-label", "PLANS DIFFER", differ_st) }
             v.text("headline", verdict, hero_st)
-            v.text("result-sub", "${APP_NAME} vs Turborepo on task ${c.task}", sub_st)
+            v.text("result-sub", "to plan task ${c.task} (dry run) · ${APP_NAME} vs Turborepo", sub_st)
         })
         draw_bars(c, d, mut v, t)
         if d.diff.identical {
