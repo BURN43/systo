@@ -16,6 +16,8 @@ pub struct TaskDef {
     pub output_logs: Option<str> = .None,
     /// package turbo.json only: `false` drops what the root (or an extended package) defines
     pub extends: Option<bool> = .None,
+    /// `clot.toml` only: run this shell command in the package directory instead of a package script
+    pub command: Option<str> = .None,
 }
 
 /// A `turbo.json` (Turborepo 2.x format). `tasks` keeps file order.
