@@ -67,7 +67,7 @@ tabular numbers. The product name comes from one constant, `APP_NAME` in `compar
 - **Details** — diff text, both raw dry-run outputs, and **Run for real…**; raw output lives
   here only. **Errors** (clone failed, not a Turborepo folder, dry run failed) show one human
   sentence, the next action, and raw output only under Details.
-- **Footer** — quiet `Turborepo 2.11.17 · systo 0.1.0-beta.1` for whatever is found.
+- **Footer** — quiet `Turborepo 2.11.17 · systo 0.1.0-beta.2` for whatever is found.
 
 The last local folder is remembered in `<temp>/systo-compare/last-path.txt` and reopened on
 next start only if it still exists; a stale path is ignored. Opening a repo never runs it.
