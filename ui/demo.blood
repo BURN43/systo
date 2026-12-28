@@ -154,6 +154,12 @@ fn demo_measure_view(ok: bool, move stage: str) -> MeasureView {
         config_json: if ok { demo_turbo_config() } else { "" },
         config_path: "/tmp/systo-measure/turbo.json",
         tasks: if ok { 8u64 } else { 0u64 },
+        dry_json: "",
+        dry_json_after: "",
+        cache_hits: if ok { 8u64 } else { 0u64 },
+        cache_total: if ok { 8u64 } else { 0u64 },
+        outputs_missing: false,
+        work_dir: "/tmp/systo-measure",
     }
 }
 

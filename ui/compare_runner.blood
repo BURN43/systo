@@ -213,6 +213,16 @@ fn cmp_notify(sink: std.sync.Sink<Msg>, move msg: Msg) {
 }
 
 /// Last path segment, treating both `/` and `\` as separators.
+fn measure_log_text(r: ToolRun) -> str {
+    if r.out.is_empty() { return r.err.clone() }
+    if r.err.is_empty() { return r.out.clone() }
+    "${r.out}\n${r.err}"
+}
+
+fn notify_measure_done(sink: std.sync.Sink<Msg>, move baseline: ToolRun, move cold: ToolRun, move warm: ToolRun, move config_json: str, move config_path: str, move failed_stage: str, stopped: bool, move dry_json: str, move dry_json_after: str, cache_hits: u64, cache_total: u64, outputs_missing: bool, move work_dir: str) {
+    cmp_notify(sink, Msg.MeasureDone { baseline, cold, warm, config_json, config_path, failed_stage, stopped, dry_json, dry_json_after, cache_hits, cache_total, outputs_missing, work_dir })
+}
+
 pub fn base_name(p: str) -> str {
     let end = p.len()
     while end > 0u64 {
@@ -763,72 +773,89 @@ fn apply_job(job: CompareJob, sink: std.sync.Sink<Msg>, stop_box: u64) needs { s
             let config_path = std.path.join(work_dir.clone(), "turbo.json")
             let cache_dir = std.path.join(work_dir.clone(), "cache")
             let empty = ToolRun { ok: false, exit_code: -1, ms: 0, out: "", err: "" }
+            let stop_early = stop_requested(stop_box)
             // 0: snapshot before
             let snap0 = capture(systo_bin.clone(), ["init", "--snapshot", before.clone()], repo.clone(), env.clone(), stop_box)
-            if stop_requested(stop_box) {
-                let _ = cmp_notify(sink, Msg.MeasureDone { baseline: empty.clone(), cold: empty.clone(), warm: empty.clone(), config_json: "", config_path: "", failed_stage: "", stopped: true })
+            if stop_early || stop_requested(stop_box) {
+                notify_measure_done(sink, empty.clone(), empty.clone(), empty.clone(), "", "", "", true, "", "", 0u64, 0u64, false, work_dir.clone())
                 return
             }
             let _ = cmp_notify(sink, Msg.MeasureStep { which: 0u8, ok: snap0.ok, ms: snap0.ms })
             if !snap0.ok {
-                let _ = cmp_notify(sink, Msg.MeasureDone { baseline: empty.clone(), cold: snap0.clone(), warm: empty.clone(), config_json: "", config_path: "", failed_stage: "snapshot", stopped: false })
+                notify_measure_done(sink, empty.clone(), snap0.clone(), empty.clone(), "", "", "snapshot", false, "", "", 0u64, 0u64, false, work_dir.clone())
                 return
             }
             // 1: today's build
             let baseline = capture(baseline_program.clone(), baseline_args.clone(), repo.clone(), env.clone(), stop_box)
+            write_opt(std.path.join(work_dir.clone(), "baseline.log"), measure_log_text(baseline.clone()))
             if stop_requested(stop_box) {
-                let _ = cmp_notify(sink, Msg.MeasureDone { baseline: baseline.clone(), cold: empty.clone(), warm: empty.clone(), config_json: "", config_path: "", failed_stage: "", stopped: true })
+                notify_measure_done(sink, baseline.clone(), empty.clone(), empty.clone(), "", "", "", true, "", "", 0u64, 0u64, false, work_dir.clone())
                 return
             }
             let _ = cmp_notify(sink, Msg.MeasureStep { which: 1u8, ok: baseline.ok, ms: baseline.ms })
             if !baseline.ok {
-                let _ = cmp_notify(sink, Msg.MeasureDone { baseline: baseline.clone(), cold: empty.clone(), warm: empty.clone(), config_json: "", config_path: "", failed_stage: "baseline", stopped: false })
+                notify_measure_done(sink, baseline.clone(), empty.clone(), empty.clone(), "", "", "baseline", false, "", "", 0u64, 0u64, false, work_dir.clone())
                 return
             }
             // 2: snapshot after
             let snap1 = capture(systo_bin.clone(), ["init", "--snapshot", after.clone()], repo.clone(), env.clone(), stop_box)
             if stop_requested(stop_box) {
-                let _ = cmp_notify(sink, Msg.MeasureDone { baseline: baseline.clone(), cold: empty.clone(), warm: empty.clone(), config_json: "", config_path: "", failed_stage: "", stopped: true })
+                notify_measure_done(sink, baseline.clone(), empty.clone(), empty.clone(), "", "", "", true, "", "", 0u64, 0u64, false, work_dir.clone())
                 return
             }
             let _ = cmp_notify(sink, Msg.MeasureStep { which: 2u8, ok: snap1.ok, ms: snap1.ms })
             if !snap1.ok {
-                let _ = cmp_notify(sink, Msg.MeasureDone { baseline: baseline.clone(), cold: snap1.clone(), warm: empty.clone(), config_json: "", config_path: "", failed_stage: "snapshot", stopped: false })
+                notify_measure_done(sink, baseline.clone(), snap1.clone(), empty.clone(), "", "", "snapshot", false, "", "", 0u64, 0u64, false, work_dir.clone())
                 return
             }
             // 3: suggest config
             let init = capture(systo_bin.clone(), ["init", "--print", "--before", before.clone(), "--after", after.clone()], repo.clone(), env.clone(), stop_box)
             if stop_requested(stop_box) {
-                let _ = cmp_notify(sink, Msg.MeasureDone { baseline: baseline.clone(), cold: empty.clone(), warm: empty.clone(), config_json: "", config_path: "", failed_stage: "", stopped: true })
+                notify_measure_done(sink, baseline.clone(), empty.clone(), empty.clone(), "", "", "", true, "", "", 0u64, 0u64, false, work_dir.clone())
                 return
             }
             let _ = cmp_notify(sink, Msg.MeasureStep { which: 3u8, ok: init.ok, ms: init.ms })
             let config_json = init.out.trim().clone()
             if !init.ok || config_json.is_empty() {
-                let _ = cmp_notify(sink, Msg.MeasureDone { baseline: baseline.clone(), cold: init.clone(), warm: empty.clone(), config_json: config_json.clone(), config_path: "", failed_stage: "init", stopped: false })
+                notify_measure_done(sink, baseline.clone(), init.clone(), empty.clone(), config_json.clone(), "", "init", false, "", "", 0u64, 0u64, false, work_dir.clone())
                 return
             }
             write_opt(config_path.clone(), config_json.clone())
+            // dry plan before cold run: task count + baseline for trust checks
+            let dry0 = capture(systo_bin.clone(), ["run", task.clone(), "--dry=json", "--config", config_path.clone(), "--cache-dir", cache_dir.clone()], repo.clone(), env.clone(), stop_box)
+            write_opt(std.path.join(work_dir.clone(), "dry-before.json"), dry0.out.clone())
             // 4: systo first run
             let cold = capture(systo_bin.clone(), ["run", task.clone(), "--config", config_path.clone(), "--cache-dir", cache_dir.clone()], repo.clone(), env.clone(), stop_box)
+            write_opt(std.path.join(work_dir.clone(), "cold.log"), measure_log_text(cold.clone()))
             if stop_requested(stop_box) {
-                let _ = cmp_notify(sink, Msg.MeasureDone { baseline: baseline.clone(), cold: cold.clone(), warm: empty.clone(), config_json: config_json.clone(), config_path: config_path.clone(), failed_stage: "", stopped: true })
+                notify_measure_done(sink, baseline.clone(), cold.clone(), empty.clone(), config_json.clone(), config_path.clone(), "", true, dry0.out.clone(), "", 0u64, 0u64, false, work_dir.clone())
                 return
             }
             let _ = cmp_notify(sink, Msg.MeasureStep { which: 4u8, ok: cold.ok, ms: cold.ms })
             if !cold.ok {
-                let _ = cmp_notify(sink, Msg.MeasureDone { baseline: baseline.clone(), cold: cold.clone(), warm: empty.clone(), config_json: config_json.clone(), config_path: config_path.clone(), failed_stage: "systo", stopped: false })
+                notify_measure_done(sink, baseline.clone(), cold.clone(), empty.clone(), config_json.clone(), config_path.clone(), "systo", false, dry0.out.clone(), "", 0u64, 0u64, false, work_dir.clone())
                 return
             }
             // 5: systo cached run
             let warm = capture(systo_bin.clone(), ["run", task.clone(), "--config", config_path.clone(), "--cache-dir", cache_dir.clone()], repo.clone(), env.clone(), stop_box)
+            write_opt(std.path.join(work_dir.clone(), "warm.log"), measure_log_text(warm.clone()))
             if stop_requested(stop_box) {
-                let _ = cmp_notify(sink, Msg.MeasureDone { baseline: baseline.clone(), cold: cold.clone(), warm: warm.clone(), config_json: config_json.clone(), config_path: config_path.clone(), failed_stage: "", stopped: true })
+                notify_measure_done(sink, baseline.clone(), cold.clone(), warm.clone(), config_json.clone(), config_path.clone(), "", true, dry0.out.clone(), "", 0u64, 0u64, false, work_dir.clone())
                 return
             }
             let _ = cmp_notify(sink, Msg.MeasureStep { which: 5u8, ok: warm.ok, ms: warm.ms })
+            // dry plan after warm: cache hit count for the trust guard
+            let dry1 = capture(systo_bin.clone(), ["run", task.clone(), "--dry=json", "--config", config_path.clone(), "--cache-dir", cache_dir.clone()], repo.clone(), env.clone(), stop_box)
+            write_opt(std.path.join(work_dir.clone(), "dry-after.json"), dry1.out.clone())
+            let counts = cache_hits_from_dry(dry1.out.clone())
+            let hits = counts.0
+            let total = if counts.1 > 0u64 { counts.1 } else { parse_dry(dry0.out).tasks.len() }
+            let snap_before_text = read_opt_text(before.clone()) ?? ""
+            let snap_after_text = read_opt_text(after.clone()) ?? ""
+            let produced = !snap_before_text.is_empty() && snap_before_text != snap_after_text
+            let missing = produced && build_task_missing_outputs(config_json.clone(), task.clone())
             let failed = if !warm.ok { "cache" } else { "" }
-            let _ = cmp_notify(sink, Msg.MeasureDone { baseline, cold, warm, config_json, config_path, failed_stage: failed, stopped: false })
+            notify_measure_done(sink, baseline, cold, warm, config_json, config_path, failed, false, dry0.out, dry1.out, hits, total, missing, work_dir.clone())
         },
     }
 }

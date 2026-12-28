@@ -175,6 +175,8 @@ fn ratio_short(slow_ms: u64, fast_ms: u64) -> str {
     if slow_ms == 0u64 || fast_ms == 0u64 { return "" }
     let tenths = (slow_ms * 10u64 + fast_ms / 2u64) / fast_ms
     if tenths == 0u64 { return "0" }
+    // Large ratios round to whole numbers (444×, not 444.2×); small ones keep one decimal.
+    if tenths >= 100u64 { return "${(slow_ms + fast_ms / 2u64) / fast_ms}" }
     if tenths % 10u64 == 0u64 { return "${tenths / 10u64}" }
     "${tenths / 10u64}.${tenths % 10u64}"
 }
@@ -231,6 +233,96 @@ pub fn config_task_count(config_json: str) -> u64 {
         .Some(n) => n,
         .None => count,
     }
+}
+
+/// (hits, total) cache statuses from a dry=json plan; (0, 0) when unreadable.
+pub fn cache_hits_from_dry(dry_json: str) -> (u64, u64) {
+    let hits = 0u64
+    let total = 0u64
+    let _ = try {
+        let c = std.json.Cursor.new(dry_json)
+        match c.get_field("tasks")? {
+            .Some(t) => {
+                let it = t
+                loop {
+                    match it.next_elem()? {
+                        .Some(el) => {
+                            total += 1u64
+                            match el.get_field("cache")? {
+                                .Some(cv) => match cv.get_field("status")? {
+                                    .Some(sv) => if sv.kind()? is .Str {
+                                        if std.text.upper(sv.as_str()?.clone()) == "HIT" { hits += 1u64 }
+                                    },
+                                    .None => {},
+                                },
+                                .None => {},
+                            }
+                        },
+                        .None => break,
+                    }
+                }
+            },
+            .None => {},
+        }
+        true
+    } catch {
+        std.json.Bad { .. } => false,
+    }
+    (hits, total)
+}
+
+/// True when the suggested config has a build-like task with no learned outputs.
+pub fn build_task_missing_outputs(config_json: str, task: str) -> bool {
+    let missing = false
+    let tu = std.text.upper(task)
+    let _ = try {
+        let c = std.json.Cursor.new(config_json)
+        match c.get_field("tasks")? {
+            .Some(t) => {
+                let it = t
+                loop {
+                    match it.next_field()? {
+                        .Some(f) => {
+                            let u = std.text.upper(std.text.from_utf8_lossy(f.key_raw))
+                            if u == tu || u == "BUILD" || u == "COMPILE" || u.starts_with("BUILD-") {
+                                let has_out = match f.value.get_field("outputs")? {
+                                    .Some(ov) => if ov.kind()? is .Array {
+                                        let cnt = 0u64
+                                        let oit = ov
+                                        loop {
+                                            match oit.next_elem()? {
+                                                .Some(_) => cnt += 1u64,
+                                                .None => break,
+                                            }
+                                        }
+                                        cnt > 0u64
+                                    } else { false },
+                                    .None => false,
+                                }
+                                if !has_out { missing = true }
+                            }
+                        },
+                        .None => break,
+                    }
+                }
+            },
+            .None => {},
+        }
+        true
+    } catch {
+        std.json.Bad { .. } => false,
+    }
+    missing
+}
+
+/// Verdict that never sells an unverified cache run as a speedup.
+pub fn measure_verdict_cache(baseline_ms: u64, cold_ms: u64, cache_ms: u64, hits: u64, total: u64) -> str {
+    let first = measure_verdict(baseline_ms, cold_ms, 0u64)
+    if total > 0u64 && hits < total {
+        if first.is_empty() { return "cached run: ${hits} of ${total} tasks from cache" }
+        return "${first} · cached run: ${hits} of ${total} tasks from cache"
+    }
+    measure_verdict(baseline_ms, cold_ms, cache_ms)
 }
 
 pub fn measure_failed_title(stage: str) -> str {

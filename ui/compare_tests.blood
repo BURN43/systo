@@ -1223,6 +1223,7 @@ test "measure state machine records steps, failure and stop" {
     let _ = apply_compare(mut state, .MeasureDone {
         baseline: empty.clone(), cold: empty.clone(), warm: empty.clone(),
         config_json: "", config_path: "", failed_stage: "baseline", stopped: false,
+        dry_json: "", dry_json_after: "", cache_hits: 0u64, cache_total: 0u64, outputs_missing: false, work_dir: "",
     })
     assert state.compare.busy.is_empty() && state.compare.measure_failed
     match state.compare.measure_result {
@@ -1234,6 +1235,7 @@ test "measure state machine records steps, failure and stop" {
     let _ = apply_compare(mut state2, .MeasureDone {
         baseline: empty.clone(), cold: empty.clone(), warm: empty.clone(),
         config_json: "", config_path: "", failed_stage: "", stopped: true,
+        dry_json: "", dry_json_after: "", cache_hits: 0u64, cache_total: 0u64, outputs_missing: false, work_dir: "",
     })
     assert state2.compare.busy.is_empty() && !state2.compare.measure_failed
     assert state2.compare.measure_result is .None
@@ -1293,7 +1295,7 @@ test "fake systo CLI drives the measure job end to end without touching repo con
         let repo = std.path.join(dir, "repo")
         let work = std.path.join(dir, "work")
         let _ = try { let _ = std.sys.Fs.make_dir_all(repo.clone())?; true } catch { std.sys.IoError { .. } => false }
-        let systo = write_test_script(dir.clone(), "fake-systo", "#!/bin/sh\nif [ \"$$1\" = \"init\" ] && [ \"$$2\" = \"--snapshot\" ]; then\n  printf '{}\\n' > \"$$3\"\n  exit 0\nfi\nif [ \"$$1\" = \"init\" ] && [ \"$$2\" = \"--print\" ]; then\n  printf '%s\\n' '{\"tasks\":{\"build\":{\"outputs\":[\"dist/**\"]}}}'\n  exit 0\nfi\nif [ \"$$1\" = \"run\" ]; then\n  shift\n  cfg=\"\"\n  cache=\"\"\n  while [ \"$$#\" -gt 0 ]; do\n    case \"$$1\" in\n      --config) cfg=\"$$2\"; shift 2 ;;\n      --cache-dir) cache=\"$$2\"; shift 2 ;;\n      *) shift ;;\n    esac\n  done\n  if [ ! -f \"$$cfg\" ]; then echo \"missing config\" >&2; exit 2; fi\n  mkdir -p \"$$cache\"\n  echo \"run\" >> \"$$cache/runs.log\"\n  exit 0\nfi\necho \"bad args\" >&2\nexit 3\n")
+        let systo = write_test_script(dir.clone(), "fake-systo", "#!/bin/sh\nif [ \"$$1\" = \"init\" ] && [ \"$$2\" = \"--snapshot\" ]; then\n  printf '{}\\n' > \"$$3\"\n  exit 0\nfi\nif [ \"$$1\" = \"init\" ] && [ \"$$2\" = \"--print\" ]; then\n  printf '%s\\n' '{\"tasks\":{\"build\":{\"outputs\":[\"dist/**\"]}}}'\n  exit 0\nfi\nif [ \"$$1\" = \"run\" ]; then\n  shift\n  dry=0\n  cfg=\"\"\n  cache=\"\"\n  while [ \"$$#\" -gt 0 ]; do\n    case \"$$1\" in\n      --dry=json) dry=1; shift ;;\n      --config) cfg=\"$$2\"; shift 2 ;;\n      --cache-dir) cache=\"$$2\"; shift 2 ;;\n      *) shift ;;\n    esac\n  done\n  if [ ! -f \"$$cfg\" ]; then echo \"missing config\" >&2; exit 2; fi\n  if [ \"$$dry\" = \"1\" ]; then\n    printf '%s\\n' '{\"tasks\":[{\"taskId\":\"build\",\"cache\":{\"status\":\"HIT\"}}]}'\n    exit 0\n  fi\n  mkdir -p \"$$cache\"\n  echo \"run\" >> \"$$cache/runs.log\"\n  exit 0\nfi\necho \"bad args\" >&2\nexit 3\n")
         assert !systo.is_empty()
         let baseline = write_test_script(dir.clone(), "fake-build", "#!/bin/sh\nmkdir -p dist\necho built > dist/out.txt\nexit 0\n")
         assert !baseline.is_empty()
@@ -1520,5 +1522,72 @@ test "a bare program name found only on the child's PATH starts (Finder launch h
         assert r.ok
         assert r.out.contains("fake-pm-ran")
         t.close()?
+    }
+}
+
+test "measure trust guard counts dry cache hits, missing outputs and rounds ratios" {
+    let dry_hits = "{\"tasks\":[{\"taskId\":\"a\",\"cache\":{\"status\":\"HIT\"}},{\"taskId\":\"b\",\"cache\":{\"status\":\"HIT\"}},{\"taskId\":\"c\",\"cache\":{\"status\":\"MISS\"}}]}"
+    let c = cache_hits_from_dry(dry_hits)
+    assert c.0 == 2u64 && c.1 == 3u64
+    assert cache_hits_from_dry("{}").0 == 0u64 && cache_hits_from_dry("not json").1 == 0u64
+    assert build_task_missing_outputs("{\"tasks\":{\"build\":{\"dependsOn\":[\"^build\"]}}}", "build")
+    assert !build_task_missing_outputs("{\"tasks\":{\"build\":{\"outputs\":[\"dist/**\"]}}}", "build")
+    assert !build_task_missing_outputs("{\"tasks\":{\"lint\":{\"dependsOn\":[]}}}", "build")
+    assert measure_verdict_cache(2000u64, 900u64, 100u64, 3u64, 3u64) == "2.2× faster on the first run, 20× with cache"
+    let partial = measure_verdict_cache(2000u64, 900u64, 100u64, 15u64, 21u64)
+    assert partial == "2.2× faster on the first run · cached run: 15 of 21 tasks from cache"
+    assert measure_verdict(444200u64, 1000u64, 0u64) == "444× faster on the first run"
+    assert measure_verdict(2100u64, 1000u64, 0u64) == "2.1× faster on the first run"
+}
+
+test "measure result shows task count, partial cache wording, and blocks saving when outputs are missing" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let state = initial_state()
+        state.compare = demo_compare("measure-result")
+        let dry = "{\"tasks\":[{\"taskId\":\"a\"},{\"taskId\":\"b\"},{\"taskId\":\"c\"}]}"
+        let empty = ToolRun { ok: true, exit_code: 0, ms: 10u64, out: "", err: "" }
+        let _ = apply_compare(mut state, .MeasureDone {
+            baseline: ToolRun { ok: true, exit_code: 0, ms: 2000u64, out: "", err: "" },
+            cold: ToolRun { ok: true, exit_code: 0, ms: 900u64, out: "", err: "" },
+            warm: ToolRun { ok: true, exit_code: 0, ms: 100u64, out: "", err: "" },
+            config_json: "{\"tasks\":{\"build\":{\"outputs\":[\"dist/**\"]}}}",
+            config_path: "/tmp/turbo.json", failed_stage: "", stopped: false,
+            dry_json: dry.clone(), dry_json_after: dry, cache_hits: 2u64, cache_total: 3u64,
+            outputs_missing: false, work_dir: "/tmp/measure",
+        })
+        match state.compare.measure_result {
+            .Some(m) => {
+                assert m.tasks == 3u64
+                assert measure_verdict_cache(m.baseline.ms, m.cold.ms, m.warm.ms, m.cache_hits, m.cache_total).contains("2 of 3 tasks from cache")
+                assert !m.outputs_missing
+            },
+            .None => assert false,
+        }
+        let root = ui.key("root")
+        let shell = ui.FakeShell {}
+        let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+        let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+        let result = root.child("center").child("column").child("body").child("stage-measure-result").child("measure-result")
+        assert scene.rect_of(result.child("measure-hero").child("measure-tasks")) is .Some(_)
+        let _ = empty
+        // Missing outputs: warning instead of cached time, save disabled, request refuses.
+        let state2 = initial_state()
+        state2.compare = demo_compare("measure-result")
+        state2.compare.repo = "/tmp/repo"
+        let _ = apply_compare(mut state2, .MeasureDone {
+            baseline: ToolRun { ok: true, exit_code: 0, ms: 2000u64, out: "", err: "" },
+            cold: ToolRun { ok: true, exit_code: 0, ms: 900u64, out: "", err: "" },
+            warm: ToolRun { ok: true, exit_code: 0, ms: 100u64, out: "", err: "" },
+            config_json: "{\"tasks\":{\"build\":{\"dependsOn\":[\"^build\"]}}}",
+            config_path: "/tmp/turbo.json", failed_stage: "", stopped: false,
+            dry_json: "{\"tasks\":[{\"taskId\":\"a\"}]}", dry_json_after: "", cache_hits: 1u64, cache_total: 1u64,
+            outputs_missing: true, work_dir: "/tmp/measure",
+        })
+        let _ = apply_compare(mut state2, .SaveConfigRequest)
+        assert !state2.compare.save_confirm && state2.compare.note.contains("not reliable")
+        let scene2 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+        let _ = scene2.step_with(state2, mut shell, ui.OutlineText {}, draw)
+        let result2 = root.child("center").child("column").child("body").child("stage-measure-result").child("measure-result")
+        assert scene2.rect_of(result2.child("measure-hero").child("measure-warning")) is .Some(_)
     }
 }

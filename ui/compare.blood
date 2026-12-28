@@ -26,6 +26,12 @@ pub struct MeasureView {
     pub config_json: str
     pub config_path: str
     pub tasks: u64
+    pub dry_json: str
+    pub dry_json_after: str
+    pub cache_hits: u64
+    pub cache_total: u64
+    pub outputs_missing: bool
+    pub work_dir: str
 }
 
 pub struct CompareState {
@@ -407,6 +413,14 @@ fn start_measure(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.s
 
 fn save_config_request(mut c: CompareState) needs { std.sys.Fs } {
     if c.repo.is_empty() || c.measure_result is .None { return }
+    match c.measure_result {
+        .Some(m) => if m.outputs_missing {
+            c.save_confirm = false
+            c.note = "Outputs could not be learned — cached time not reliable. Not saving the config."
+            return
+        },
+        .None => return,
+    }
     if measure_exists(std.path.join(c.repo.clone(), "turbo.json")) {
         c.save_confirm = false
         c.note = "turbo.json already exists — not overwritten."
@@ -891,7 +905,7 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
             if which == 4u8 { s.compare.measure_cold_ms = ms }
             if which == 5u8 { s.compare.measure_warm_ms = ms }
         },
-        .MeasureDone { baseline, cold, warm, config_json, config_path, failed_stage, stopped } => {
+        .MeasureDone { baseline, cold, warm, config_json, config_path, failed_stage, stopped, dry_json, dry_json_after, cache_hits, cache_total, outputs_missing, work_dir } => {
             s.compare.busy = ""
             s.compare.phase = ""
             s.compare.measure_steps = 6u8
@@ -906,10 +920,12 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
                 s.compare.measure_cold_ms = cold.ms
                 s.compare.measure_warm_ms = warm.ms
                 let ok = failed_stage.is_empty()
-                let tasks = config_task_count(config_json.clone())
+                let parsed_tasks = parse_dry(dry_json.clone()).tasks.len()
+                let tasks = if parsed_tasks > 0u64 { parsed_tasks } else { config_task_count(config_json.clone()) }
                 s.compare.measure_result = .Some(MeasureView {
                     ok, stopped: false, failed_stage: failed_stage.clone(),
                     baseline, cold, warm, config_json, config_path, tasks,
+                    dry_json, dry_json_after, cache_hits, cache_total, outputs_missing, work_dir,
                 })
                 s.compare.measure_failed = !failed_stage.is_empty()
                 s.compare.note = ""
@@ -1938,7 +1954,7 @@ fn draw_measure_bars(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: ui
     let warm_fill = v.style(ui.Style { bg: .Some(success()), radius: 2.0 })
     let cols: [ui.GridTrack; 3] = [.Fixed { pt: 92.0 }, .Fr { n: 1.0 }, .Fixed { pt: 64.0 }]
     let rows: [str; 3] = ["TODAY", "SYSTO", "CACHED"]
-    let weights: [f32; 3] = [base_t, cold_t, warm_t]
+    let weights: [f32; 3] = [base_t, cold_t, if m.outputs_missing { 0.0005f32 } else { warm_t }]
     let times: [u64; 3] = [m.baseline.ms, m.cold.ms, m.warm.ms]
     let fills: [ui.StyleId; 3] = [today_fill, cold_fill, warm_fill]
     let keys: [str; 3] = ["bar-today", "bar-systo-measure", "bar-cached"]
@@ -1956,7 +1972,11 @@ fn draw_measure_bars(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: ui
                     })
                 })
                 v.row("bar-time-box", ui.Box { w: .Fill, justify: .End }, |mut v| {
-                    v.text("bar-time", duration_label(times[r]), time_st)
+                    if r == 2u64 && m.outputs_missing {
+                        v.text("bar-time", "—", time_st)
+                    } else {
+                        v.text("bar-time", duration_label(times[r]), time_st)
+                    }
                 })
             })
         }
@@ -1969,10 +1989,9 @@ fn draw_measure_raw(mut v: ui.View<Msg>, fs: UiFonts, key: str, title: str, text
     let out_st = v.style(ui.Style { font: f_regular(fs, 11.5), color: .Some(t.text) })
     let lines = text.lines()
     let total = lines.len()
-    let start = if total > 40u64 { total - 40u64 } else { 0u64 }
     v.col(key, ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
         v.text("title", std.text.upper(title), title_st)
-        for k in start..total {
+        for k in 0..total {
             v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", lines[k], out_st) })
         }
     })
@@ -1991,15 +2010,20 @@ fn draw_measure_details(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t:
     let total = lines.len()
     let start = if total > 18u64 { total - 18u64 } else { 0u64 }
     v.col("measure-details", ui.Box { w: .Fill, gap: 10.0 }, |mut v| {
+        if !m.work_dir.is_empty() {
+            v.text("measure-dir", "Measure folder: ${m.work_dir}", json_st)
+        }
         v.text("config-label", "SUGGESTED TURBO.JSON", eyebrow_st)
         v.col("config-panel", ui.Box { w: .Fill, gap: 1.0, style: panel_st }, |mut v| {
             for k in start..total {
                 v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", lines[k], json_st) })
             }
         })
+        draw_measure_raw(mut v, fs, "raw-dry-before", "Dry run before (plan)", m.dry_json, t)
         draw_measure_raw(mut v, fs, "raw-baseline", "Today’s build output", measure_raw_text(m.baseline), t)
         draw_measure_raw(mut v, fs, "raw-cold", "Systo first run output", measure_raw_text(m.cold), t)
         draw_measure_raw(mut v, fs, "raw-warm", "Systo cached run output", measure_raw_text(m.warm), t)
+        draw_measure_raw(mut v, fs, "raw-dry-after", "Dry run after (cache check)", m.dry_json_after, t)
     })
 }
 
@@ -2008,22 +2032,35 @@ fn draw_measure_result(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: 
     let reduce = c.reduce_motion
     let eyebrow_st = v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(t.subtle) })
     let hero_st = v.style(ui.Style { font: f_tabular(f_medium(fs, 28.0)), color: .Some(t.text) })
-    let verdict = measure_verdict(m.baseline.ms, m.cold.ms, m.warm.ms)
+    let verdict = if m.outputs_missing {
+        measure_verdict(m.baseline.ms, m.cold.ms, 0u64)
+    } else {
+        measure_verdict_cache(m.baseline.ms, m.cold.ms, m.warm.ms, m.cache_hits, m.cache_total)
+    }
     let faster = m.cold.ms > 0u64 && m.baseline.ms > 0u64 && m.cold.ms < m.baseline.ms && !about_same(m.cold.ms, m.baseline.ms)
     let verdict_st = v.style(ui.Style { font: f_regular(fs, 14.5), color: .Some(if faster { success() } else { t.text }) })
     let info_st = v.style(ui.Style { font: f_regular(fs, 12.5), color: .Some(t.subtle) })
+    let warn_st = v.style(ui.Style { font: f_regular(fs, 13.0), color: .Some(warning()) })
     let rule_st = v.style(ui.Style { bg: .Some(border_subtle()) })
     let details_open = c.details_open
+    let hero_line = if m.outputs_missing {
+        "today ${duration_label(m.baseline.ms)} · ${APP_NAME} ${duration_label(m.cold.ms)} · cached —"
+    } else {
+        measure_hero(m.baseline.ms, m.cold.ms, m.warm.ms)
+    }
     v.col("measure-result", ui.Box { w: .Fill, gap: 16.0 }, |mut v| {
         v.col("measure-hero", ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
             v.text("measure-eyebrow", "MEASURED", eyebrow_st)
-            v.text("measure-headline", measure_hero(m.baseline.ms, m.cold.ms, m.warm.ms), hero_st)
+            v.text("measure-headline", hero_line, hero_st)
             if !verdict.is_empty() { v.text("measure-verdict", verdict, verdict_st) }
-            if m.tasks > 0u64 { v.text("measure-tasks", "Tasks: ${m.tasks}", info_st) }
+            if m.outputs_missing {
+                v.text("measure-warning", "Outputs could not be learned — cached time not reliable", warn_st)
+            }
+            if m.tasks > 0u64 { v.text("measure-tasks", "${m.tasks} tasks", info_st) }
         })
         draw_measure_bars(mut v, m, c, t)
         v.row("measure-actions", ui.Box { w: .Fill, gap: 12.0, align: .Center }, |mut v| {
-            blood_button(mut v, fs, "save-config", "Save config", BtnKind.Primary, false, Msg.SaveConfigRequest, reduce, c.press_primary)
+            blood_button(mut v, fs, "save-config", "Save config", BtnKind.Primary, m.outputs_missing, Msg.SaveConfigRequest, reduce, c.press_primary)
             blood_button(mut v, fs, "copy-config", if c.copied == "config" { "Copied" } else { "Copy config" }, BtnKind.Secondary, false, Msg.CopyConfig, reduce, false)
             blood_button(mut v, fs, "measure-details-toggle", if details_open { "Hide details" } else { "Details ›" }, BtnKind.Link, false, Msg.ToggleDetails, reduce, false)
             blood_button(mut v, fs, "measure-again", "Measure again", BtnKind.Secondary, false, Msg.MeasureAgain, reduce, false)
