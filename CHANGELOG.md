@@ -5,6 +5,39 @@ All notable changes to systo are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Versions before 0.1.0 are
 pre-release.
 
+## 0.1.0-beta.2 (unreleased)
+
+### Added
+
+- **Blood workspace support.** With `workspace.blood` present, systo reads each
+  member's `package.blood` `deps` / `test_deps` (workspace and `.Path` deps) into
+  the graph so `^build` / `^test` order members and a dependency change invalidates
+  dependents. Default tasks are `test` per member over only that member's test
+  files, `build` for native `main()` entries, `check` (`blood check`) and `lint`
+  (`blood lint`) once at the workspace root; there is no default `verify` because
+  Blood has no per-package verify command.
+- **`blood pkg fetch` before Blood tasks.** If a root `package.lock` exists and a
+  Blood task will actually run (not a cache hit), systo runs `blood pkg fetch` once
+  per run and reports failures cleanly.
+- **Blood tools in `docs/blood.md`:** one-command usage, caching, measurements and
+  limits, linked from the README and docs index.
+
+### Fixed
+
+- **Blood cache inputs.** Root `workspace.blood`, `package.blood`, `package.lock`,
+  `.blood-version` and `blood-lint.json` are hashed globally; member `package.lock`,
+  `.blood-version`, `blood-lint.json` and `systo.toml` are always inputs. Declared
+  outputs (including `out/<name>` and other Blood tasks' outputs) are excluded from
+  default inputs even when `inputs` is unset, so a second build is a cache hit and a
+  build no longer invalidates tests.
+- **Parallel Blood tasks.** Each Blood task gets its own `--slot`, avoiding
+  `source was superseded by a newer owner` on cold parallel builds. Non-native
+  wasm/cdylib entries are omitted from default `build` with a clear stderr note
+  instead of failing with a program-entry error.
+- **Blood environment.** Default Blood tasks pass `BLOOD_*` through and hash its
+  values, so `BLOOD_TOOLCHAIN` and cache/package overrides reach Blood and changing
+  them misses the cache.
+
 ## 0.1.0-beta.1 — 2026-12-29
 
 First public beta. Previously named clot, then hemo (pre-release).

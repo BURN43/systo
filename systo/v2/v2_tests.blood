@@ -227,3 +227,429 @@ test "mixed repo: JS package with a script and Blood package under one config" {
         assert code_run == 0 && out.contains("web:build") && js_ran && built == "js-built\n"
     }
 }
+
+@timeout(ms: 120000)
+test "Blood workspace: package.blood path and workspace deps feed the graph" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-deps")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"a\", \"b\", \"c\"] }\n")
+        let r2 = try t_put("$root/a/package.blood", "Package {\n    name: \"a\"\n    version: \"0.1.0\"\n    entry: \"a.main\"\n}\n")
+        let r3 = try t_put("$root/b/package.blood", "Package {\n    name: \"b\"\n    version: \"0.1.0\"\n    deps: [\n        Dep { name: \"a\" }\n        Dep { name: \"ui\", source: .Blood }\n    ]\n}\n")
+        let r4 = try t_put("$root/c/package.blood", "Package {\n    name: \"c\"\n    version: \"0.1.0\"\n    entry: \"c.main\"\n    deps: [Dep { name: \"b\", source: .Path { path: \"../b\" } }]\n}\n")
+        let r5 = try load(root)
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        let (ws, turbo) = r5?
+        let a = ws.package_view("a") ?? systo.workspace.Package { name: "", dir: "", scripts: Map.new(), deps: [], external_deps: [] }
+        let b = ws.package_view("b") ?? a.clone()
+        let c = ws.package_view("c") ?? a.clone()
+        assert a.deps.is_empty()
+        assert b.deps == ["a"]
+        assert c.deps == ["b"]
+        assert turbo.tasks.get("a#build")?.depends_on == .Some(["^build"])
+        assert turbo.tasks.get("a#test")?.depends_on == .Some(["^test"])
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood workspace: build orders package.blood deps and a dependency change misses dependents" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-order")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"a\", \"b\", \"c\"] }\n")
+        let r2 = try t_put("$root/systo.toml", """
+[tasks.build]
+depends_on = ["^build"]
+command = "mkdir -p out && printf built > out/artifact.txt && echo ran >> runs.txt"
+outputs = ["out/artifact.txt"]
+""")
+        let r3 = try t_put("$root/a/package.blood", "Package {\n    name: \"a\"\n    deps: []\n}\n")
+        let r4 = try t_put("$root/b/package.blood", "Package {\n    name: \"b\"\n    deps: [Dep { name: \"a\" }]\n}\n")
+        let r5 = try t_put("$root/c/package.blood", "Package {\n    name: \"c\"\n    deps: [Dep { name: \"b\", source: .Path { path: \"../b\" } }]\n}\n")
+        let r6 = try t_put("$root/a/src.txt", "one")
+        let r7 = try t_put("$root/b/src.txt", "one")
+        let r8 = try t_put("$root/c/src.txt", "one")
+        let cache = "$root/cache"
+        let code1 = systo.run.execute(["run", "build", "--cache-dir=$cache", "--force"], root)
+        let out1 = stdout_text()
+        let ra = t_read("$root/a/runs.txt")
+        let rb = t_read("$root/b/runs.txt")
+        let rc = t_read("$root/c/runs.txt")
+        let r9 = try t_put("$root/a/src.txt", "two")
+        let code2 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out2 = stdout_text()
+        let ra2 = t_read("$root/a/runs.txt")
+        let rb2 = t_read("$root/b/runs.txt")
+        let rc2 = t_read("$root/c/runs.txt")
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        r6?
+        r7?
+        r8?
+        r9?
+        assert code1 == 0 && ra == "ran\n" && rb == "ran\n" && rc == "ran\n"
+        let ia = out1.find("a:build") ?? std.u64.MAX
+        let ib = out1.find("b:build") ?? std.u64.MAX
+        let ic = out1.find("c:build") ?? std.u64.MAX
+        assert ia < ib && ib < ic
+        assert code2 == 0
+        assert out2.contains("a:build: cache miss") && out2.contains("b:build: cache miss") && out2.contains("c:build: cache miss")
+        assert ra2 == "ran\nran\n" && rb2 == "ran\nran\n" && rc2 == "ran\nran\n"
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood inputs: workspace files and package.lock changes miss every task" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-inputs")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n    entry: \"app.main\"\n}\n")
+        let r3 = try t_put("$root/.blood-version", "0.0.25\n")
+        let r4 = try t_put("$root/package.lock", "Lock { deps: [] }\n")
+        let r5 = try t_put("$root/app/package.lock", "Lock { deps: [] }\n")
+        let r6 = try t_put("$root/blood-lint.json", "{}\n")
+        let r7 = try t_put("$root/systo.toml", """
+[tasks.build]
+command = "echo ran >> runs.txt"
+outputs = ["runs.txt"]
+""")
+        let cache = "$root/cache"
+        let code1 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out1 = stdout_text()
+        let runs1 = t_read("$root/app/runs.txt")
+        let code2 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out2 = stdout_text()
+        let runs2 = t_read("$root/app/runs.txt")
+        let r8 = try t_put("$root/.blood-version", "0.0.26\n")
+        let code3 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out3 = stdout_text()
+        let runs3 = t_read("$root/app/runs.txt")
+        let r9 = try t_put("$root/package.lock", "Lock { deps: [] }\n// edited\n")
+        let code4 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out4 = stdout_text()
+        let r10 = try t_put("$root/app/package.lock", "Lock { deps: [] }\n// member\n")
+        let code5 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out5 = stdout_text()
+        let r11 = try t_put("$root/blood-lint.json", "{\"allow\": []}\n")
+        let code6 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out6 = stdout_text()
+        let r12 = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n// edited\n")
+        let code7 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out7 = stdout_text()
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        r6?
+        r7?
+        r8?
+        r9?
+        r10?
+        r11?
+        r12?
+        assert code1 == 0 && out1.contains("cache miss") && runs1 == "ran\n"
+        assert code2 == 0 && out2.contains("cache hit") && runs2 == "ran\n"
+        assert code3 == 0 && out3.contains("cache miss") && runs3 == "ran\nran\n"
+        assert code4 == 0 && out4.contains("cache miss")
+        assert code5 == 0 && out5.contains("cache miss")
+        assert code6 == 0 && out6.contains("cache miss")
+        assert code7 == 0 && out7.contains("cache miss")
+    }
+}
+
+@timeout(ms: 120000)
+test "declared outputs are left out of default inputs, so a second build is a cache hit" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-outputs")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n    entry: \"app.main\"\n}\n")
+        let r3 = try t_put("$root/systo.toml", """
+[tasks.build]
+command = "mkdir -p out && echo built > out/app && echo ran >> runs.txt"
+outputs = ["out/app", "runs.txt"]
+""")
+        let cache = "$root/cache"
+        let code1 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out1 = stdout_text()
+        let built1 = t_read("$root/app/out/app")
+        let code2 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out2 = stdout_text()
+        let runs = t_read("$root/app/runs.txt")
+        let r4 = try t_put("$root/app/out/app", "stale")
+        let code3 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out3 = stdout_text()
+        let built3 = t_read("$root/app/out/app")
+        let r5 = try t_put("$root/app/runs.txt", "clean")
+        let code4 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out4 = stdout_text()
+        let runs4 = t_read("$root/app/runs.txt")
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        assert code1 == 0 && out1.contains("cache miss") && built1 == "built\n"
+        assert code2 == 0 && out2.contains("cache hit") && runs == "ran\n"
+        assert code3 == 0 && out3.contains("cache hit") && built3 == "built\n"
+        assert code4 == 0 && out4.contains("cache hit") && runs4 == "ran\n"
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood workspace: default test task runs only the member's own tests" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-testscope")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\".\", \"sub\", \"lib\", \"none\"] }\n")
+        let r2 = try t_put("$root/package.blood", "Package {\n    name: \"root\"\n    entry: \"root.main\"\n}\n")
+        let r3 = try t_put("$root/root_tests.blood", "test \"root ok\" { assert true }\n")
+        let r4 = try t_put("$root/sub/package.blood", "Package {\n    name: \"sub\"\n}\n")
+        let r5 = try t_put("$root/sub/sub_tests.blood", "test \"sub ok\" { assert true }\n")
+        let r6 = try t_put("$root/lib/package.blood", "Package {\n    name: \"lib\"\n}\n")
+        let r7 = try t_put("$root/lib/inline.blood", "pub fn answer() -> u8 { 42 }\ntest \"inline ok\" { assert answer() == 42 }\n")
+        let r8 = try t_put("$root/none/package.blood", "Package {\n    name: \"none\"\n}\n")
+        let r9 = try {
+            let ps = blood_packages(root)?
+            assert ps.len() == 4
+            assert ps[0].name == "root" && ps[0].test_files == ["root_tests.blood"]
+            assert ps[1].name == "lib" && ps[1].test_files == ["inline.blood"]
+            assert ps[2].name == "none" && ps[2].test_files.is_empty()
+            assert ps[3].name == "sub" && ps[3].test_files == ["sub_tests.blood"]
+            true
+        }
+        let r10 = try {
+            let (ws, turbo) = load(root)?
+            let _ = ws
+            assert (turbo.tasks.lookup("root#test") ?? systo.config.TaskDef {}).command == .Some("blood test root_tests.blood --slot systo-root-test")
+            assert (turbo.tasks.lookup("sub#test") ?? systo.config.TaskDef {}).command == .Some("blood test sub_tests.blood --slot systo-sub-test")
+            assert (turbo.tasks.lookup("lib#test") ?? systo.config.TaskDef {}).command == .Some("blood test inline.blood --slot systo-lib-test")
+            assert (turbo.tasks.lookup("none#test") ?? systo.config.TaskDef {}).command == .Some("true")
+            true
+        }
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        r6?
+        r7?
+        r8?
+        assert r9? && r10?
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood workspace: Blood tasks use distinct slots and non-native entries get no failing build" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-slots")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"native\", \"wasm\"] }\n")
+        let r2 = try t_put("$root/native/package.blood", "Package {\n    name: \"native\"\n    entry: \"native.main\"\n    deps: [Dep { name: \"wasm\" }]\n}\n")
+        let r3 = try t_put("$root/native/main.blood", "pub fn main() -> u8 { 0 }\n")
+        let r4 = try t_put("$root/native/native_tests.blood", "test \"native ok\" { assert true }\n")
+        let r5 = try t_put("$root/wasm/package.blood", "Package {\n    name: \"wasm\"\n    entry: \"wasm.root\"\n}\n")
+        let r6 = try t_put("$root/wasm/main.blood", "pub fn root(flag: u32) -> u32 { flag }\n")
+        let r7 = try t_put("$root/wasm/wasm_tests.blood", "test \"wasm ok\" { assert true }\n")
+        let r8 = try {
+            let (ws, turbo) = load(root)?
+            let g = systo.graph.build(ws, turbo.clone(), ["build"])?
+            let ids: Vec<str> = []
+            for n in g.nodes { ids.push(n.id.clone()) }
+            assert ids.contains("native#build") && ids.contains("wasm#build")
+            assert (turbo.tasks.lookup("native#build") ?? systo.config.TaskDef {}).command == .Some("blood build native.main -o out/native --slot systo-native-build")
+            assert (turbo.tasks.lookup("native#test") ?? systo.config.TaskDef {}).command == .Some("blood test native_tests.blood --slot systo-native-test")
+            assert turbo.tasks.lookup("wasm#build") is .Some(systo.config.TaskDef { extends: .Some(false) })
+            assert (turbo.tasks.lookup("wasm#test") ?? systo.config.TaskDef {}).command == .Some("blood test wasm_tests.blood --slot systo-wasm-test")
+            let hints = blood_build_hints(root, turbo.clone())?
+            assert hints.len() == 1
+            assert hints[0].contains("skipping default build for wasm") && hints[0].contains("wasm.root")
+            true
+        }
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        r6?
+        r7?
+        assert r8?
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood workspace: default check and lint run once at the workspace root and respect overrides" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-checklint")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n}\n")
+        let r3 = try t_put("$root/systo.toml", "[tasks.lint]\ncommand = \"echo custom\"\n")
+        let r4 = try {
+            let (ws, turbo) = load(root)?
+            let g = systo.graph.build(ws, turbo.clone(), ["check", "lint", "//#check"])?
+            let ids: Vec<str> = []
+            for n in g.nodes { ids.push(n.id.clone()) }
+            assert ids.contains("//#check") && !ids.contains("app#check")
+            assert !ids.contains("//#lint") && ids.contains("app#lint")
+            assert (turbo.tasks.lookup("//#check") ?? systo.config.TaskDef {}).command == .Some("blood check --slot systo-root-check")
+            assert (turbo.tasks.lookup("//#check") ?? systo.config.TaskDef {}).env == .Some(["BLOOD_*"])
+            assert turbo.tasks.lookup("//#lint") is .None
+            assert (turbo.tasks.lookup("lint") ?? systo.config.TaskDef {}).command == .Some("echo custom")
+            assert turbo.tasks.lookup("verify") is .None && turbo.tasks.lookup("//#verify") is .None
+            true
+        }
+        let r5 = try t_put("$root/systo.toml", "")
+        let r6 = try {
+            let (ws, turbo) = load(root)?
+            let g = systo.graph.build(ws, turbo.clone(), ["check", "lint"])?
+            let ids: Vec<str> = []
+            for n in g.nodes { ids.push(n.id.clone()) }
+            assert ids.contains("//#check") && ids.contains("//#lint")
+            assert (turbo.tasks.lookup("//#lint") ?? systo.config.TaskDef {}).command == .Some("blood lint --slot systo-root-lint")
+            assert (turbo.tasks.lookup("//#lint") ?? systo.config.TaskDef {}).env == .Some(["BLOOD_*"])
+            assert turbo.tasks.lookup("verify") is .None && turbo.tasks.lookup("//#verify") is .None
+            true
+        }
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        assert r6?
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood workspace: blood pkg fetch runs once before a Blood task and not on a cache hit" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        std.sys.Env.Test.set("TMPDIR", "/tmp")
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-fetch")?
+        let root = t.path()
+        std.sys.Env.Test.set("HOME", root.clone())
+        std.sys.Env.Test.set("PATH", "$root/bin:/usr/bin:/bin")
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n}\n")
+        let r3 = try t_put("$root/app/app_tests.blood", "test \"app ok\" { assert true }\n")
+        let r4 = try t_put("$root/package.lock", "Lock { deps: [] }\n")
+        let r5 = try t_put("$root/bin/blood", "#!/bin/sh\necho \"$$@\" >> \"$root/blood.log\"\nexit 0\n")
+        let r6 = try {
+            let cmd = std.sys.command("chmod")
+            cmd.args.push("+x")
+            cmd.args.push("$root/bin/blood")
+            let out = std.sys.Process.run_status(cmd)?
+            out.status == (std.sys.Exit.Code { code: 0 })
+        }
+        let cache = "$root/cache"
+        let code1 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
+        let out1 = stdout_text()
+        let log1 = t_read("$root/blood.log")
+        let code2 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
+        let out2 = stdout_text()
+        let log2 = t_read("$root/blood.log")
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        assert r6?
+        assert code1 == 0 && out1.contains("cache miss")
+        assert log1 == "pkg fetch\ntest app_tests.blood --slot systo-app-test\n"
+        assert code2 == 0 && out2.contains("cache hit")
+        assert log2 == log1
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood tasks pass BLOOD_* through and hash its value" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        std.sys.Env.Test.set("TMPDIR", "/tmp")
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-env")?
+        let root = t.path()
+        std.sys.Env.Test.set("HOME", root.clone())
+        std.sys.Env.Test.set("PATH", "$root/bin:/usr/bin:/bin")
+        std.sys.Env.Test.set("BLOOD_TOOLCHAIN", "0.0.25")
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n}\n")
+        let r3 = try t_put("$root/app/app_tests.blood", "test \"app ok\" { assert true }\n")
+        let r4 = try t_put("$root/bin/blood", "#!/bin/sh\necho \"BLOOD_TOOLCHAIN=$${BLOOD_TOOLCHAIN:-unset}\" >> \"$root/blood.log\"\nexit 0\n")
+        let r5 = try {
+            let cmd = std.sys.command("chmod")
+            cmd.args.push("+x")
+            cmd.args.push("$root/bin/blood")
+            let out = std.sys.Process.run_status(cmd)?
+            out.status == (std.sys.Exit.Code { code: 0 })
+        }
+        let cache = "$root/cache"
+        let code1 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
+        let out1 = stdout_text()
+        let log1 = t_read("$root/blood.log")
+        let code2 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
+        let out2 = stdout_text()
+        let log2 = t_read("$root/blood.log")
+        std.sys.Env.Test.set("BLOOD_TOOLCHAIN", "0.0.26")
+        let code3 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
+        let out3 = stdout_text()
+        let log3 = t_read("$root/blood.log")
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        assert r5?
+        assert code1 == 0 && out1.contains("cache miss") && log1 == "BLOOD_TOOLCHAIN=0.0.25\n"
+        assert code2 == 0 && out2.contains("cache hit") && log2 == log1
+        assert code3 == 0 && out3.contains("cache miss") && log3 == "BLOOD_TOOLCHAIN=0.0.25\nBLOOD_TOOLCHAIN=0.0.26\n"
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood workspace: a task's default inputs ignore outputs declared by other tasks" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-cross-outputs")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n}\n")
+        let r3 = try t_put("$root/systo.toml", """
+[tasks.build]
+command = "mkdir -p out && echo built > out/app"
+outputs = ["out/app"]
+
+[tasks.test]
+command = "echo tested >> testruns.txt"
+outputs = ["testruns.txt"]
+""")
+        let cache = "$root/cache"
+        let code1 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
+        let out1 = stdout_text()
+        let code2 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out2 = stdout_text()
+        let code3 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
+        let out3 = stdout_text()
+        let tr = t_read("$root/app/testruns.txt")
+        let built = t_read("$root/app/out/app")
+        t.close()?
+        r?
+        r2?
+        r3?
+        assert code1 == 0 && out1.contains("cache miss") && tr == "tested\n"
+        assert code2 == 0 && out2.contains("cache miss") && built == "built\n"
+        assert code3 == 0 && out3.contains("cache hit") && tr == "tested\n"
+    }
+}

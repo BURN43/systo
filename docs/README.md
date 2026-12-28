@@ -6,6 +6,8 @@ User-facing documentation:
   releases, platforms and the macOS Compare app
 - [configuration.md](configuration.md) — `systo.toml` (v2) and native Blood
   workspaces
+- [blood.md](blood.md) — systo for Blood workspaces: one command, what it
+  caches, numbers and limits
 - [COMPATIBILITY.md](COMPATIBILITY.md) — Turborepo 2.11.17 feature matrix and
   known differences
 - [benchmarks.md](benchmarks.md) — what is measured and how to reproduce it

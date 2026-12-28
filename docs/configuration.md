@@ -206,14 +206,28 @@ dir = "services/core"
 
 With `workspace.blood` present, systo reads its `members` globs (`"apps/*"`,
 `"pkg/**"`, plain directories) and parses each member's `package.blood`
-(`name`, and `entry` when present).
+(`name`, `entry`, and `deps` / `test_deps`). Workspace and `.Path` deps between
+members become internal edges for `^build` and `^test`; `.Blood`/`.Git` deps are
+external.
 
 Default tasks (when the config or a `[packages."name".tasks.*]` override does
 not define a command for that package):
 
-- `build`: only for packages with an `entry`:
-  `blood build <entry> -o out/<name>`, outputs `["out/<name>"]`
-- `test`: `blood test`, for every Blood package
+- `build`: only for native `main()` entries:
+  `blood build <entry> -o out/<name> --slot systo-<name>-build`, outputs
+  `["out/<name>"]`. Non-native entries (wasm/cdylib `.root`) are omitted with a
+  clear stderr note; add a `systo.toml` build task with their `--emit`/`--target` flags.
+- `test`: per member, only that member's test files (`*_tests.blood`,
+  `*_spec.blood`, `tests.blood`, inline `test` files), with a `--slot`; members
+  without tests are a no-op.
+- `check` / `lint`: one workspace-root task each (`//#check` = `blood check`,
+  `//#lint` = `blood lint`) with a `--slot`. Blood has no `verify` command, so
+  there is no default `verify`.
+
+All default Blood tasks pass and hash `BLOOD_*` environment variables. Before a
+missed Blood task runs inside a workspace with a root `package.lock`, systo runs
+`blood pkg fetch` once (cached runs skip both). See [blood.md](blood.md) for
+details and measurements.
 
 Blood and JS/npm packages can live in one repo: package names must be unique;
 JS packages keep their `package.json` scripts, Blood packages get the default
@@ -223,6 +237,11 @@ tasks above, and both share hashing, the local cache and the executor.
 
 Command tasks use the same hash as v1: task definition, input files, declared
 env values, dependency hashes, `global_dependencies` files, global env values
-and (for JS repos) the lockfile. `systo.toml`, `package.blood` and
-`workspace.blood` are always included in their package's inputs. Persistent
-tasks are not cached; nothing may depend on one.
+and (for JS repos) the lockfile. `systo.toml`, `package.blood`, member
+`package.lock`, `.blood-version`, `blood-lint.json` and `workspace.blood` are
+always included in their package's inputs; root-level `workspace.blood`,
+`package.blood`, `package.lock`, `.blood-version` and `blood-lint.json` are
+hashed globally for every task in a Blood workspace. Declared outputs are left
+out of default inputs even when `inputs` is unset, so a build does not change
+its own or other tasks' hashes. Persistent tasks are not cached; nothing may
+depend on one.

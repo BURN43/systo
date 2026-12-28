@@ -74,6 +74,8 @@ Set up systo from https://github.com/BURN43/systo and read docs/agents.md. Use `
   your CI's cache step: [example](docs/installing.md#sharing-the-cache-in-ci).
 - Not only JavaScript: `systo.toml` runs Go, Rust, Python or mixed repos.
   [Configuration](docs/configuration.md).
+- Blood workspaces (`workspace.blood` / `package.blood`): one `systo run test`
+  caches per member and passes `BLOOD_*` toolchain vars. [Blood](docs/blood.md).
 - Tested on large public repos (astro, n8n, nuxt, prisma, react-router, …):
   [bench/BIGREPOS.md](bench/BIGREPOS.md).
 - Written in [Blood](https://blood-lang.org); the scheduler is model-checked.
