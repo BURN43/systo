@@ -1,0 +1,47 @@
+# Changelog
+
+All notable changes to clot are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/). Versions before 0.1.0 are
+pre-release.
+
+## Unreleased
+
+## 0.1.0-beta.1 — unreleased
+
+First public beta.
+
+### Added
+
+- **Turborepo v1 drop-in.** Reads `turbo.json` (Turborepo 2.11.17 keys,
+  package `turbo.json` with `extends`, workspaces, lockfile-aware hashing,
+  environment modes and framework inference) and runs the same task graph
+  with the same cache hits and misses in the parity suite.
+- **v2 configuration.** `clot.toml` for any language (shell commands, explicit
+  packages, dependencies and per-package overrides) and native Blood
+  workspaces (`workspace.blood`, `package.blood`) with default `build` and
+  `test` tasks and no config file.
+- **Local cache with limits and zstd.** Content-addressed local cache,
+  `cacheMaxSize` / `--cache-dir` support, LRU pruning, and optional zstd
+  compression (`--cache-compression=zstd`).
+- **Watch mode** for v1 (`turbo.json`) repos: re-runs affected tasks when
+  inputs change.
+- **Git-range filters** in `--filter`, such as `[main...HEAD]`, alongside
+  names, globs, directories and dependency selectors.
+- **Tracing with `-vv`** to inspect config, hashing and cache decisions.
+- **macOS Compare app (beta).** A native DMG that compares clot with
+  Turborepo on a monorepo.
+- **Experimental Windows support** through Blood (no prebuilt binary yet).
+
+### Platforms
+
+- Prebuilt binaries for macOS arm64 (macOS 14.4+), Linux x86-64 and Linux
+  arm64 (static musl).
+- npm package `clot-run` and platform packages, Homebrew formula for
+  `BURN43/tap`, and `install.sh`.
+
+### Known limits
+
+- No remote cache, by design: Blood's TLS is unaudited.
+- No watch mode for `clot.toml` v2 repos yet.
+- yarn and bun lockfiles are hashed whole.

@@ -1,15 +1,29 @@
 # clot documentation
 
+User-facing documentation:
+
+- [installing.md](installing.md) — install script, Homebrew, npm package,
+  releases, platforms and the macOS Compare app
+- [configuration.md](configuration.md) — `clot.toml` (v2) and native Blood
+  workspaces
 - [COMPATIBILITY.md](COMPATIBILITY.md) — Turborepo 2.11.17 feature matrix and
   known differences
-- [config-v2.md](config-v2.md) — `clot.toml` and native Blood workspaces
-- [installing.md](installing.md) — install script, npm package, platforms
-- [releasing.md](releasing.md) — release process
+- [benchmarks.md](benchmarks.md) — what is measured and how to reproduce it
+- [releasing.md](releasing.md) — release process for maintainers
 - [adr/](adr/) — architecture decision records
-- [agents/](agents/) — issue tracker and triage notes
-- [superpowers/specs/2026-12-28-clot-design.md](superpowers/specs/2026-12-28-clot-design.md)
-  — design
 
-Benchmark results live in [../bench/RESULTS.md](../bench/RESULTS.md), the
-Turborepo parity harness in [../parity/README.md](../parity/README.md), and the
-package map in [../clot/README.md](../clot/README.md).
+Contributor and agent notes:
+
+- [../CONTRIBUTING.md](../CONTRIBUTING.md) — build, test, parity and pull
+  requests
+- [../AGENTS.md](../AGENTS.md) — short note for AI agents
+- [../clot/README.md](../clot/README.md) — package map for contributors
+- [../parity/README.md](../parity/README.md) — Turborepo parity harness and
+  scenarios
+- [../bench/](../bench/) — benchmark harness and raw results
+  ([bench/RESULTS.md](../bench/RESULTS.md))
+- [internal/](internal/) — internal process docs
+  - [internal/design-spec.md](internal/design-spec.md) — design
+  - [internal/agents/](internal/agents/) — issue tracker and triage notes
+  - [internal/github-settings.md](internal/github-settings.md) — suggested
+    GitHub repository metadata
