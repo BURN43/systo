@@ -108,3 +108,11 @@ test "--force, --cache and --output-logs as in Turborepo 2.11" {
     assert run_opts(["build", "--output-logs", "none"])?.output_logs == .Some(clot.cache.LogMode.None)
     assert parse_error(["build", "--output-logs=loud"]).contains("loud")
 }
+
+test "--watch on run, shorthand and the watch subcommand" {
+    assert run_opts(["run", "build", "--watch"])?.watch
+    assert run_opts(["build", "--watch"])?.watch
+    assert run_opts(["watch", "build", "--watch=false"])?.watch == false
+    assert run_opts(["watch", "build"])?.watch
+    assert !run_opts(["build"])?.watch
+}

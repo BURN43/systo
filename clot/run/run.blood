@@ -4,7 +4,7 @@ namespace clot.run
 /// status: 0 on success; when tasks failed, the largest exit code among them (as Turborepo);
 /// 130/143 when Ctrl-C/SIGTERM stopped the run; 1 when clot refused the input (the reason is
 /// printed as `clot: ...` on stderr).
-pub fn execute(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } {
+pub fn execute(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env, std.os.Libc } {
     let r = try dispatch(args, cwd)
     match r {
         .Ok(code) => code,
@@ -15,7 +15,7 @@ pub fn execute(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio
     }
 }
 
-priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { clot.Error } {
+priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env, std.os.Libc } fails { clot.Error } {
     match clot.cli.parse(args)? {
         .Help => {
             say(clot.cli.HELP)?
@@ -25,11 +25,15 @@ priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Std
             say("${clot.VERSION}\n")?
             0
         },
-        .Run(opts) => run_tasks(opts, args, cwd)?,
+        .Run(opts) => if opts.watch {
+            clot.watch.watch_loop(opts, args, cwd)?
+        } else {
+            run_tasks(opts, args, cwd)?
+        },
     }
 }
 
-priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { clot.Error } {
+pub fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { clot.Error } {
     let root = clot.workspace.find_root(cwd)?
     let ws = clot.workspace.load(root)?
     if !clot.inputs.in_git_repo(root)? {
@@ -153,7 +157,7 @@ priv fn cache_plans(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, op
 
 /// The root `turbo.json` with the package `turbo.json` files merged in (`clot.config.resolve`).
 /// Notes about ignored keys go to stderr from verbosity 1 on.
-priv fn load_turbo(root: str, ws: clot.workspace.Workspace, verbosity: u64) -> clot.config.TurboJson needs { std.sys.Fs, std.sys.Stdio } fails { clot.Error } {
+pub fn load_turbo(root: str, ws: clot.workspace.Workspace, verbosity: u64) -> clot.config.TurboJson needs { std.sys.Fs, std.sys.Stdio } fails { clot.Error } {
     let path = clot.workspace.join_rel(root, "turbo.json")
     let .Some(text) = read_optional(path)? else {
         fail clot.Error { message: "no turbo.json in $root" }

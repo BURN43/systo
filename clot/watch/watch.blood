@@ -1,0 +1,252 @@
+namespace clot.watch
+
+/// Runs the graph once, then watches the input files of the packages in it and reruns the
+/// affected tasks (a changed package's tasks and their dependents) on changes, until Ctrl-C or
+/// SIGTERM. Every cycle rehashes and uses the cache, so untouched dependency tasks hit.
+/// Answers the last run's exit status, or 130/143/129/131 when a signal ended watch mode.
+pub fn watch_loop(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env, std.os.Libc } fails { clot.Error } {
+    let sig = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup, std.sys.Signal.Quit]) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot watch for Ctrl-C: $kind" },
+    }
+    defer std.sys.Signals.close(move sig) ?? ()
+    let root = clot.workspace.find_root(cwd)?
+    let wroot = std.sys.Fs.resolve(root) ?? root.clone()
+    let cfg = watch.Config.new()
+    cfg.coalesce_ms = 100
+    cfg.gitignore = true
+    cfg.ignore = ["node_modules", ".git", ".clot", ".turbo"]
+    let w: watch.Watch = watch.Watch.open(move cfg) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot watch $root: $kind" },
+    }
+    defer watch.Watch.close(move w)
+    if w.attach(wroot).is_none() {
+        fail clot.Error { message: "cannot watch $root" }
+    }
+    let last = clot.run.run_tasks(opts, args, cwd)?
+    if stop_code(last, sig) is .Some(c) { return c }
+    let batch: Vec<watch.Event> = []
+    drain(mut w, mut batch)
+    let plan = build_plan(root, wroot, opts)?
+    let over: Vec<watch.Overflow> = []
+    while true {
+        if signal_code(sig) is .Some(c) { return c }
+        let n = w.next_batch(mut batch, 100) catch {
+            std.sys.IoError { kind, .. } => fail clot.Error { message: "watch failed: $kind" },
+        }
+        let overflows = w.take_overflow(mut over)
+        if overflows > 0 {
+            over.clear()
+            let ids = all_ids(plan.g)
+            say_changed([root.clone()], ids)
+            batch.clear()
+            last = clot.run.run_tasks(opts, args, cwd)?
+            if stop_code(last, sig) is .Some(c) { return c }
+            plan = build_plan(root, wroot, opts)?
+            drain(mut w, mut batch)
+            continue
+        }
+        if n == 0 || batch.is_empty() { continue }
+        let events = std.mem.take(mut batch)
+        let old = plan.files.clone()
+        let paths: Vec<str> = []
+        let hits: Map<str, Vec<str>> = Map.new()
+        let all_hit = false
+        for e in events {
+            let .Some(rel) = rel_to(e.path, wroot, plan.root) else { continue }
+            let .Some(dir) = package_of(rel, plan.dirs) else {
+                if is_root_config(rel) {
+                    all_hit = true
+                    if !paths.contains(rel) { paths.push(rel) }
+                }
+                continue
+            }
+            let relp = if dir == "" { rel.clone() } else { rel[dir.len() + 1..rel.len()].clone() }
+            let evs = hits.get_cloned(dir) ?? []
+            if !evs.contains(relp) { evs.push(relp.clone()) }
+            hits.insert(dir, move evs)
+            if !paths.contains(rel) { paths.push(rel) }
+        }
+        if paths.is_empty() { continue }
+        let changed_dirs: Vec<str> = []
+        let dirs_hit = hits.keys_view()
+        let ic = icache_for()
+        for d in dirs_hit {
+            let dir = d.clone()
+            let new_files = files_for(plan.g, root, dir, mut ic)?
+            let old_files = old.get_cloned(dir) ?? []
+            let evs = hits.get_cloned(dir) ?? []
+            let changed = false
+            for relp in evs {
+                if old_files.contains(relp) || new_files.contains(relp) { changed = true }
+            }
+            plan.files.insert(dir.clone(), new_files)
+            if changed { changed_dirs.push(dir) }
+        }
+        let affected: Set<u64> = Set.new()
+        if all_hit {
+            for i in 0..plan.g.nodes.len() { affected.insert(i) }
+        } else {
+            let queue: Vec<u64> = []
+            for i in 0..plan.g.nodes.len() {
+                if changed_dirs.contains(plan.g.nodes[i].dir) && affected.insert(i) { queue.push(i) }
+            }
+            let at: u64 = 0
+            while at < queue.len() {
+                let i = queue[at]
+                at += 1
+                for j in plan.g.dependents(i) {
+                    if affected.insert(j) { queue.push(j) }
+                }
+            }
+        }
+        let ids: Vec<str> = []
+        for i in 0..plan.g.nodes.len() {
+            if affected.contains(i) { ids.push(plan.g.nodes[i].id.clone()) }
+        }
+        if ids.is_empty() { continue }
+        say_changed(paths, ids)
+        last = if all_hit {
+            clot.run.run_tasks(opts, args, cwd)?
+        } else {
+            rerun_scoped(opts, move ids, args, cwd)?
+        }
+        if stop_code(last, sig) is .Some(c) { return c }
+        plan = build_plan(root, wroot, opts)?
+        drain(mut w, mut batch)
+    }
+    last
+}
+
+/// Re-runs only the affected tasks (and their dependencies, which hit the cache).
+priv fn rerun_scoped(opts: clot.cli.RunOptions, move ids: Vec<str>, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { clot.Error } {
+    let ro = opts.clone()
+    ro.tasks = ids
+    ro.filters = []
+    clot.run.run_tasks(ro, args, cwd)?
+}
+
+struct Plan {
+    root: str,
+    wroot: str,
+    dirs: Vec<str>,
+    /// package dir relative to the root -> union of its tasks' input paths, relative to the dir
+    files: Map<str, Vec<str>>,
+    g: clot.graph.TaskGraph,
+}
+
+priv fn build_plan(root: str, wroot: str, opts: clot.cli.RunOptions) -> Plan needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { clot.Error } {
+    let ws = clot.workspace.load(root)?
+    let turbo = clot.run.load_turbo(root, ws, opts.verbosity)?
+    let g = if opts.filters.is_empty() {
+        clot.graph.build(ws, turbo, opts.tasks)?
+    } else {
+        clot.graph.build_scoped(ws, turbo, opts.tasks, clot.filter.select(ws, opts.filters)?)?
+    }
+    let dirs: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for n in g.nodes {
+        if seen.insert(n.dir.clone()) { dirs.push(n.dir.clone()) }
+    }
+    let files: Map<str, Vec<str>> = Map.new()
+    let ic = icache_for()
+    for d in dirs {
+        let fs = files_for(g, root, d, mut ic)?
+        files.insert(d.clone(), fs)
+    }
+    Plan { root: root.clone(), wroot: wroot.clone(), dirs: dirs.clone(), files: files, g: g }
+}
+
+priv fn icache_for() -> clot.inputs.Cache {
+    clot.inputs.Cache.new()
+}
+
+/// Union of the input files of the tasks of the package in `dir` of `g`.
+priv fn files_for(g: clot.graph.TaskGraph, root: str, dir: str, mut icache: clot.inputs.Cache) -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    let out: Vec<str> = []
+    let abs = clot.workspace.join_rel(root, dir)
+    for n in g.nodes {
+        if n.dir != dir { continue }
+        let entries = clot.inputs.select_cached(root, abs, n.definition.inputs, [".clot", "node_modules"], mut icache)?
+        for e in entries {
+            if !out.contains(e.path) { out.push(e.path.clone()) }
+        }
+    }
+    out
+}
+
+priv fn all_ids(g: clot.graph.TaskGraph) -> Vec<str> {
+    let ids: Vec<str> = []
+    for n in g.nodes { ids.push(n.id.clone()) }
+    ids
+}
+
+/// `path` (absolute) relative to the watched root, when it lies inside it.
+priv fn rel_to(path: str, wroot: str, root: str) -> Option<str> {
+    if path.starts_with("$wroot/") { return .Some(path[wroot.len() + 1..path.len()].clone()) }
+    if path.starts_with("$root/") { return .Some(path[root.len() + 1..path.len()].clone()) }
+    .None
+}
+
+/// The package directory (deepest match, `""` for the root package) holding `rel`.
+priv fn package_of(rel: str, dirs: Vec<str>) -> Option<str> {
+    let best: Option<str> = .None
+    for d in dirs {
+        let hit = if d == "" { true } else if rel == d || rel.starts_with("$d/") { true } else { false }
+        if !hit { continue }
+        if best is .Some(b) {
+            if d.len() > b.len() { best = .Some(d.clone()) }
+        } else {
+            best = .Some(d.clone())
+        }
+    }
+    best
+}
+
+/// Root files every task may depend on: a change to one reruns the whole graph.
+priv fn is_root_config(rel: str) -> bool {
+    if rel.contains("/") { return false }
+    let names: Vec<str> = ["turbo.json", "package.json", "package-lock.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "yarn.lock", "bun.lock", "bun.lockb"]
+    names.contains(rel)
+}
+
+priv fn say_changed(paths: Vec<str>, ids: Vec<str>) needs { std.sys.Stdio } {
+    let shown = ""
+    for i in 0..paths.len() {
+        if i == 3 { break }
+        if i > 0 { shown = "$shown, " }
+        shown = "$shown${paths[i]}"
+    }
+    if paths.len() > 3 { shown = "$shown (+${paths.len() - 3} more)" }
+    std.sys.Stdio.eprintln("changed: $shown → re-running ${std.text.join(ids, ", ")}")
+}
+
+/// Drops the change events a run itself produced.
+priv fn drain(mut w: watch.Watch, mut batch: Vec<watch.Event>) needs { std.os.Libc, std.sys.Fs, std.sys.Clock } {
+    let rounds: u64 = 0
+    while rounds < 20 {
+        let n = w.next_batch(mut batch, 0) catch { std.sys.IoError { .. } => return }
+        batch.clear()
+        if n == 0 { return }
+        rounds += 1
+    }
+}
+
+priv fn signal_code(sig: std.sys.SignalWatcher) -> Option<u8> needs { std.sys.Signals } {
+    let s = std.sys.Signals.try_recv(sig) catch { std.sys.IoError { .. } => return .None }
+    match s {
+        .Some(x) => .Some(code_of(x)),
+        .None => .None,
+    }
+}
+
+priv fn code_of(s: std.sys.Signal) -> u8 {
+    if s == std.sys.Signal.Int { return 130 }
+    if s == std.sys.Signal.Hup { return 129 }
+    if s == std.sys.Signal.Quit { return 131 }
+    143
+}
+
+priv fn stop_code(code: u8, sig: std.sys.SignalWatcher) -> Option<u8> needs { std.sys.Signals } {
+    if code == 130 || code == 143 || code == 129 || code == 131 { return .Some(code) }
+    signal_code(sig)
+}
