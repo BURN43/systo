@@ -8,7 +8,7 @@ pub struct CompareJob {
 }
 
 pub enum CompareJobKind {
-    Clone { url: str, dest: str }
+    Clone { url: str, dest: str, env: Vec<str> }
     Dry { repo: str, task: str, turbo_bin: str, clot_bin: str, t_cache: str, c_cache: str }
     Real { repo: str, task: str, turbo_bin: str, clot_bin: str, t_cache: str, c_cache: str }
 }
@@ -140,6 +140,28 @@ pub fn clone_dest(url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Cloc
     std.path.join(temp_root(), "${name}-${stamp}")
 }
 
+/// Arguments for cloning an untrusted repository: shallow, no submodules, no hooks, no LFS or
+/// other filter drivers, no fsmonitor and no file-protocol access.
+pub fn clone_args(url: str, dest: str) -> Vec<str> {
+    ["clone", "--depth", "1", "--no-recurse-submodules",
+     "-c", "core.hooksPath=/dev/null", "-c", "protocol.file.allow=never",
+     "-c", "core.fsmonitor=false",
+     "-c", "filter.lfs.process=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.clean=",
+     "-c", "filter.lfs.required=false", "-c", "submodule.recurse=false",
+     url.clone(), dest.clone()]
+}
+
+/// This process's environment plus `GIT_TERMINAL_PROMPT=0`, so git never waits for credentials.
+/// Built on the UI thread because the worker cannot reach `std.sys.Env`.
+pub fn clone_env() -> Vec<str> needs { std.sys.Env } {
+    let out = Vec.new<str>()
+    for kv in std.sys.Env.vars() {
+        if kv.0 != "GIT_TERMINAL_PROMPT" { out.push("${kv.0}=${kv.1}") }
+    }
+    out.push("GIT_TERMINAL_PROMPT=0")
+    out
+}
+
 fn count_pkgs(dir: str, mut names: Vec<str>) needs { std.sys.Fs } {
     let listed: Option<Vec<std.sys.DirEntry>> = try { .Some(std.sys.Fs.list(dir)?) } catch { std.sys.IoError { .. } => .None }
     if listed is .Some(entries) {
@@ -232,45 +254,85 @@ fn json_name(pkg_text: str) -> str {
     r ?? ""
 }
 
-/// Prefers `$TURBO_BIN`, then `parity/node_modules/.bin/turbo`, then a 2.x `turbo` on PATH.
+fn exe_name(base: str) -> str {
+    if is_windows() { "${base}.exe" } else { base.clone() }
+}
+
+/// Directory of the running executable (`argv[0]`), or "" when it has none.
+pub fn exe_dir() -> str needs { std.sys.Env } {
+    let d: Option<str> = match std.os.argv0_bytes() {
+        .Some(b) => try { .Some(std.path.parent(std.text.from_utf8_lossy(b.view_of()))?) } catch { std.NotFound { .. } => .None },
+        .None => .None,
+    }
+    d ?? ""
+}
+
+/// clot lookup order: next to the UI executable, then `$CLOT_BIN`, then `<repo>/out/clot`.
+pub fn clot_candidates(exe_dir: str, env_val: str, root: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    if !exe_dir.is_empty() { out.push(std.path.join(exe_dir, exe_name("clot"))) }
+    if !env_val.is_empty() { out.push(env_val.clone()) }
+    out.push(std.path.join(std.path.join(root, "out"), exe_name("clot")))
+    out
+}
+
+/// turbo lookup order: `$TURBO_BIN`, then `turbo` on PATH (2.x checked at lookup), then the
+/// parity dev path. A compared repo's own turbo is never in this list.
+pub fn turbo_candidates(env_val: str, root: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    if !env_val.is_empty() { out.push(env_val.clone()) }
+    out.push(if is_windows() { "turbo.cmd" } else { "turbo" })
+    out.push(std.path.join(std.path.join(std.path.join(std.path.join(root, "parity"), "node_modules"), ".bin"), if is_windows() { "turbo.cmd" } else { "turbo" }))
+    out
+}
+
+/// Picks turbo in `turbo_candidates` order; `hint` names a broken `TURBO_BIN`.
 pub fn find_turbo(root: str) -> BinPick needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let env = std.sys.Env.var("TURBO_BIN") ?? ""
     if !env.is_empty() {
         if cmp_path_exists(env) || !env.contains("/") && !env.contains("\\") { return BinPick { path: env, hint: "" } }
         return BinPick { path: "", hint: "TURBO_BIN points to a file that does not exist: ${env}" }
     }
-    let bin_dir = std.path.join(std.path.join(std.path.join(root, "parity"), "node_modules"), ".bin")
-    let cands = if is_windows() { ["turbo.cmd", "turbo.exe", "turbo"] } else { ["turbo", "turbo.exe", "turbo.cmd"] }
-    for c in cands {
-        let cand = std.path.join(bin_dir, c)
-        if cmp_path_exists(cand) { return BinPick { path: cand, hint: "" } }
-    }
-    let cmd = make_command("turbo", ["--version"], root)
+    let cands = turbo_candidates("", root)
+    let cmd = make_command(cands[0], ["--version"], root)
     let ver: Option<str> = try { .Some(std.sys.Process.run(cmd)?.stdout) } catch {
         std.sys.IoError { .. } => .None,
         std.sys.Nonzero { .. } => .None,
     }
     if ver is .Some(v) {
-        if v.trim().starts_with("2.") {
-            return BinPick { path: if is_windows() { "turbo.cmd" } else { "turbo" }, hint: "" }
-        }
+        if v.trim().starts_with("2.") { return BinPick { path: cands[0].clone(), hint: "" } }
     }
-    BinPick { path: "", hint: "Turbo 2.x not found. Run: cd parity && pnpm install (or set TURBO_BIN)." }
+    if cmp_path_exists(cands[1]) { return BinPick { path: cands[1].clone(), hint: "" } }
+    BinPick { path: "", hint: "" }
 }
 
-/// Prefers `$CLOT_BIN`, then the repo's `out/clot` (built binary).
-pub fn find_clot(root: str) -> BinPick needs { std.sys.Env, std.sys.Fs } {
+/// Picks clot in `clot_candidates` order. The executable's own directory wins, so a shipped
+/// bundle with `clot` next to the UI works from any working directory.
+pub fn find_clot(exe_dir: str, root: str) -> BinPick needs { std.sys.Env, std.sys.Fs } {
     let env = std.sys.Env.var("CLOT_BIN") ?? ""
-    if !env.is_empty() {
-        if cmp_path_exists(env) || !env.contains("/") && !env.contains("\\") { return BinPick { path: env, hint: "" } }
-        return BinPick { path: "", hint: "CLOT_BIN points to a file that does not exist: ${env}" }
-    }
-    let cands = if is_windows() { ["clot.exe", "clot"] } else { ["clot", "clot.exe"] }
-    for c in cands {
-        let cand = std.path.join(std.path.join(root, "out"), c)
+    let cands = clot_candidates(exe_dir, env, root)
+    let env_ix: Option<u64> = if env.is_empty() { .None } else if exe_dir.is_empty() { .Some(0u64) } else { .Some(1u64) }
+    for i in 0..cands.len() {
+        let cand = cands[i].clone()
+        if env_ix is .Some(ix) && i == ix {
+            if cmp_path_exists(cand) || !cand.contains("/") && !cand.contains("\\") { return BinPick { path: cand, hint: "" } }
+            return BinPick { path: "", hint: "CLOT_BIN points to a file that does not exist: ${env}" }
+        }
         if cmp_path_exists(cand) { return BinPick { path: cand, hint: "" } }
     }
-    BinPick { path: "", hint: "clot binary not built. Run: blood build clot.main -o out/clot (or set CLOT_BIN)." }
+    BinPick { path: "", hint: "clot binary not found next to this app, via CLOT_BIN, or at out/clot. Set CLOT_BIN to the clot executable." }
+}
+
+/// The compared repo's own turbo (`<repo>/node_modules/.bin/turbo`), for explicit opt-in only.
+pub fn repo_turbo_bin(repo: str) -> str needs { std.sys.Fs } {
+    if repo.is_empty() { return "" }
+    let bin_dir = std.path.join(std.path.join(repo, "node_modules"), ".bin")
+    let cands = if is_windows() { ["turbo.cmd", "turbo.exe", "turbo"] } else { ["turbo", "turbo.exe", "turbo.cmd"] }
+    for c in cands {
+        let cand = std.path.join(bin_dir, c)
+        if cmp_path_exists(cand) { return cand }
+    }
+    ""
 }
 
 /// Direct argv command; `.cmd`/`.bat` programs go through the Windows shell (std.sys requirement).
@@ -325,10 +387,11 @@ fn notify_done(kind: RunKind, sink: std.sync.Sink<Msg>, r: RunResult) {
 }
 
 /// Runs a command in its own process group, streaming combined output live and honoring Stop.
-fn pump(kind: RunKind, program: str, args: Vec<str>, cwd: str, sink: std.sync.Sink<Msg>, stop_box: u64) -> RunResult needs { std.sys.Process } {
+fn pump(kind: RunKind, program: str, args: Vec<str>, cwd: str, env: Option<Vec<str>>, sink: std.sync.Sink<Msg>, stop_box: u64) -> RunResult needs { std.sys.Process } {
     notify_start(kind, sink)
     let t0 = std.perf.now_ns()
     let cmd = make_command(program, args, cwd)
+    cmd.env = env.clone()
     let child_opt: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?) } catch { std.sys.IoError { .. } => .None }
     let .Some(child) = child_opt else {
         let msg = "Could not start ${program}. Check the binary path above.\n"
@@ -457,13 +520,13 @@ pub fn tail_text(text: str, max_chars: u64) -> str {
 
 fn apply_job(job: CompareJob, sink: std.sync.Sink<Msg>, stop_box: u64) needs { std.sys.Process, std.sys.Fs } {
     match job.kind {
-        .Clone { url, dest } => {
+        .Clone { url, dest, env } => {
             let url = url.clone()
             let dest = dest.clone()
             let parent: str = try { std.path.parent(dest)? } catch { std.NotFound { .. } => "." }
             mkdirs(parent)
-            let args: Vec<str> = ["clone", "--depth", "1", url, dest.clone()]
-            let r = pump(.Clone, "git", args, parent, sink, stop_box)
+            let args = clone_args(url, dest)
+            let r = pump(.Clone, "git", args, parent, .Some(env.clone()), sink, stop_box)
             if r.ok {
                 cmp_notify(sink, Msg.CloneDone { ok: true, exit_code: 0, ms: r.ms, output: dest.clone(), stopped: false })
             } else if !r.stopped {
@@ -491,11 +554,11 @@ fn apply_job(job: CompareJob, sink: std.sync.Sink<Msg>, stop_box: u64) needs { s
             let task = task.clone()
             let turbo_bin = turbo_bin.clone()
             let clot_bin = clot_bin.clone()
-            let tr = pump(.RealTurbo, turbo_bin, ["run", task.clone(), "--cache-dir=${t_cache}"], repo, sink, stop_box)
+            let tr = pump(.RealTurbo, turbo_bin, ["run", task.clone(), "--cache-dir=${t_cache}"], repo, .None, sink, stop_box)
             let stopped = tr.stopped || stop_requested(stop_box)
             let aborted = stopped
             if !stopped {
-                let cr = pump(.RealClot, clot_bin, ["run", task.clone(), "--cache-dir=${c_cache}"], repo, sink, stop_box)
+                let cr = pump(.RealClot, clot_bin, ["run", task.clone(), "--cache-dir=${c_cache}"], repo, .None, sink, stop_box)
                 aborted = cr.stopped
             }
             cmp_notify(sink, Msg.RealFinished { stopped: aborted })

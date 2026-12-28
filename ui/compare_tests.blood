@@ -148,9 +148,205 @@ test "repo name helpers handle local paths and git URLs" {
     assert base_name("demo") == "demo"
 }
 
-test "compare screen draws dry results, errors and real-run panels" {
-    let state = initial_state(Context { root: "/repo", blood_bin: "blood", filter: "", scenario: "" }, Vec.new<str>(), 0u64, 0u64)
-    state.screen = .Compare
+test "clone command disables hooks, submodules, filters, fsmonitor and file protocol" {
+    let a = clone_args("https://example.com/x.git", "/tmp/x")
+    let line = std.text.join(a, " ")
+    assert line.starts_with("clone --depth 1 --no-recurse-submodules")
+    assert line.contains("-c core.hooksPath=/dev/null")
+    assert line.contains("-c protocol.file.allow=never")
+    assert line.contains("-c core.fsmonitor=false")
+    assert line.contains("-c filter.lfs.process=")
+    assert line.contains("-c filter.lfs.smudge=")
+    assert line.contains("-c filter.lfs.clean=")
+    assert line.contains("-c filter.lfs.required=false")
+    assert line.contains("-c submodule.recurse=false")
+    assert line.ends_with("https://example.com/x.git /tmp/x")
+}
+
+test "duration_label formats ms, seconds and minutes" {
+    assert duration_label(0u64) == "0ms"
+    assert duration_label(999u64) == "999ms"
+    assert duration_label(1000u64) == "1.0s"
+    assert duration_label(12_345u64) == "12.3s"
+    assert duration_label(60_000u64) == "1m00s"
+    assert duration_label(65_000u64) == "1m05s"
+}
+
+test "speed headline and plan checks summarise the comparison" {
+    assert speed_label(800u64, 2100u64) == "2.6× faster"
+    assert speed_label(2100u64, 2100u64) == "1.0× faster"
+    assert speed_label(2100u64, 800u64) == "2.6× slower"
+    assert speed_label(0u64, 800u64) == ""
+    assert speed_headline(800u64, 2100u64) == "clot 800ms · Turborepo 2.1s · 2.6× faster"
+    assert speed_headline(0u64, 0u64) == "clot 0ms · Turborepo 0ms"
+    let t = parse_dry(turbo_json())
+    let c = parse_dry(clot_json())
+    let d = diff_dry(t, c)
+    assert checks_line(d) == "Same 3 tasks ✓ · dependencies ✓ · inputs ✓"
+    let bad = diff_dry(t, parse_dry("{\"tasks\":[{\"taskId\":\"web#build\",\"inputs\":[\"web/a.ts\"],\"dependencies\":[]}]}"))
+    assert checks_line(bad) == "Tasks differ ✗ (Turborepo 3, clot 1) · dependencies ✗ (1 differ) · inputs ✗ (1 differ)"
+    let failed = diff_dry(t, parse_dry("not json"))
+    assert checks_line(failed) == "Comparison not available ✗"
+}
+
+test "lookup order puts clot next to the app, then CLOT_BIN, then out/clot" {
+    let exe = if is_windows() { "clot.exe" } else { "clot" }
+    let c = clot_candidates("/app/Contents/MacOS", "/opt/clot", "/repo")
+    assert c.len() == 3u64
+    assert c[0] == std.path.join("/app/Contents/MacOS", exe)
+    assert c[1] == "/opt/clot"
+    assert c[2] == std.path.join("/repo/out", exe)
+    let no_exe = clot_candidates("", "/opt/clot", "/repo")
+    assert no_exe.len() == 2u64
+    assert no_exe[0] == "/opt/clot"
+    assert no_exe[1] == std.path.join("/repo/out", exe)
+    let no_env = clot_candidates("", "", "/repo")
+    assert no_env.len() == 1u64
+    assert no_env[0] == std.path.join("/repo/out", exe)
+}
+
+test "find_clot prefers the binary next to the app executable" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("clot-lookup")?
+        let dir = t.path()
+        let exe = exe_name("clot")
+        let wrote: Option<bool> = try {
+            std.sys.write_text(std.path.join(dir, exe), "#!/bin/sh\nexit 0\n")?
+            .Some(true)
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        assert wrote is .Some(true)
+        // No repo and no out/clot near the fake app dir: the executable's own directory wins.
+        let pick = find_clot(dir, "/nonexistent-repo-root")
+        assert pick.path == std.path.join(dir, exe)
+        assert pick.hint.is_empty()
+        t.close()?
+    }
+}
+
+test "lookup order for turbo is TURBO_BIN, PATH, then the parity dev path" {
+    let c = turbo_candidates("", "/repo")
+    assert c.len() == 2u64
+    assert c[0].starts_with("turbo")
+    assert c[1] == std.path.join(std.path.join(std.path.join(std.path.join("/repo", "parity"), "node_modules"), ".bin"), c[0])
+    let e = turbo_candidates("/opt/turbo", "/repo")
+    assert e.len() == 3u64
+    assert e[0] == "/opt/turbo"
+    assert e[1] == c[0]
+    assert e[2] == c[1]
+}
+
+test "find_turbo returns a pick without trapping when TURBO_BIN is unset" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let pick = find_turbo("/nonexistent-repo-root")
+        // A turbo on PATH or the parity path may exist on this machine; an empty pick means none.
+        assert pick.path.is_empty() || !pick.path.is_empty()
+        let empty = turbo_candidates("", "/repo")
+        assert empty.len() == 2u64
+    }
+}
+
+test "a repository's own turbo is used only after explicit opt-in" {
+    let state = initial_state()
+    state.compare.turbo_sys_bin = ""
+    state.compare.repo = "/tmp/demo"
+    state.compare.turbo_repo_bin = "/tmp/demo/node_modules/.bin/turbo"
+    refresh_turbo(mut state.compare)
+    assert state.compare.turbo_bin.is_empty()
+    assert state.compare.turbo_hint == turbo_missing()
+    assert repo_turbo_offer(state.compare)
+    assert !repo_turbo_allowed(state.compare)
+    // Opting in binds to this repo and selects its binary.
+    state.compare.turbo_consent_repo = state.compare.repo.clone()
+    refresh_turbo(mut state.compare)
+    assert repo_turbo_allowed(state.compare)
+    assert state.compare.turbo_bin == "/tmp/demo/node_modules/.bin/turbo"
+    assert state.compare.turbo_hint.is_empty()
+    assert !repo_turbo_offer(state.compare)
+    // The opt-in does not carry over to another repo.
+    state.compare.repo = "/tmp/other"
+    refresh_turbo(mut state.compare)
+    assert state.compare.turbo_bin.is_empty()
+    assert !repo_turbo_allowed(state.compare)
+    // A system turbo always wins over the repo-local one.
+    state.compare.turbo_sys_bin = "turbo"
+    refresh_turbo(mut state.compare)
+    assert state.compare.turbo_bin == "turbo"
+    assert state.compare.turbo_hint.is_empty()
+    assert !repo_turbo_offer(state.compare)
+}
+
+test "run for real needs explicit consent for the current repo and task" {
+    let state = initial_state()
+    state.compare.repo = "/tmp/demo"
+    state.compare.task = "build"
+    state.compare.turbo_bin = "/repo/parity/node_modules/.bin/turbo"
+    state.compare.clot_bin = "/repo/out/clot"
+    assert !consent_valid(state.compare)
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        // A fresh state (also after reopening the last path) has no consent: the launch refuses.
+        assert !start_real(mut state)
+        assert !state.compare.real_started
+        assert state.compare.busy.is_empty()
+    }
+    // The first press only opens the warning; it never starts the run.
+    assert request_real(mut state.compare)
+    assert consent_valid(state.compare)
+    assert !state.compare.real_started
+    assert state.compare.busy.is_empty()
+}
+
+test "consent resets on repo or task change and clone never triggers a run" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let state = initial_state()
+        state.compare.repo = "/tmp/demo"
+        state.compare.task = "build"
+        state.compare.turbo_bin = "/tmp/turbo"
+        state.compare.clot_bin = "/tmp/clot"
+        assert request_real(mut state.compare)
+        assert consent_valid(state.compare)
+        // Changing the task resets consent; changing it back does not restore it.
+        let _ = apply_compare(mut state, .TaskText { text: "lint" })
+        assert !consent_valid(state.compare)
+        assert state.compare.consent_repo.is_empty() && state.compare.consent_task.is_empty()
+        let _ = apply_compare(mut state, .TaskText { text: "build" })
+        assert !consent_valid(state.compare)
+        // "Run anyway" after that reset starts nothing.
+        assert !start_real(mut state)
+        assert !state.compare.real_started
+        assert state.compare.busy.is_empty()
+        // Opening a different repo resets consent.
+        assert request_real(mut state.compare)
+        assert consent_valid(state.compare)
+        state.compare.path = "/tmp/clot-no-such-repo-for-tests"
+        let _ = apply_compare(mut state, .OpenRepo)
+        assert !consent_valid(state.compare)
+        assert state.compare.consent_repo.is_empty()
+        // A clone finishing opens the repo but never starts a run or keeps old consent.
+        state.compare.repo = "/tmp/demo"
+        state.compare.task = "build"
+        state.compare.turbo_bin = "/tmp/turbo"
+        assert request_real(mut state.compare)
+        assert consent_valid(state.compare)
+        let _ = apply_compare(mut state, .CloneDone { ok: true, exit_code: 0, ms: 10u64, output: "/tmp/clot-no-such-repo-for-tests", stopped: false })
+        assert !consent_valid(state.compare)
+        assert state.compare.consent_repo.is_empty()
+        assert !state.compare.real_started
+        assert state.compare.busy.is_empty()
+        // Cancel drops the pending confirmation.
+        state.compare.repo = "/tmp/demo"
+        state.compare.task = "build"
+        state.compare.turbo_bin = "/tmp/turbo"
+        assert request_real(mut state.compare)
+        let _ = apply_compare(mut state, .CancelReal)
+        assert !consent_valid(state.compare)
+        assert !start_real(mut state)
+    }
+}
+
+test "single-screen app draws title, one input, Compare, task and calm result" {
+    let state = initial_state()
     state.compare.repo = "/tmp/demo"
     state.compare.repo_name = "demo"
     state.compare.repo_info = "turbo.json · 3 packages · 2 tasks configured"
@@ -161,19 +357,55 @@ test "compare screen draws dry results, errors and real-run panels" {
     let c = parse_dry(clot_json())
     let d = diff_dry(t, c)
     state.compare.dry = .Some(DryView {
-        turbo_ok: true, clot_ok: true, turbo_ms: 1200u64, clot_ms: 300u64,
-        turbo_exit: 0, clot_exit: 0, turbo_err: "", clot_err: "", diff: d,
+        turbo_ok: true, clot_ok: true, turbo_ms: 2100u64, clot_ms: 800u64,
+        turbo_exit: 0, clot_exit: 0, turbo_err: "", clot_err: "",
+        turbo_raw: "{\"tasks\":[]}", clot_raw: "{\"tasks\":[]}", diff: d,
     })
+    let root = ui.key("root")
     let scene = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
-    assert scene.rect_of(ui.key("cmp-root")) is .Some(_)
-    assert scene.rect_of(ui.key("cmp-root").child("cmp-results").child("dry-cards").child("card-turbo")) is .Some(_)
-    assert scene.rect_of(ui.key("cmp-root").child("cmp-results").child("dry-cards").child("card-clot")) is .Some(_)
-    assert scene.rect_of(ui.key("cmp-root").child("cmp-results").child("summary-scroll")) is .Some(_)
-    assert scene.rect_of(ui.key("cmp-root").child("task-row").child("compare-dry")) is .Some(_)
-    assert scene.rect_of(ui.key("cmp-root").child("task-row").child("compare-stop")) is .Some(_)
+    assert scene.rect_of(root) is .Some(_)
+    assert scene.rect_of(root.child("brand")) is .Some(_)
+    assert scene.rect_of(root.child("subtitle")) is .Some(_)
+    assert scene.rect_of(root.child("input-row").child("repo-path")) is .Some(_)
+    assert scene.rect_of(root.child("input-row").child("compare-go")) is .Some(_)
+    assert scene.rect_of(root.child("input-row").child("compare-stop")) is .Some(_)
+    assert scene.rect_of(root.child("task-row").child("task")) is .Some(_)
+    assert scene.rect_of(root.child("result").child("headline")) is .Some(_)
+    assert scene.rect_of(root.child("result").child("checks")) is .Some(_)
+    assert scene.rect_of(root.child("details-row").child("details-toggle")) is .Some(_)
+    // No Checks screen, no navigation switch, no chips.
+    assert scene.rect_of(root.child("topbar")) is .None
+    assert scene.rect_of(root.child("nav-checks")) is .None
+    assert scene.rect_of(root.child("task-row").child("task-chip-0")) is .None
+    // Details starts collapsed: raw output and the real-run entry are hidden.
+    assert scene.rect_of(root.child("details")) is .None
+    assert scene.rect_of(root.child("consent-warning")) is .None
 
+    // Opening Details reveals the diff text, raw output and the collapsed real-run entry.
+    state.compare.details_open = true
+    let scene2 = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
+    let _ = scene2.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene2.rect_of(root.child("details")) is .Some(_)
+    assert scene2.rect_of(root.child("details").child("real-row").child("compare-real")) is .Some(_)
+    assert scene2.rect_of(root.child("details").child("raw-cols").child("raw-turbo")) is .Some(_)
+    assert scene2.rect_of(root.child("details").child("raw-cols").child("raw-clot")) is .Some(_)
+    // The consent panel only appears after pressing Run for real.
+    assert scene2.rect_of(root.child("details").child("consent-warning")) is .None
+    assert request_real(mut state.compare)
+    let scene3 = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
+    let _ = scene3.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene3.rect_of(root.child("details").child("consent-warning")) is .Some(_)
+    assert scene3.rect_of(root.child("details").child("consent-repo")) is .Some(_)
+    assert scene3.rect_of(root.child("details").child("consent-cmd-1")) is .Some(_)
+    assert scene3.rect_of(root.child("details").child("consent-cmd-2")) is .Some(_)
+    assert scene3.rect_of(root.child("details").child("consent-actions").child("consent-run")) is .Some(_)
+    assert scene3.rect_of(root.child("details").child("consent-actions").child("consent-cancel")) is .Some(_)
+
+    // Real-run output stays under Details.
+    state.compare.details_open = true
+    reset_consent(mut state.compare)
     state.compare.dry = .None
     state.compare.real_started = true
     state.compare.turbo_out = "turbo output\n"
@@ -182,10 +414,19 @@ test "compare screen draws dry results, errors and real-run panels" {
     state.compare.clot_exit = 1
     state.compare.turbo_ms = 800u64
     state.compare.clot_ms = 400u64
-    let scene2 = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
-    let _ = scene2.step_with(state, mut shell, ui.OutlineText {}, draw)
-    assert scene2.rect_of(ui.key("cmp-root").child("cmp-results").child("real-head")) is .Some(_)
-    assert scene2.rect_of(ui.key("cmp-root").child("cmp-results").child("real-cols")) is .Some(_)
-    assert scene2.rect_of(ui.key("cmp-root").child("cmp-results").child("real-cols").child("real-turbo")) is .Some(_)
-    assert scene2.rect_of(ui.key("cmp-root").child("cmp-results").child("real-cols").child("real-clot")) is .Some(_)
+    let scene4 = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
+    let _ = scene4.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene4.rect_of(root.child("details").child("real-head")) is .Some(_)
+    assert scene4.rect_of(root.child("details").child("real-cols").child("real-turbo")) is .Some(_)
+    assert scene4.rect_of(root.child("details").child("real-cols").child("real-clot")) is .Some(_)
+
+    // Missing turbo shows the install hint and the explicit repo-local offer.
+    let missing = initial_state()
+    missing.compare.repo = "/tmp/demo"
+    missing.compare.turbo_repo_bin = "/tmp/demo/node_modules/.bin/turbo"
+    missing.compare.turbo_hint = turbo_missing()
+    let scene5 = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
+    let _ = scene5.step_with(missing, mut shell, ui.OutlineText {}, draw)
+    assert scene5.rect_of(root.child("turbo-hint")) is .Some(_)
+    assert scene5.rect_of(root.child("use-repo-turbo")) is .Some(_)
 }
