@@ -897,3 +897,46 @@ test "init refuses nameless and duplicate fixture packages with a path and a fix
         assert code2 != 0 && err2.contains("dup") && err2.contains("!**/__tests__/**")
     }
 }
+
+@timeout(ms: 120000)
+test "init in a Blood workspace needs no config and --print lists effective tasks" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-init-blood")?
+        let root = t.path()
+        let r = try {
+            put("$root/workspace.blood", "Workspace { members: [\"app\", \"lib\"] }\n")?
+            put("$root/app/package.blood", "Package {\n    name: \"app\"\n    entry: \"app.main\"\n    deps: [Dep { name: \"lib\" }]\n}\n")?
+            put("$root/app/main.blood", "pub fn main() -> u8 { 0 }\n")?
+            put("$root/app/app_tests.blood", "test \"app ok\" { assert true }\n")?
+            put("$root/lib/package.blood", "Package {\n    name: \"lib\"\n}\n")?
+            put("$root/lib/lib_tests.blood", "test \"lib ok\" { assert true }\n")?
+        }
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["init"], root)
+        let out = stdout_text()
+        let no_turbo = !(std.sys.Fs.exists("$root/turbo.json") ?? false)
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code_p = systo.run.execute(["init", "--print"], root)
+        let printed = stdout_text()
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let from_member = systo.run.execute(["init", "--print"], "$root/app")
+        let printed_member = stdout_text()
+        let no_config = !(std.sys.Fs.exists("$root/systo.toml") ?? false) && no_turbo
+        t.close()?
+        r?
+        assert code == 0
+        assert out.contains("Blood workspace")
+        assert out.contains("systo.toml")
+        assert out.contains("build") && out.contains("test") && out.contains("check") && out.contains("lint")
+        assert out.contains("systo run build test check lint")
+        assert no_turbo && no_config
+        assert code_p == 0
+        assert printed.contains("app#build") && printed.contains("app#test")
+        assert printed.contains("lib#test") && printed.contains("//#check") && printed.contains("//#lint")
+        assert printed.contains("blood build app.main -o out/app")
+        assert from_member == 0 && printed_member.contains("app#test")
+    }
+}
