@@ -1,0 +1,574 @@
+/// Compare playground: state, message handling and native draw for clot vs Turborepo.
+namespace checkui
+
+pub struct DryView {
+    pub turbo_ok: bool
+    pub clot_ok: bool
+    pub turbo_ms: u64
+    pub clot_ms: u64
+    pub turbo_exit: i64
+    pub clot_exit: i64
+    pub turbo_err: str
+    pub clot_err: str
+    pub diff: DryDiff
+}
+
+pub struct CompareState {
+    pub path: str
+    pub repo: str
+    pub repo_name: str
+    pub repo_info: str
+    pub repo_error: str
+    pub known_tasks: Vec<str>
+    pub task: str
+    pub busy: str
+    pub note: str
+    pub turbo_bin: str
+    pub clot_bin: str
+    pub turbo_hint: str
+    pub clot_hint: str
+    pub phase: str
+    pub clone_output: str
+    pub clone_error: str
+    pub dry: Option<DryView>
+    pub real_started: bool
+    pub real_finished: bool
+    pub stopped: bool
+    pub real_note: str
+    pub turbo_out: str
+    pub clot_out: str
+    pub turbo_exit: i64
+    pub clot_exit: i64
+    pub turbo_ms: u64
+    pub clot_ms: u64
+}
+
+pub fn initial_compare() -> CompareState {
+    CompareState {
+        path: "",
+        repo: "",
+        repo_name: "",
+        repo_info: "",
+        repo_error: "",
+        known_tasks: Vec.new<str>(),
+        task: "build",
+        busy: "",
+        note: "Pick a monorepo: paste a local folder path or a git URL above.",
+        turbo_bin: "",
+        clot_bin: "",
+        turbo_hint: "",
+        clot_hint: "",
+        phase: "",
+        clone_output: "",
+        clone_error: "",
+        dry: .None,
+        real_started: false,
+        real_finished: false,
+        stopped: false,
+        real_note: "",
+        turbo_out: "",
+        clot_out: "",
+        turbo_exit: 0,
+        clot_exit: 0,
+        turbo_ms: 0,
+        clot_ms: 0,
+    }
+}
+
+pub fn set_bins(mut c: CompareState, turbo: BinPick, clot: BinPick) {
+    c.turbo_bin = turbo.path.clone()
+    c.turbo_hint = turbo.hint.clone()
+    c.clot_bin = clot.path.clone()
+    c.clot_hint = clot.hint.clone()
+}
+
+fn is_url(text: str) -> bool {
+    text.starts_with("http://") || text.starts_with("https://") || text.starts_with("git@") || text.starts_with("ssh://") || text.starts_with("git://")
+}
+
+fn append_capped(mut target: str, text: str, max_len: u64) {
+    target.push(text)
+    if target.len() > max_len {
+        let drop = target.len() - max_len
+        let start = drop
+        while start < target.len() && !target.is_char_boundary(start) { start += 1u64 }
+        let rest = target[start..target.len()].clone()
+        target.clear()
+        target.push(rest)
+    }
+}
+
+/// Opens whatever is in the path field as a local repo and remembers it.
+pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
+    let p = s.compare.path.trim().clone()
+    s.compare.path = p.clone()
+    if is_url(p) {
+        s.compare.repo = ""
+        s.compare.repo_name = ""
+        s.compare.repo_info = ""
+        s.compare.known_tasks.clear()
+        s.compare.repo_error = "That is a git URL. Press Clone to download it into the temp folder first."
+        s.compare.note = "URL detected, not opened."
+        return
+    }
+    let info = inspect_repo(p)
+    if !info.ok {
+        s.compare.repo = ""
+        s.compare.repo_name = ""
+        s.compare.repo_info = ""
+        s.compare.known_tasks.clear()
+        s.compare.repo_error = info.error
+        s.compare.note = "Repository not opened."
+        return
+    }
+    s.compare.repo = p.clone()
+    s.compare.repo_name = info.name
+    s.compare.repo_info = info.info
+    s.compare.repo_error = ""
+    s.compare.known_tasks = info.tasks
+    s.compare.dry = .None
+    s.compare.real_started = false
+    s.compare.real_finished = false
+    s.compare.note = "Repository ready. Dry run only reads the repo and never changes files."
+    write_opt(last_path_file(), p)
+}
+
+fn clear_results(mut c: CompareState) {
+    c.dry = .None
+    c.real_started = false
+    c.real_finished = false
+    c.stopped = false
+    c.real_note = ""
+    c.turbo_out.clear()
+    c.clot_out.clear()
+    c.turbo_exit = 0
+    c.clot_exit = 0
+    c.turbo_ms = 0
+    c.clot_ms = 0
+}
+
+fn reset_stop(s: AppState) {
+    std.hot.with_box_mut<std.sync.Atomic<u32>, ()>(s.cstop_box, |mut a| a.store(0u32, .Release))
+}
+
+fn send_compare_job(s: AppState, job: CompareJob) -> bool {
+    std.hot.with_box_mut<std.sync.Sink<CompareJob>, bool>(s.cjobs_box, |mut sink| sink.send(job.clone()).is_ok())
+}
+
+fn start_clone(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if !s.compare.busy.is_empty() {
+        s.compare.note = "A compare job is already running. Stop it first."
+        return
+    }
+    let url = s.compare.path.trim().clone()
+    if url.is_empty() {
+        s.compare.repo_error = "Enter a git URL (https://… or git@…) in the repository field, then press Clone."
+        return
+    }
+    if !is_url(url) {
+        s.compare.repo_error = "That does not look like a git URL. For a local folder, press Open folder instead."
+        return
+    }
+    let dest = clone_dest(url)
+    s.compare.clone_output.clear()
+    s.compare.clone_error = ""
+    s.compare.busy = "clone"
+    s.compare.phase = "Cloning into ${dest}…"
+    s.compare.note = "Cloning ${url} (depth 1)…"
+    reset_stop(s)
+    let sent = send_compare_job(s, CompareJob { kind: .Clone { url, dest } })
+    if !sent {
+        s.compare.busy = ""
+        s.compare.note = "Background worker is not available."
+    }
+}
+
+fn start_dry(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if s.compare.repo.is_empty() {
+        s.compare.note = "Open a repository first (Open folder or Clone)."
+        return false
+    }
+    if s.compare.turbo_bin.is_empty() {
+        s.compare.note = s.compare.turbo_hint.clone()
+        return false
+    }
+    if s.compare.clot_bin.is_empty() {
+        s.compare.note = s.compare.clot_hint.clone()
+        return false
+    }
+    let task = s.compare.task.trim().clone()
+    if task.is_empty() {
+        s.compare.note = "Enter a task name, for example build."
+        return false
+    }
+    s.compare.task = task.clone()
+    clear_results(mut s.compare)
+    s.compare.busy = "dry"
+    s.compare.phase = "Running dry runs for task ${task}…"
+    s.compare.note = "Dry run only: nothing is executed and the repo is not changed."
+    reset_stop(s)
+    let t_cache = fresh_dir("turbo-cache")
+    let c_cache = fresh_dir("clot-cache")
+    let sent = send_compare_job(s, CompareJob { kind: .Dry { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), clot_bin: s.compare.clot_bin.clone(), t_cache, c_cache } })
+    if !sent {
+        s.compare.busy = ""
+        s.compare.note = "Background worker is not available."
+        return false
+    }
+    true
+}
+
+fn start_real(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if s.compare.repo.is_empty() {
+        s.compare.note = "Open a repository first (Open folder or Clone)."
+        return false
+    }
+    if s.compare.turbo_bin.is_empty() {
+        s.compare.note = s.compare.turbo_hint.clone()
+        return false
+    }
+    if s.compare.clot_bin.is_empty() {
+        s.compare.note = s.compare.clot_hint.clone()
+        return false
+    }
+    let task = s.compare.task.trim().clone()
+    if task.is_empty() {
+        s.compare.note = "Enter a task name, for example build."
+        return false
+    }
+    s.compare.task = task.clone()
+    clear_results(mut s.compare)
+    s.compare.real_started = true
+    s.compare.busy = "real"
+    s.compare.phase = "Running for real: turbo then clot (task ${task})…"
+    s.compare.real_note = "Real run: dependencies must already be installed in the repo. Each tool gets its own temp cache dir, and running tasks can write into the repo."
+    reset_stop(s)
+    let t_cache = fresh_dir("turbo-cache")
+    let c_cache = fresh_dir("clot-cache")
+    let sent = send_compare_job(s, CompareJob { kind: .Real { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), clot_bin: s.compare.clot_bin.clone(), t_cache, c_cache } })
+    if !sent {
+        s.compare.busy = ""
+        s.compare.real_started = false
+        s.compare.note = "Background worker is not available."
+        return false
+    }
+    true
+}
+
+/// Applies compare messages; returns true when the message belonged to the compare screen.
+pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
+    match move msg {
+        .SetScreen { which } => { s.screen = which },
+        .RepoPath { text } => { s.compare.path = text },
+        .TaskText { text } => { s.compare.task = text },
+        .PickTask { text } => { s.compare.task = text },
+        .OpenRepo => { open_repo(mut s) },
+        .CloneRepo => { start_clone(mut s) },
+        .CompareDry => { let _ = start_dry(mut s) },
+        .CompareReal => { let _ = start_real(mut s) },
+        .StopCompare => {
+            if s.compare.busy.is_empty() {
+                s.compare.note = "Nothing is running."
+            } else {
+                std.hot.with_box_mut<std.sync.Atomic<u32>, ()>(s.cstop_box, |mut a| a.store(1u32, .Release))
+                s.compare.note = "Stopping the running process…"
+            }
+        },
+        .CloneOutput { text } => { append_capped(mut s.compare.clone_output, text, 20_000u64) },
+        .CloneDone { ok, exit_code, ms, output, stopped } => {
+            let _ = exit_code
+            s.compare.busy = ""
+            s.compare.phase = ""
+            if ok {
+                s.compare.path = output.clone()
+                s.compare.repo_error = ""
+                open_repo(mut s)
+                s.compare.note = "Cloned into temp folder in ${duration_label(ms)}. Repository ready."
+            } else if stopped {
+                s.compare.note = "Clone stopped."
+            } else {
+                s.compare.clone_error = output.clone()
+                s.compare.repo_error = output
+                s.compare.note = "Clone failed."
+            }
+        },
+        .DryDone { turbo, clot } => {
+            s.compare.busy = ""
+            s.compare.phase = ""
+            let ts = parse_dry(turbo.out)
+            let cs = parse_dry(clot.out)
+            let t_err = if !turbo.ok { tail_text(turbo.err, 600u64) } else if !ts.ok { ts.error.clone() } else { "" }
+            let c_err = if !clot.ok { tail_text(clot.err, 600u64) } else if !cs.ok { cs.error.clone() } else { "" }
+            let diff = diff_dry(ts, cs)
+            s.compare.dry = .Some(DryView {
+                turbo_ok: turbo.ok && ts.ok,
+                clot_ok: clot.ok && cs.ok,
+                turbo_ms: turbo.ms,
+                clot_ms: clot.ms,
+                turbo_exit: turbo.exit_code,
+                clot_exit: clot.exit_code,
+                turbo_err: t_err,
+                clot_err: c_err,
+                diff: diff.clone(),
+            })
+            if turbo.ok && ts.ok && clot.ok && cs.ok {
+                if diff.identical {
+                    s.compare.note = "Dry run finished: turbo and clot agree on the plan."
+                } else {
+                    s.compare.note = "Dry run finished: differences found, see the comparison below."
+                }
+            } else {
+                s.compare.note = "Dry run finished with errors. See the details below."
+            }
+        },
+        .RealStart { which } => {
+            if which == 0u8 {
+                s.compare.turbo_out.clear()
+                s.compare.turbo_exit = 0
+                s.compare.turbo_ms = 0
+                s.compare.phase = "Running turbo run ${s.compare.task}…"
+            } else {
+                s.compare.clot_out.clear()
+                s.compare.clot_exit = 0
+                s.compare.clot_ms = 0
+                s.compare.phase = "Running clot run ${s.compare.task}…"
+            }
+        },
+        .RealOutput { which, text } => {
+            if which == 0u8 { append_capped(mut s.compare.turbo_out, text, 200_000u64) }
+            else { append_capped(mut s.compare.clot_out, text, 200_000u64) }
+        },
+        .RealDone { which, ok, exit_code, ms, stopped } => {
+            let _ = ok
+            let _ = stopped
+            if which == 0u8 {
+                s.compare.turbo_exit = exit_code
+                s.compare.turbo_ms = ms
+            } else {
+                s.compare.clot_exit = exit_code
+                s.compare.clot_ms = ms
+            }
+        },
+        .RealFinished { stopped } => {
+            s.compare.busy = ""
+            s.compare.phase = ""
+            s.compare.real_finished = true
+            s.compare.stopped = stopped
+            if stopped {
+                s.compare.note = "Real run stopped."
+            } else {
+                let t_ok = s.compare.turbo_exit == 0
+                let c_ok = s.compare.clot_exit == 0
+                if t_ok && c_ok { s.compare.note = "Real run finished: both tools exited 0." }
+                else if t_ok != c_ok { s.compare.note = "Real run finished: exit codes differ." }
+                else { s.compare.note = "Real run finished: both tools failed." }
+            }
+        },
+        _ => { return false },
+    }
+    true
+}
+
+fn output_lines_panel(mut v: ui.View<Msg>, key: str, title: str, exit_code: i64, ms: u64, has_result: bool, text: str, out_st: ui.StyleId, title_st: ui.StyleId, muted_st: ui.StyleId, fail_c: ui.Color, ok_c: ui.Color, faint_st: ui.StyleId, rule_st: ui.StyleId) {
+    v.col(key, ui.Box { h: .Fill, w: .Fill, gap: 6.0 }, |mut v| {
+        let code_c = if exit_code == 0 { ok_c } else { fail_c }
+        let meta = if has_result { "exit ${exit_code} · ${duration_label(ms)}" } else { "waiting…" }
+        v.row("head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
+            v.text("title", title, title_st)
+            v.space()
+            v.text("meta", meta, muted_st)
+        })
+        let _ = code_c
+        v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule_st })
+        let lines = text.lines()
+        let total = lines.len()
+        let start = if total > 300u64 { total - 300u64 } else { 0u64 }
+        v.scroll("scroll", ui.Box { h: .Fill, gap: 2.0 }, |mut v| {
+            if total == 0u64 {
+                v.text("empty", "No output yet.", faint_st)
+            }
+            for k in start..total {
+                let line = lines[k]
+                v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| {
+                    v.text("line", line, out_st)
+                })
+            }
+        })
+    })
+}
+
+pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
+    let t = blood_theme()
+    let (ok_c, fail_c, run_c) = status_styles(t)
+    let spring_soft = motion.Spring { duration: 0.36, bounce: 0.0 }
+    let mono = ui.FACE_MONO
+    let root_st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    let title_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, mono), color: .Some(t.muted) })
+    let faint_st = v.style(ui.Style { font: ui.Font.sized(11.5, mono), color: .Some(t.subtle) })
+    let err_st = v.style(ui.Style { font: ui.Font.sized(12.0, mono), color: .Some(fail_c) })
+    let warn_st = v.style(ui.Style { font: ui.Font.sized(11.5, mono), color: .Some(accent_soft()) })
+    let rule_st = v.style(ui.Style { bg: .Some(t.border) })
+    let panel_st = v.style(ui.Style {
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 6.0,
+        pad: ui.Insets.all(14.0), clip_children: true,
+        fade_enter: true, transition: .Curve(spring_soft),
+    })
+    let out_st = v.style(ui.Style { font: ui.Font.sized(11.5, mono), color: .Some(t.text) })
+    let big_st = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_TABULAR_MONO), color: .Some(t.text) })
+    let big_red = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_TABULAR_MONO), color: .Some(fail_c) })
+    let busy = !s.busy.is_empty()
+    let no_repo = s.repo.is_empty()
+
+    v.col("cmp-root", ui.Box { h: .Fill, gap: 10.0, style: root_st }, |mut v| {
+        draw_top_bar(mut v, .Compare)
+        v.rect("cmp-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
+        v.row("repo-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+            v.text("repo-label", "Repository", muted_st)
+            v.field("repo-path", "Local folder path or git URL", s.path, ui.FieldSpec { w: .Fill, h: .Fixed(32.0) }, |move text| Msg.RepoPath { text: move text })
+            blood_button(mut v, "open-folder", "Open folder", false, busy, Msg.OpenRepo)
+            blood_button(mut v, "clone", "Clone", false, busy, Msg.CloneRepo)
+        })
+        v.text("repo-help", "Local folder: paste the path and press Open folder. Git URL: paste it and press Clone (shallow clone into the temp folder).", faint_st)
+        if !s.repo_error.is_empty() {
+            v.text("repo-error", s.repo_error, err_st)
+        } else if !s.repo.is_empty() {
+            v.row("repo-info", ui.Box { gap: 10.0, align: .Center }, |mut v| {
+                v.text("repo-name", s.repo_name, title_st)
+                v.text("repo-detail", s.repo_info, muted_st)
+                v.space()
+                v.text("repo-path-echo", s.repo, faint_st)
+            })
+        }
+        v.row("task-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+            v.text("task-label", "Task", muted_st)
+            v.field("task", "Task name, e.g. build", s.task, ui.FieldSpec { w: .Fixed(170.0), h: .Fixed(32.0) }, |move text| Msg.TaskText { text: move text })
+            for i in 0..s.known_tasks.len() {
+                if i >= 4u64 { break }
+                blood_button(mut v, "task-chip-$i", s.known_tasks[i], false, busy, Msg.PickTask { text: s.known_tasks[i].clone() })
+            }
+            v.space()
+            blood_button(mut v, "compare-dry", "Compare (dry run)", true, busy || no_repo, Msg.CompareDry)
+            blood_button(mut v, "compare-real", "Run for real", false, busy || no_repo, Msg.CompareReal)
+            blood_button(mut v, "compare-stop", "Stop", false, !busy, Msg.StopCompare)
+        })
+        v.text("dry-help", "Compare (dry run): runs turbo and clot with --dry=json and compares task counts, dependencies and inputs. It executes nothing and never changes the repo.", faint_st)
+        v.text("real-help", "Run for real: runs turbo then clot in that folder with temporary cache dirs. Dependencies must already be installed; tasks may write build output into the repo.", faint_st)
+        v.row("bins-row", ui.Box { gap: 18.0, align: .Center }, |mut v| {
+            if !s.turbo_bin.is_empty() {
+                v.text("turbo-bin", "Turbo: ${s.turbo_bin}", faint_st)
+            } else {
+                v.text("turbo-bin", "Turbo: ${s.turbo_hint}", warn_st)
+            }
+            if !s.clot_bin.is_empty() {
+                v.text("clot-bin", "clot: ${s.clot_bin}", faint_st)
+            } else {
+                v.text("clot-bin", "clot: ${s.clot_hint}", warn_st)
+            }
+        })
+        v.text("note", s.note, muted_st)
+        v.col("cmp-results", ui.Box { h: .Fill, w: .Fill, gap: 10.0, style: panel_st }, |mut v| {
+            if busy {
+                v.row("busy-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
+                    v.text("busy", s.phase, title_st)
+                    v.space()
+                    v.text("busy-hint", "Running in the background · the window stays responsive · Stop kills the process group.", faint_st)
+                })
+                if s.busy == "clone" {
+                    let lines = s.clone_output.lines()
+                    let total = lines.len()
+                    let start = if total > 200u64 { total - 200u64 } else { 0u64 }
+                    v.scroll("clone-scroll", ui.Box { h: .Fill, gap: 2.0 }, |mut v| {
+                        if total == 0u64 { v.text("empty", "Waiting for git clone output…", faint_st) }
+                        for k in start..total {
+                            let line = lines[k]
+                            v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", line, out_st) })
+                        }
+                    })
+                } else {
+                    v.row("live", ui.Box { h: .Fill, w: .Fill, gap: 18.0, align: .Start }, |mut v| {
+                        let t_has = s.real_started && s.turbo_ms > 0u64 || s.turbo_exit != 0
+                        output_lines_panel(mut v, "live-turbo", "Turborepo", s.turbo_exit, s.turbo_ms, s.real_started && !s.turbo_out.is_empty() && (s.real_finished || s.clot_exit != 0), s.turbo_out, out_st, title_st, muted_st, fail_c, ok_c, faint_st, rule_st)
+                        v.rect("vsep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
+                        output_lines_panel(mut v, "live-clot", "clot", s.clot_exit, s.clot_ms, s.real_started && s.clot_ms > 0u64, s.clot_out, out_st, title_st, muted_st, fail_c, ok_c, faint_st, rule_st)
+                        let _ = t_has
+                    })
+                }
+            } else if s.real_started {
+                v.row("real-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
+                    v.text("real-title", "Run for real · task ${s.task}", title_st)
+                    if s.stopped {
+                        v.text("stopped", "stopped by user", warn_st)
+                    }
+                    v.space()
+                    v.text("real-note", s.real_note, faint_st)
+                })
+                v.rect("real-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
+                v.row("real-cols", ui.Box { h: .Fill, w: .Fill, gap: 18.0, align: .Start }, |mut v| {
+                    output_lines_panel(mut v, "real-turbo", "Turborepo", s.turbo_exit, s.turbo_ms, true, s.turbo_out, out_st, title_st, muted_st, fail_c, ok_c, faint_st, rule_st)
+                    v.rect("vsep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
+                    output_lines_panel(mut v, "real-clot", "clot", s.clot_exit, s.clot_ms, s.clot_ms > 0u64 || s.stopped, s.clot_out, out_st, title_st, muted_st, fail_c, ok_c, faint_st, rule_st)
+                })
+            } else if s.dry is .Some(d) {
+                v.row("dry-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
+                    v.text("dry-title", "Dry run comparison · task ${s.task}", title_st)
+                    v.space()
+                    v.text("dry-hint", "Wall time includes process startup · lower is faster.", faint_st)
+                })
+                v.rect("dry-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
+                v.row("dry-cards", ui.Box { gap: 18.0, align: .Start }, |mut v| {
+                    v.col("card-turbo", ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
+                        v.text("name", "Turborepo", muted_st)
+                        v.row("time-row", ui.Box { gap: 8.0, align: .End }, |mut v| {
+                            v.text("time", duration_label(d.turbo_ms), if d.turbo_ok { big_st } else { big_red })
+                            v.text("tasks", "${d.diff.turbo_tasks} tasks · exit ${d.turbo_exit}", faint_st)
+                        })
+                        if d.turbo_ok {
+                            v.text("ok", "dry run succeeded", muted_st)
+                        } else {
+                            let msg = if d.turbo_err.is_empty() { "Dry run failed (exit ${d.turbo_exit})." } else { "Failed: ${d.turbo_err}" }
+                            v.text("err", msg, err_st)
+                        }
+                    })
+                    v.rect("vsep", ui.Box { w: .Fixed(1.0), h: .Fixed(72.0), style: rule_st })
+                    v.col("card-clot", ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
+                        v.text("name", "clot", muted_st)
+                        v.row("time-row", ui.Box { gap: 8.0, align: .End }, |mut v| {
+                            v.text("time", duration_label(d.clot_ms), if d.clot_ok { big_st } else { big_red })
+                            v.text("tasks", "${d.diff.clot_tasks} tasks · exit ${d.clot_exit}", faint_st)
+                        })
+                        if d.clot_ok {
+                            v.text("ok", "dry run succeeded", muted_st)
+                        } else {
+                            let msg = if d.clot_err.is_empty() { "Dry run failed (exit ${d.clot_exit})." } else { "Failed: ${d.clot_err}" }
+                            v.text("err", msg, err_st)
+                        }
+                    })
+                })
+                if d.diff.valid {
+                    v.rect("dry-rule-2", ui.Box { h: .Fixed(1.0), style: rule_st })
+                    v.scroll("summary-scroll", ui.Box { h: .Fill, gap: 3.0 }, |mut v| {
+                        let summary = format_diff(d.diff)
+                        let lines = summary.lines()
+                        v.row("verdict", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+                            let verdict = if d.diff.identical { "Plans match" } else { "Plans differ" }
+                            v.text("verdict-text", verdict, title_st)
+                            v.text("verdict-detail", "Dependencies: ${if d.diff.deps_equal { "equal" } else { "not equal" }} · Inputs: ${if d.diff.inputs_equal { "equal" } else { "not equal" }} · Tasks: ${if d.diff.tasks_equal { "equal" } else { "not equal" }}", muted_st)
+                        })
+                        for k in 0..lines.len() {
+                            let line = lines[k]
+                            let is_diff = line.contains("differ") || line.contains("Only in")
+                            let line_st = if is_diff { warn_st } else { muted_st }
+                            v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", line, line_st) })
+                        }
+                    })
+                }
+            } else {
+                v.text("empty-title", "Compare clot against Turborepo", title_st)
+                v.text("empty-1", "1 · Paste a local folder path and press Open folder, or paste a git URL and press Clone.", muted_st)
+                v.text("empty-2", "2 · Pick a task (default: build). Known tasks from turbo.json appear as chips.", muted_st)
+                v.text("empty-3", "3 · Press Compare (dry run) for a fast, read-only plan comparison, or Run for real to execute both.", muted_st)
+            }
+        })
+    })
+}

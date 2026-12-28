@@ -1,0 +1,191 @@
+namespace checkui
+
+priv fn turbo_json() -> str {
+    """
+{"turboVersion":"2.11.17","packages":["web","ui","docs"],"tasks":[
+ {"taskId":"web#build","inputs":["web/a.ts","web/b.ts"],"dependencies":["ui#build"]},
+ {"taskId":"ui#build","inputs":["ui/u.ts"],"dependencies":[]},
+ {"taskId":"web#lint","inputs":["web/a.ts"],"dependencies":[]}
+]}
+"""
+}
+
+priv fn clot_json() -> str {
+    """
+{"turboVersion":"2.11.17","packages":["web","ui","docs"],"tasks":[
+ {"taskId":"ui#build","inputs":["ui/u.ts"],"dependencies":[]},
+ {"taskId":"web#build","inputs":["web/a.ts","web/b.ts"],"dependencies":["ui#build"]},
+ {"taskId":"web#lint","inputs":["web/a.ts"],"dependencies":[]}
+]}
+"""
+}
+
+test "parse_dry reads tasks, inputs, dependencies, packages and version" {
+    let s = parse_dry(turbo_json())
+    assert s.ok
+    assert s.version == "2.11.17"
+    assert s.packages == 3u64
+    assert s.tasks.len() == 3u64
+    assert s.tasks[0].id == "web#build"
+    assert s.tasks[0].inputs.len() == 2u64
+    assert s.tasks[0].inputs[1] == "web/b.ts"
+    assert s.tasks[0].deps.len() == 1u64
+    assert s.tasks[0].deps[0] == "ui#build"
+}
+
+test "parse_dry reports bad JSON and missing tasks without trapping" {
+    let bad = parse_dry("{not json")
+    assert !bad.ok
+    assert bad.error.contains("not valid JSON")
+    let none = parse_dry("{\"monorepo\":true}")
+    assert !none.ok
+    assert none.error.contains("no tasks array")
+    let empty = parse_dry("  ")
+    assert !empty.ok
+    let no_deps = parse_dry("{\"tasks\":[{\"taskId\":\"a#build\"}]}")
+    assert no_deps.ok
+    assert no_deps.tasks.len() == 1u64
+    assert no_deps.tasks[0].deps.is_empty()
+    assert no_deps.tasks[0].inputs.is_empty()
+}
+
+test "diff_dry treats reordered tasks with equal sets as identical" {
+    let t = parse_dry(turbo_json())
+    let c = parse_dry(clot_json())
+    let d = diff_dry(t, c)
+    assert d.valid
+    assert d.identical
+    assert d.tasks_equal && d.deps_equal && d.inputs_equal
+    assert d.matched == 3u64
+    assert d.turbo_tasks == 3u64 && d.clot_tasks == 3u64
+    assert d.only_turbo.is_empty() && d.only_clot.is_empty()
+    let text = format_diff(d)
+    assert text.contains("Tasks: turbo 3, clot 3 (3 matched)")
+    assert text.contains("Dependencies: equal on all 3 matched tasks")
+    assert text.contains("Inputs: equal on all 3 matched tasks")
+    assert text.contains("Result: dry-run plans match.")
+}
+
+test "diff_dry reports task, dependency and input differences with counts" {
+    let turbo = parse_dry("""
+{"tasks":[
+ {"taskId":"a#build","inputs":["a.ts"],"dependencies":["b#build"]},
+ {"taskId":"b#build","inputs":["b.ts","shared.ts"],"dependencies":[]},
+ {"taskId":"c#test","inputs":["c.ts"],"dependencies":["b#build"]}
+]}
+""")
+    let clot = parse_dry("""
+{"tasks":[
+ {"taskId":"a#build","inputs":["a.ts"],"dependencies":[]},
+ {"taskId":"b#build","inputs":["b.ts"],"dependencies":[]},
+ {"taskId":"d#lint","inputs":["d.ts"],"dependencies":[]}
+]}
+""")
+    let d = diff_dry(turbo, clot)
+    assert d.valid
+    assert !d.identical
+    assert !d.tasks_equal && !d.deps_equal && !d.inputs_equal
+    assert d.matched == 2u64
+    assert d.only_turbo.len() == 1u64 && d.only_turbo[0] == "c#test"
+    assert d.only_clot.len() == 1u64 && d.only_clot[0] == "d#lint"
+    assert d.dep_diffs.len() == 1u64 && d.dep_diffs[0] == "a#build"
+    assert d.input_diffs.len() == 1u64 && d.input_diffs[0] == "b#build"
+    let text = format_diff(d)
+    assert text.contains("Tasks: turbo 3, clot 3 (2 matched)")
+    assert text.contains("Dependencies: 1 differ · a#build")
+    assert text.contains("Inputs: 1 differ · b#build")
+    assert text.contains("Only in turbo: 1 · c#test")
+    assert text.contains("Only in clot: 1 · d#lint")
+    assert !text.contains("dry-run plans match")
+}
+
+test "format_diff caps the listed task ids at three" {
+    let turbo = parse_dry("""
+{"tasks":[
+ {"taskId":"a#build"},{"taskId":"b#build"},{"taskId":"c#build"},{"taskId":"d#build"},{"taskId":"e#build"}
+]}
+""")
+    let clot = parse_dry("{\"tasks\":[]}")
+    let d = diff_dry(turbo, clot)
+    assert d.only_turbo.len() == 5u64
+    let text = format_diff(d)
+    assert text.contains("Only in turbo: 5 · a#build, b#build, c#build")
+    assert !text.contains("d#build")
+}
+
+test "parse_dry reads turbo 2.x inputs as an object map of paths" {
+    let turbo = parse_dry("""
+{"tasks":[{"taskId":"a#build","inputs":{"src/a.ts":"hash1","package.json":"hash2"},"dependencies":[]}]}
+""")
+    let clot = parse_dry("""
+{"tasks":[{"taskId":"a#build","inputs":["package.json","src/a.ts"],"dependencies":[]}]}
+""")
+    assert turbo.ok
+    assert turbo.tasks[0].inputs.len() == 2u64
+    let d = diff_dry(turbo, clot)
+    assert d.valid
+    assert d.identical
+    assert d.inputs_equal
+}
+
+test "diff_dry is invalid when one side failed" {
+    let t = parse_dry(turbo_json())
+    let bad = parse_dry("not json")
+    let d = diff_dry(t, bad)
+    assert !d.valid
+    assert !d.identical
+    assert format_diff(d).contains("not available")
+}
+
+test "repo name helpers handle local paths and git URLs" {
+    assert repo_name_from_url("https://github.com/acme/monorepo.git") == "monorepo"
+    assert repo_name_from_url("https://github.com/acme/monorepo/") == "monorepo"
+    assert repo_name_from_url("git@github.com:acme/thing.git") == "thing"
+    assert repo_name_from_url("https://github.com/acme/monorepo") == "monorepo"
+    assert repo_name_from_url("") == "repo"
+    assert base_name("/home/me/projects/demo/") == "demo"
+    assert base_name("C:\\work\\demo") == "demo"
+    assert base_name("demo") == "demo"
+}
+
+test "compare screen draws dry results, errors and real-run panels" {
+    let state = initial_state(Context { root: "/repo", blood_bin: "blood", filter: "", scenario: "" }, Vec.new<str>(), 0u64, 0u64)
+    state.screen = .Compare
+    state.compare.repo = "/tmp/demo"
+    state.compare.repo_name = "demo"
+    state.compare.repo_info = "turbo.json · 3 packages · 2 tasks configured"
+    state.compare.task = "build"
+    state.compare.turbo_bin = "/repo/parity/node_modules/.bin/turbo"
+    state.compare.clot_bin = "/repo/out/clot"
+    let t = parse_dry(turbo_json())
+    let c = parse_dry(clot_json())
+    let d = diff_dry(t, c)
+    state.compare.dry = .Some(DryView {
+        turbo_ok: true, clot_ok: true, turbo_ms: 1200u64, clot_ms: 300u64,
+        turbo_exit: 0, clot_exit: 0, turbo_err: "", clot_err: "", diff: d,
+    })
+    let scene = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(ui.key("cmp-root")) is .Some(_)
+    assert scene.rect_of(ui.key("cmp-root").child("cmp-results").child("dry-cards").child("card-turbo")) is .Some(_)
+    assert scene.rect_of(ui.key("cmp-root").child("cmp-results").child("dry-cards").child("card-clot")) is .Some(_)
+    assert scene.rect_of(ui.key("cmp-root").child("cmp-results").child("summary-scroll")) is .Some(_)
+    assert scene.rect_of(ui.key("cmp-root").child("task-row").child("compare-dry")) is .Some(_)
+    assert scene.rect_of(ui.key("cmp-root").child("task-row").child("compare-stop")) is .Some(_)
+
+    state.compare.dry = .None
+    state.compare.real_started = true
+    state.compare.turbo_out = "turbo output\n"
+    state.compare.clot_out = "clot output\n"
+    state.compare.turbo_exit = 0
+    state.compare.clot_exit = 1
+    state.compare.turbo_ms = 800u64
+    state.compare.clot_ms = 400u64
+    let scene2 = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
+    let _ = scene2.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene2.rect_of(ui.key("cmp-root").child("cmp-results").child("real-head")) is .Some(_)
+    assert scene2.rect_of(ui.key("cmp-root").child("cmp-results").child("real-cols")) is .Some(_)
+    assert scene2.rect_of(ui.key("cmp-root").child("cmp-results").child("real-cols").child("real-turbo")) is .Some(_)
+    assert scene2.rect_of(ui.key("cmp-root").child("cmp-results").child("real-cols").child("real-clot")) is .Some(_)
+}

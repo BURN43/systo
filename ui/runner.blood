@@ -22,6 +22,31 @@ pub enum Msg {
     StepTick { ix: u64, elapsed_ms: u64 }
     StepDone { ix: u64, ok: bool, exit_code: i64, elapsed_ms: u64 }
     RunDone { started_ms: i64, elapsed_ms: u64, report_error: Option<str> }
+    SetScreen { which: Screen }
+    RepoPath { text: str }
+    TaskText { text: str }
+    PickTask { text: str }
+    OpenRepo
+    CloneRepo
+    CompareDry
+    CompareReal
+    StopCompare
+    CloneOutput { text: str }
+    CloneDone { ok: bool, exit_code: i64, ms: u64, output: str, stopped: bool }
+    DryDone { turbo: ToolRun, clot: ToolRun }
+    RealStart { which: u8 }
+    RealOutput { which: u8, text: str }
+    RealDone { which: u8, ok: bool, exit_code: i64, ms: u64, stopped: bool }
+    RealFinished { stopped: bool }
+}
+
+/// Result of one captured dry-run command.
+pub struct ToolRun {
+    pub ok: bool
+    pub exit_code: i64
+    pub ms: u64
+    pub out: str
+    pub err: str
 }
 
 pub struct Capture {
