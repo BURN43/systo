@@ -653,3 +653,45 @@ outputs = ["testruns.txt"]
         assert code3 == 0 && out3.contains("cache hit") && tr == "tested\n"
     }
 }
+
+@timeout(ms: 120000)
+test "unknown task in a Blood workspace names workspace.blood built-ins and suggests a close task" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-unknown")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n    entry: \"app.main\"\n}\n")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["run", "tset"], root)
+        let err = stderr_text()
+        let out = stdout_text()
+        t.close()?
+        r?
+        r2?
+        assert code == 1
+        assert out == ""
+        assert err.contains("could not find task `tset`")
+        assert err.contains("in workspace.blood built-ins")
+        assert err.contains("available tasks: build, check, lint, test")
+        assert err.contains("did you mean `test`?")
+    }
+}
+
+@timeout(ms: 120000)
+test "unknown task in a systo.toml workspace names systo.toml" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-toml-unknown")?
+        let root = t.path()
+        let r = try t_put("$root/systo.toml", "[tasks.build]\ncommand = \"true\"\n")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["run", "tset"], root)
+        let err = stderr_text()
+        t.close()?
+        r?
+        assert code == 1
+        assert err.contains("in systo.toml")
+        assert err.contains("available tasks: build")
+    }
+}

@@ -67,15 +67,15 @@ pub fn check_persistent(g: TaskGraph, concurrency: Option<u64>) fails { systo.Er
 /// Builds the task graph for running `tasks` (`build`, or `pkg#build`) in every package of
 /// `ws`, following `dependsOn` (`^task`, `task`, `pkg#task`). Fails on unknown tasks or
 /// packages and on cycles (the message shows the cycle).
-pub fn build(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, tasks: Vec<str>) -> TaskGraph fails { systo.Error } {
-    build_from(ws, turbo, tasks, .None)?
+pub fn build(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, tasks: Vec<str>, source: str = "turbo.json") -> TaskGraph fails { systo.Error } {
+    build_from(ws, turbo, tasks, .None, source)?
 }
 
 /// [[build]] for a run scoped to `scope` (package names, `//` for the root package; from
 /// `systo.filter.select`): unqualified tasks start only in those packages, as in Turborepo.
 /// `pkg#task` arguments start regardless of the scope, and their packages join it.
 /// Dependencies are followed into packages outside the scope.
-pub fn build_scoped(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, tasks: Vec<str>, scope: Vec<str>) -> TaskGraph fails { systo.Error } {
+pub fn build_scoped(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, tasks: Vec<str>, scope: Vec<str>, source: str = "turbo.json") -> TaskGraph fails { systo.Error } {
     let s = scope.clone()
     for t in tasks {
         if t.contains("#") {
@@ -83,13 +83,13 @@ pub fn build_scoped(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson
             if !s.contains(p) { s.push(p) }
         }
     }
-    build_from(ws, turbo, tasks, .Some(s))?
+    build_from(ws, turbo, tasks, .Some(s), source)?
 }
 
-priv fn build_from(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, tasks: Vec<str>, scope: Option<Vec<str>>) -> TaskGraph fails { systo.Error } {
+priv fn build_from(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, tasks: Vec<str>, scope: Option<Vec<str>>, source: str) -> TaskGraph fails { systo.Error } {
     let all = scope is .None
     let within = scope ?? []
-    let b = Builder { ws: ws.clone(), turbo: turbo.clone(), ids: [], index: Map.new(), edges: [] }
+    let b = Builder { ws: ws.clone(), turbo: turbo.clone(), ids: [], index: Map.new(), edges: [], source: source.clone() }
     let root_name = ws.root_package.name.clone()
     for t in tasks {
         if ws.single_package {
@@ -101,7 +101,7 @@ priv fn build_from(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson,
                     b.add(root_name, t)?
                 }
             } else if !has_any_definition(turbo, t) {
-                fail systo.Error { message: "could not find task `$t` in turbo.json" }
+                fail systo.Error { message: unknown_task_message(turbo, t, source) }
             }
             continue
         }
@@ -109,7 +109,7 @@ priv fn build_from(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson,
             let (p, name) = split_id(t)
             b.require_package(p, t)?
             if definition_for(turbo, p, name) is .None {
-                fail systo.Error { message: "could not find task `$t` in turbo.json" }
+                fail systo.Error { message: unknown_task_message(turbo, t, source) }
             }
             b.add(p, name)?
         } else {
@@ -131,11 +131,67 @@ priv fn build_from(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson,
                 }
             }
             if !any && !has_any_definition(turbo, t) {
-                fail systo.Error { message: "could not find task `$t` in turbo.json" }
+                fail systo.Error { message: unknown_task_message(turbo, t, source) }
             }
         }
     }
     b.finish()?
+}
+
+/// Task names available in `turbo` (base names, sorted, excluded definitions skipped).
+priv fn available_task_names(turbo: systo.config.TurboJson) -> Vec<str> {
+    let names: Set<str> = Set.new()
+    for k in turbo.tasks.keys_view() {
+        let d = turbo.tasks.lookup(k.clone()) ?? systo.config.TaskDef {}
+        if d.is_excluded() { continue }
+        let (_, task) = split_id(k.clone())
+        names.insert(task)
+    }
+    let out: Vec<str> = []
+    for n in names.items_view() { out.push(n.clone()) }
+    out.sort()
+    out
+}
+
+/// Levenshtein distance between `a` and `b` (byte-wise; task names are ASCII identifiers).
+priv fn edit_distance(a: str, b: str) -> u64 {
+    let n = a.len()
+    let m = b.len()
+    let prev: Vec<u64> = []
+    for j in 0..(m + 1) { prev.push(j) }
+    let cur: Vec<u64> = []
+    for j in 0..(m + 1) { cur.push(0) }
+    for i in 1..(n + 1) {
+        cur[0] = i
+        for j in 1..(m + 1) {
+            let cost = if a.byte(i - 1) == b.byte(j - 1) { 0u64 } else { 1u64 }
+            let del = prev[j] + 1
+            let ins = cur[j - 1] + 1
+            let sub = prev[j - 1] + cost
+            cur[j] = std.num.min(std.num.min(del, ins), sub)
+        }
+        for j in 0..(m + 1) { prev[j] = cur[j] }
+    }
+    prev[m]
+}
+
+/// Error message for an unknown task: names the config `source`, lists available task names
+/// and suggests the closest one when its edit distance is at most 2.
+pub fn unknown_task_message(turbo: systo.config.TurboJson, requested: str, source: str) -> str {
+    let names = available_task_names(turbo)
+    let shown = if names.is_empty() { "(none)" } else { std.text.join(names.clone(), ", ") }
+    let (_, task_part) = split_id(requested.clone())
+    let best_name = ""
+    let best_dist = std.u64.MAX
+    for n in names {
+        let d = edit_distance(task_part, n)
+        if d <= 2 && (d < best_dist || (d == best_dist && n < best_name)) {
+            best_dist = d
+            best_name = n.clone()
+        }
+    }
+    let msg = "could not find task `$requested` in $source (available tasks: $shown)"
+    if best_dist <= 2 { "$msg; did you mean `$best_name`?" } else { msg }
 }
 
 /// The definition that applies to `task` in `package`: `package#task`, else `task` (which the
@@ -178,6 +234,8 @@ priv struct Builder {
     index: Map<str, u64>,
     /// edges[i] = ids node i depends on
     edges: Vec<Vec<str>>,
+    /// config source named in unknown-task errors
+    source: str,
 }
 
 priv fn Builder.require_package(b: Builder, name: str, context: str) fails { systo.Error } {
@@ -216,7 +274,7 @@ priv fn Builder.add(mut b: Builder, package: str, task: str) fails { systo.Error
             let (p, name) = split_id(dep)
             b.require_package(p, "$id -> $dep")?
             if definition_for(b.turbo, p, name) is .None {
-                fail systo.Error { message: "could not find task `$name` for package `$p` in turbo.json" }
+                fail systo.Error { message: unknown_task_message(b.turbo, "$p#$name", b.source.clone()) }
             }
             wanted.push((p, name))
         } else {

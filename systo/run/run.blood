@@ -46,6 +46,15 @@ pub fn effective_config(cli: Option<str>) -> Option<str> needs { std.sys.Env } {
     }
 }
 
+/// Name of the v1 config source for error messages: the explicit file, else `turbo.jsonc`
+/// when only that exists, else `turbo.json`.
+pub fn config_source(root: str, explicit: Option<str>) -> str needs { std.sys.Fs } {
+    if explicit is .Some(p) { return p.clone() }
+    let has_json = std.sys.Fs.exists(systo.workspace.join_rel(root.clone(), "turbo.json")) catch { std.sys.IoError { .. } => false }
+    let has_jsonc = std.sys.Fs.exists(systo.workspace.join_rel(root, "turbo.jsonc")) catch { std.sys.IoError { .. } => false }
+    if !has_json && has_jsonc { "turbo.jsonc" } else { "turbo.json" }
+}
+
 pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { systo.Error } {
     let explicit = effective_config(opts.config_file)
     let root = if explicit is .Some(_) || opts.single_package {
@@ -74,10 +83,11 @@ pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
     if opts.verbosity > 0 {
         std.sys.Stdio.eprintln("systo: note: cache directory: $cache_dir")
     }
+    let source = config_source(root.clone(), config_abs.clone())
     let g = if opts.filters.is_empty() {
-        systo.graph.build(ws, turbo, opts.tasks)?
+        systo.graph.build(ws, turbo, opts.tasks, source)?
     } else {
-        systo.graph.build_scoped(ws, turbo, opts.tasks, systo.filter.select(ws, opts.filters)?)?
+        systo.graph.build_scoped(ws, turbo, opts.tasks, systo.filter.select(ws, opts.filters)?, source)?
     }
     let concurrency = if opts.concurrency_given { opts.concurrency } else { systo.config.concurrency(turbo)? ?? opts.concurrency }
     // as Turborepo: a dry run checks the dependencies on persistent tasks, not the concurrency

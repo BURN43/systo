@@ -179,3 +179,24 @@ priv fn graph_error_scoped(w: systo.workspace.Workspace, t: systo.config.TurboJs
         .Err(e) => e.message,
     }
 }
+
+test "an unknown task names its config source, lists tasks and suggests a close name" {
+    let w = ws([pkg("web", ["build", "test", "lint"], [])])
+    let t = turbo("{ \"tasks\": { \"build\": {}, \"test\": {}, \"lint\": {}, \"web#deploy\": {} } }")?
+    let msg = graph_error(w, t, ["tset"])
+    assert msg.contains("could not find task `tset`")
+    assert msg.contains("in turbo.json")
+    assert msg.contains("available tasks: build, deploy, lint, test")
+    assert msg.contains("did you mean `test`?")
+    let far = graph_error(w, t, ["zzzzzzzz"])
+    assert far.contains("available tasks: build, deploy, lint, test")
+    assert !far.contains("did you mean")
+    let msg_toml = {
+        match try build(w, t, ["tset"], "systo.toml") {
+            .Ok(_) => "",
+            .Err(e) => e.message,
+        }
+    }
+    assert msg_toml.contains("in systo.toml") && msg_toml.contains("did you mean `test`?")
+    assert graph_error_scoped(w, t, ["tset"], ["web"]).contains("did you mean `test`?")
+}

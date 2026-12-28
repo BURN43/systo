@@ -52,10 +52,11 @@ pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, root: str) -> u8 ne
     if opts.verbosity > 0 {
         std.sys.Stdio.eprintln("systo: note: cache directory: $cache_dir")
     }
+    let source = config_source(root.clone())
     let g = if opts.filters.is_empty() {
-        systo.graph.build(ws, turbo, opts.tasks)?
+        systo.graph.build(ws, turbo, opts.tasks, source)?
     } else {
-        systo.graph.build_scoped(ws, turbo, opts.tasks, systo.filter.select(ws, opts.filters)?)?
+        systo.graph.build_scoped(ws, turbo, opts.tasks, systo.filter.select(ws, opts.filters)?, source)?
     }
     let concurrency = if opts.concurrency_given { opts.concurrency } else { systo.config.concurrency(turbo)? ?? opts.concurrency }
     systo.graph.check_persistent(g, if opts.dry == systo.cli.DryMode.Off { .Some(concurrency) } else { .None })?
@@ -103,6 +104,20 @@ pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, root: str) -> u8 ne
         std.sys.Stdio.eprintln("systo: run summary: $path")
     }
     code
+}
+
+priv fn config_source(root: str) -> str needs { std.sys.Fs } {
+    let has_toml = std.sys.Fs.exists(systo.workspace.join_rel(root.clone(), "systo.toml")) catch { std.sys.IoError { .. } => false }
+    let has_blood = std.sys.Fs.exists(systo.workspace.join_rel(root, "workspace.blood")) catch { std.sys.IoError { .. } => false }
+    if has_toml && has_blood {
+        "systo.toml and workspace.blood built-ins"
+    } else if has_toml {
+        "systo.toml"
+    } else if has_blood {
+        "workspace.blood built-ins"
+    } else {
+        "systo.toml"
+    }
 }
 
 priv fn blood_needs_run(g: systo.graph.TaskGraph, plans: Vec<Option<systo.cache.Plan>>) -> bool needs { std.sys.Fs } {
