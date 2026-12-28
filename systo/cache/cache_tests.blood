@@ -226,6 +226,84 @@ test "zstd-compressed entries restore bytes and permission bits identically" {
     }
 }
 
+priv fn stat_of(path: str) -> std.sys.Stat needs { std.sys.Fs } fails { systo.Error } {
+    std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "lstat $path: $kind" },
+    }
+}
+
+priv fn set_times(path: str, ns: i64) needs { std.os.Libc } fails { systo.Error } {
+    let ts = std.os.Timespec { sec: ns / 1_000_000_000, nsec: ns % 1_000_000_000 }
+    std.os.utimens(path, std.os.FileTimes { access: ts, modified: ts }, 0) catch {
+        _ => fail systo.Error { message: "utimens $path" },
+    }
+}
+
+test "hit with unchanged outputs rewrites nothing" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-cache")?
+        let root = t.path()
+        let r = try {
+            put("$root/pkg/dist/a.txt", "alpha\n")?
+            put("$root/pkg/dist/sub/b.txt", "beta\n")?
+            let p = plan(root, "hit1", ["dist/**"])
+            store(p, log_of(""))?
+            let a0 = stat_of("$root/pkg/dist/a.txt")?
+            let b0 = stat_of("$root/pkg/dist/sub/b.txt")?
+            assert restore(p)? is .Some(_)
+            let a1 = stat_of("$root/pkg/dist/a.txt")?
+            let b1 = stat_of("$root/pkg/dist/sub/b.txt")?
+            assert a1.inode == a0.inode && a1.modified.ns == a0.modified.ns
+            assert b1.inode == b0.inode && b1.modified.ns == b0.modified.ns
+        }
+        t.close()?
+        r?
+    }
+}
+
+test "hit restores a file changed with same size and mtime" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-cache")?
+        let root = t.path()
+        let r = try {
+            put("$root/pkg/dist/a.txt", "hello\n")?
+            let p = plan(root, "hit2", ["dist/**"])
+            store(p, log_of(""))?
+            let st = stat_of("$root/pkg/dist/a.txt")?
+            put("$root/pkg/dist/a.txt", "hallo\n")?
+            set_times("$root/pkg/dist/a.txt", st.modified.ns)?
+            let changed = stat_of("$root/pkg/dist/a.txt")?
+            assert changed.len == st.len && changed.modified.ns == st.modified.ns
+            assert restore(p)? is .Some(_)
+            assert text("$root/pkg/dist/a.txt")? == "hello\n"
+        }
+        t.close()?
+        r?
+    }
+}
+
+test "hit restores only the missing file" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-cache")?
+        let root = t.path()
+        let r = try {
+            put("$root/pkg/dist/a.txt", "alpha\n")?
+            put("$root/pkg/dist/b.txt", "beta\n")?
+            let p = plan(root, "hit3", ["dist/**"])
+            store(p, log_of(""))?
+            let a0 = stat_of("$root/pkg/dist/a.txt")?
+            io(try std.sys.Fs.remove("$root/pkg/dist/b.txt"))?
+            assert restore(p)? is .Some(_)
+            assert text("$root/pkg/dist/a.txt")? == "alpha\n"
+            assert text("$root/pkg/dist/b.txt")? == "beta\n"
+            let a1 = stat_of("$root/pkg/dist/a.txt")?
+            assert a1.inode == a0.inode && a1.modified.ns == a0.modified.ns
+        }
+        t.close()?
+        r?
+    }
+}
+
 test "no entry is no hit, and an entry from another format version is none either" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
         let t = std.test.TempDir.with_prefix("systo-cache")?

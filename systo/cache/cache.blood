@@ -56,7 +56,9 @@ priv const FILES: str = "f"
 
 /// One output in an entry. `kind` is `file` (its bytes are `f/<index>`), `dir` (restored even
 /// when empty) or `symlink` (`target` is the link's text). `mode` and `size` are used by
-/// compressed (version 2) entries: the file's permission bits and uncompressed byte count.
+/// compressed (version 2) entries: the file's permission bits and uncompressed byte count;
+/// `hash` is the file's Blake3 as computed by `systo.hash.file` (`""` in entries stored before
+/// it was added, which restore fully).
 @derive(std.Json, std.Show)
 priv struct Item {
     path: str,
@@ -64,6 +66,7 @@ priv struct Item {
     target: str,
     mode: u64 = 0,
     size: u64 = 0,
+    hash: str = "",
 }
 
 /// An entry's `manifest.json`, written last: an entry without one is incomplete.
@@ -113,6 +116,14 @@ pub fn restore(p: Plan) -> Option<Vec<u8>> needs { std.sys.Fs } fails { systo.Er
                 io(try std.sys.Fs.make_dir_all(to))?
             }
             continue
+        }
+        if it.kind == "file" && it.hash != "" {
+            if kind_of(to)? == .Some(std.sys.FileKind.File) {
+                let st = try std.sys.Fs.lstat(to)
+                if st is .Ok(s) && s.len == it.size && (systo.hash.file(to, .File) ?? "") == it.hash {
+                    continue
+                }
+            }
         }
         io(try std.sys.Fs.make_dir_all(std.path.parent(to) ?? "/"))?
         clear(to)?
@@ -182,20 +193,21 @@ priv fn fill(tmp: str, p: Plan, entries: Vec<systo.inputs.Entry>, log: Vec<u8>) 
         let en = entries[i].clone()
         let from = std.path.normalize(std.path.join(p.package_dir, en.path))
         if en.kind == std.sys.FileKind.File {
+            let st = std.sys.Fs.lstat(from) catch {
+                std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot store $from: $kind" },
+            }
+            let file_hash = systo.hash.file(from, .File)?
             if p.compress {
-                let st = std.sys.Fs.lstat(from) catch {
-                    std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot store $from: $kind" },
-                }
                 let raw = std.sys.Fs.read(from) catch {
                     std.sys.IoError { kind, path } => fail systo.Error { message: "cannot store $from: $path: $kind" },
                 }
                 let z = std.compress.zstd.compress(raw)
                 io(try std.sys.Fs.write(std.path.join(files, "$i"), z))?
-                items.push(Item { path: en.path.clone(), kind: "file", target: "", mode: st.mode.to_u64(), size: raw.len() })
+                items.push(Item { path: en.path.clone(), kind: "file", target: "", mode: st.mode.to_u64(), size: raw.len(), hash: file_hash })
             } else {
                 let r = try std.sys.Fs.copy_file(from, std.path.join(files, "$i"))
                 if r is .Err(std.sys.IoError { kind, path }) { fail systo.Error { message: "cannot store $from: $path: $kind" } }
-                items.push(Item { path: en.path.clone(), kind: "file", target: "" })
+                items.push(Item { path: en.path.clone(), kind: "file", target: "", size: st.len, hash: file_hash })
             }
         } else if en.kind == std.sys.FileKind.Dir {
             items.push(Item { path: en.path.clone(), kind: "dir", target: "" })
