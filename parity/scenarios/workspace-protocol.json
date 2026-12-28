@@ -1,8 +1,8 @@
 {
-  "description": "pnpm workspace: specifiers resolve internal edges as Turborepo does: workspace:*, ^, ~, scoped @*; scoped exact versions are paths (no edge); npm: aliases stay external",
+  "description": "Intended DIFF: pnpm links workspace:@scope/extra@8.0.1 so app depends on @scope/extra#build; turbo 2.11.17 drops that edge (wrong order / missed invalidation). Other workspace: forms and npm: aliases agree.",
   "fixture": "workspace-protocol",
   "steps": [
-    { "run": ["build"], "note": "a#build depends only on star, caret, @scope/x (via *) and plain; not on scoped-exact or npm-alias" },
-    { "run": ["build"], "note": "all cached" }
+    { "run": ["build"] },
+    { "run": ["build"] }
   ]
 }

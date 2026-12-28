@@ -362,7 +362,7 @@ snapshots: {}
     }
 }
 
-test "global hash ignores peerDependencies of the root and its internal packages" {
+test "global hash includes peerDependencies too, never hiding an internal dependency" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("systo-global-peers")?
         let root = t.path()
@@ -384,12 +384,12 @@ test "global hash ignores peerDependencies of the root and its internal packages
         }
         t.close()?
         let (base, peer, dep) = r?
-        assert peer == base
+        assert peer != base
         assert dep != base
     }
 }
 
-test "global hash merges root internal dependency files by relative path like turbo 2.11.17" {
+test "global hash keeps package prefixes so shadowed relative paths still invalidate" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.tasks.PoolTasks } {
         let t = std.test.TempDir.with_prefix("systo-global-shadow")?
         let root = t.path()
@@ -409,7 +409,7 @@ test "global hash merges root internal dependency files by relative path like tu
         }
         t.close()?
         let (base, shadowed, winner) = r?
-        assert shadowed == base
+        assert shadowed != base
         assert winner != base
     }
 }

@@ -10,6 +10,15 @@
       ],
       "exitCode": 0,
       "tasks": {
+        "@scope/extra#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
         "@scope/x#build": {
           "cache": "miss",
           "failed": false,
@@ -62,6 +71,7 @@
         }
       },
       "executed": [
+        "@scope/extra#build",
         "@scope/x#build",
         "app#build",
         "caret#build",
@@ -73,6 +83,8 @@
         "packages/app/dist/index.txt": "beba4963456c",
         "packages/caret/dist/env.txt": "3d55138f979c",
         "packages/caret/dist/index.txt": "d63bc564e444",
+        "packages/extra/dist/env.txt": "3d55138f979c",
+        "packages/extra/dist/index.txt": "da527131961e",
         "packages/plain/dist/env.txt": "3d55138f979c",
         "packages/plain/dist/index.txt": "58084ea69727",
         "packages/star/dist/env.txt": "3d55138f979c",
@@ -89,6 +101,15 @@
       ],
       "exitCode": 0,
       "tasks": {
+        "@scope/extra#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "package.json",
+            "src/index.ts"
+          ]
+        },
         "@scope/x#build": {
           "cache": "hit",
           "failed": false,
@@ -146,6 +167,8 @@
         "packages/app/dist/index.txt": "beba4963456c",
         "packages/caret/dist/env.txt": "3d55138f979c",
         "packages/caret/dist/index.txt": "d63bc564e444",
+        "packages/extra/dist/env.txt": "3d55138f979c",
+        "packages/extra/dist/index.txt": "da527131961e",
         "packages/plain/dist/env.txt": "3d55138f979c",
         "packages/plain/dist/index.txt": "58084ea69727",
         "packages/star/dist/env.txt": "3d55138f979c",

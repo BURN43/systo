@@ -128,9 +128,10 @@ test "workspace: aliases and paths" {
     assert resolve_dependency("lib", "workspace:@s/lib@*", "apps/web", members, false) == .Some("@s/lib")
     assert resolve_dependency("lib", "workspace:@s/lib@^", "apps/web", members, false) == .Some("@s/lib")
     assert resolve_dependency("lib", "workspace:@s/lib@~", "apps/web", members, false) == .Some("@s/lib")
-    // A scoped specifier with an exact version is a (missing) path in Turborepo, not an alias.
-    assert resolve_dependency("@s/lib", "workspace:@s/lib@1.0.0", "apps/web", members, false) == .None
-    // Unscoped exact versions fall back to the dependency key name.
+    // pnpm links scoped exact versions too (turbo 2.11.17 drops this edge).
+    assert resolve_dependency("@s/lib", "workspace:@s/lib@1.0.0", "apps/web", members, false) == .Some("@s/lib")
+    assert resolve_dependency("alias-key", "workspace:@s/lib@1.0.0", "apps/web", members, false) == .Some("@s/lib")
+    assert resolve_dependency("@s/missing", "workspace:@s/missing@1.0.0", "apps/web", members, false) == .None
     assert resolve_dependency("plain", "workspace:plain@1.0.0", "apps/web", members, false) == .Some("plain")
     assert resolve_dependency("x", "workspace:../../packages/lib", "apps/web", members, false) == .Some("@s/lib")
     assert resolve_dependency("@s/lib", "npm:@s/lib@1.0.0", "apps/web", members, true) == .None

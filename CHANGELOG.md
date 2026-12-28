@@ -51,18 +51,16 @@ pre-release.
   commas work like Turborepo 2.11.17; having both `turbo.json` and
   `turbo.jsonc` is refused with turbo's message; `systo init` treats
   `turbo.jsonc` as already configured. Parity scenario `jsonc-config`.
-- **pnpm `workspace:@scope/name@version` no longer adds a graph edge.**
-  Turborepo 2.11.17 parses a scoped exact-version workspace specifier as a
-  relative path; only `*`, `^` and `~` suffixes are aliases. Matches prisma's
-  dependency graph (137 tasks, no diffs). Parity scenario
-  `workspace-protocol`.
-- **Global hash matches Turborepo's root internal dependency folding.**
-  Workspace packages reached from the root through `dependencies`,
-  `devDependencies` and `optionalDependencies` (not `peerDependencies`) are
-  hashed like Turborepo 2.11.17: merged by package-relative path in directory
-  order, so identical relative paths shadow earlier packages. Editing a shared
-  package's `diagnostics.ts` no longer invalidates every task (nuxt: 1 task,
-  matching turbo). Parity scenario `root-shadow`.
+- **pnpm `workspace:@scope/name@version` keeps its graph edge (stricter than
+  turbo).** pnpm links that specifier, so systo resolves it; Turborepo 2.11.17
+  drops the edge. Prisma therefore has 3 extra correct edges vs turbo. Parity
+  scenario `workspace-protocol` is an expected DIFF.
+- **Global hash is stricter than Turborepo's root internal dependency
+  folding.** Workspace packages reached from the root (all dependency kinds,
+  including peers) are hashed with their package prefix, so shadowed relative
+  paths still invalidate; nuxt intentionally rebuilds 76 tasks where turbo
+  rebuilds 1 because of its path-collision bug. Parity scenario `root-shadow`
+  is an expected DIFF.
 - **`systo init` package overrides keep the generic task definition.** A
   `pkg#build` entry replaces `build` in Turborepo, so emitted overrides now
   repeat `dependsOn` (and any other generic fields); previously they dropped

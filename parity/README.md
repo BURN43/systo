@@ -136,13 +136,13 @@ covered too, through `dry` steps.
 | `package-extends` | `apps/docs/turbo.json` with `extends: ["//"]` replaces `outputs` and `env`; editing it misses |
 | `lockfile-change` | moving `web`'s external dependency in `pnpm-lock.yaml` misses only `web`; a whitespace-only lockfile edit misses nothing |
 | `global-deps` | editing a `globalDependencies` file misses all; another root file misses none; a root `turbo.json` edit that doesn't change the task definitions misses none |
-| `root-shadow` | root internal dependency files are folded by package-relative path like turbo 2.11.17: a shadowed path misses only its task, the winner misses all |
+| `root-shadow` | intended DIFF: turbo folds root internal dependency files by relative path and misses shadowed edits; systo keeps package prefixes and misses all tasks |
 | `outputs-env-options` | negated output `!dist/tmp/**` is not restored; `passThroughEnv` reaches the script but is not hashed; `--force` executes and reports misses; `globalEnv` change misses all |
 | `inputs-options` | `inputs: ["$TURBO_DEFAULT$", "!**/*.md"]`; a `lib#gen` dependency in `dependsOn`; `cache: false` misses every time |
 | `failing-task` | a failed task is not cached; without `--continue` its dependents don't run (and aren't reported); with `--continue` they do |
 | `no-script-gap` | `app → mid → lib` where `mid` has no `bundle` script: changes in `lib` *and in `mid`* still miss `app#bundle` |
 | `npm-workspace` | npm workspaces: packages from `workspaces`, internal `"*"` deps form the `^build` chain; dry, cached second run, edits, restored outputs, `--filter=npm-ui...` |
-| `workspace-protocol` | pnpm `workspace:` specifiers: `*`/`^`/`~` and scoped `@*` aliases form edges; scoped exact versions add none; `npm:` aliases stay external |
+| `workspace-protocol` | intended DIFF: pnpm links scoped exact `workspace:@scope/extra@8.0.1`; systo adds the edge turbo drops, while other `workspace:` forms and `npm:` aliases agree |
 | `jsonc-config` | `turbo.jsonc` with comments and trailing commas builds and caches like `turbo.json` |
 | `root-first-build` | a package `build` depends on `//#build`: turbo accepts `["^build", "//#build"]` and runs the root script before the package script |
 | `npm-lockfile-change` | `package-lock.json` is parsed: moving `npm-site`'s `is-number` misses only `npm-site`; a whitespace edit misses nothing; `globalDependencies` misses all |

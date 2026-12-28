@@ -13,10 +13,10 @@ Like Turborepo's `globalCacheInputs`:
 - the root `package.json` `engines` (other fields such as `description` or
   `scripts` don't change the global hash);
 - the root package's external dependency closure, and the files of the
-  workspace packages the root depends on transitively via `dependencies`,
-  `devDependencies` and `optionalDependencies` (never `peerDependencies`),
-  merged by package-relative path in directory order as Turborepo 2.11.17 does
-  (colliding relative paths shadow earlier packages; parity `root-shadow`);
+  workspace packages the root depends on transitively via all dependency
+  kinds (including peers), each prefixed with its package name. This is
+  stricter than Turborepo 2.11.17, which folds these files by relative path
+  and can miss shadowed edits (`docs/COMPATIBILITY.md`, parity `root-shadow`);
 - yarn/bun: the hash of the whole lockfile; no lockfile: the root
   `package.json`, as Turborepo does.
 

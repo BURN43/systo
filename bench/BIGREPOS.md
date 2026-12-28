@@ -31,9 +31,9 @@ hyperfine runs after 1 warmup.
 | react-router | no task runner (pnpm) | 31 | 31 | 30 | - | - | init ok; tasks=build,test,lint,typecheck,dev,start,//#build,//#test,//#lint,//#typecheck; overrides=0 keep-dependsOn=0/0 |
 | hoppscotch | no task runner (pnpm) | 14 | 14 | 58 | - | - | init ok; tasks=build,test,lint,typecheck,dev,start,//#start; overrides=0 keep-dependsOn=0/0; notes: systo: note: skipping root script `test` (pnpm -r do-test): recursive runner; it would double-run workspace packages systo: note: skipping root script `lint` (pnpm -r do-lint): recursive runner; it would double-run workspace packages systo: note: skipping root script `typecheck` (pnpm -r do-typecheck): recursive runner; it would double-run workspace packages systo: note: skipping root script `dev` (pnpm -r do-dev): recursive runner; it would double-run workspace packages  |
 | supabase | no task runner (pnpm, has turbo.jsonc) | - | - | - | - | - | init refused: systo: already configured: <copy> has a turbo.json, turbo.jsonc or systo.toml; remove it before running `systo init` (turbo.jsonc is now read by the v1 loader) |
-| nuxt | Turborepo | 76 | 76 | 76 | 117 | leaf=@nuxt/kit#build: same (76/76); shared=@nuxt/nitro-compat#build: same (1/1); root-package.json: same (0/0); NEXT_PUBLIC_X=1: same (0/0) | graph equal; generated config not needed; matrix equal |
+| nuxt | Turborepo | 76 | 76 | 76 | 117 | leaf=@nuxt/kit#build: same (76/76); shared=@nuxt/nitro-compat#build: DIFF (1/76); root-package.json: same (0/0); NEXT_PUBLIC_X=1: same (0/0) | graph equal; generated config not needed; systo rebuilds 76 (turbo 1 due to path-collision bug in its global hash; intended) |
 | astro | Turborepo | 619 | 1238 | 457 | 823 | leaf=@astrojs/ts-content-mapper#build: same (2/2); shared=astro#build: same (1238/1238); root-package.json: same (0/0); NEXT_PUBLIC_X=1: same (0/0) | graph equal; generated config not needed |
-| prisma | Turborepo | 137 | 137 | 269 | 412 | leaf=@internal/sqlite-codec-testkit#build: same (1/1); shared=@repo/test-utils#build: same (137/137); root-package.json: same (0/0); NEXT_PUBLIC_X=1: same (3/3) | graph equal after matching turbo workspace: specifiers; matrix equal |
+| prisma | Turborepo | 137 | 137 | 269 | 412 | leaf=@internal/sqlite-codec-testkit#build: same (1/1); shared=@repo/test-utils#build: same (137/137); root-package.json: same (0/0); NEXT_PUBLIC_X=1: same (3/3) | graph has 3 extra correct edges vs turbo (intended: pnpm links workspace:@repo/prisma-bin@8.0.1); matrix equal |
 | n8n | Turborepo | 123 | 125 | 1273 | 1196 | leaf=@n8n/backend-docs-site#build: same (1/1); shared=@n8n/utils#build: same (86/86); root-package.json: same (0/0); NEXT_PUBLIC_X=1: same (0/0) | graph equal; generated config not needed |
 
 Matrix: changed task set after editing one leaf package source file, one shared package
@@ -126,4 +126,8 @@ carries `turbo.jsonc`, so the generated config is not the repo's real task graph
 
 ## Status after bigfix
 
-All four findings are fixed on branch `bigfix`: nuxt global-hash folding and prisma graph now match turbo (matrix equal), `turbo.jsonc` is read and refused by `init`, and `init` on vuejs/core orders package builds after `//#build` (the old real-build failure was not re-run; `init --print` verified) while vite refuses with a path + `!**/__tests__/**` fix line.
+On branch `bigfix` the intended differences are:
+
+- nuxt: systo rebuilds 76 tasks on `packages/nitro-compat/src/diagnostics.ts` edits where turbo rebuilds 1 (turbo folds root internal dependency files without package prefixes, so shadowed paths are invisible; intended, no wrong cache hit).
+- prisma: systo has 3 extra correct graph edges (`cli-fixture-app`, `cli-integration-test-app`, `prisma7-adoption` -> `@repo/prisma-bin#build`) for pnpm `workspace:@repo/prisma-bin@8.0.1`, which turbo 2.11.17 drops (intended); matrix equal.
+- `turbo.jsonc` is read and refused by `init`; vuejs/core gets `//#build` ordering; vite refuses with a path + `!**/__tests__/**` fix line.
