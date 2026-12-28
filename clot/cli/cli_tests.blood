@@ -39,3 +39,11 @@ test "unsupported and unknown flags are refused by name" {
     assert parse_error(["run"]).contains("task")
     assert parse_error(["build", "--dry=text"]).contains("--dry=text")
 }
+
+test "-v, -vv and --verbosity set the verbosity" {
+    assert run_opts(["build"])?.verbosity == 0
+    assert run_opts(["build", "-v"])?.verbosity == 1
+    assert run_opts(["build", "-vv"])?.verbosity == 2
+    assert run_opts(["build", "--verbosity=3"])?.verbosity == 3
+    assert parse_error(["build", "--verbosity=x"]).contains("--verbosity")
+}

@@ -7,10 +7,10 @@ folder; each has its tests next to it in `*_tests.blood`.
 |---|---|---|
 | `clot` | `main.blood`, `error.blood`, `version.blood` | entry point, `clot.Error` (user-facing message), version |
 | `clot.cli` | `cli/` | argument parsing: `run`, the `clot <task>` shorthand, flags; refuses unsupported Turborepo flags by name |
-| `clot.run` | `run/` | one run end to end: find the root, load workspace and turbo.json, build the graph, execute or `--dry=json`, write the summary |
+| `clot.run` | `run/` | one run end to end: find the root, load workspace, root and package turbo.json files, build the graph, execute or `--dry=json`, write the summary |
 | `clot.workspace` | `workspace/` | root discovery, package manager, workspace globs (`pnpm-workspace.yaml`, `workspaces`), manifests, internal dependencies (Turborepo's rules, npm ranges) |
 | `clot.jsonc` | `jsonc/` | JSONC to strict JSON with byte offsets kept, `line:column` for errors |
-| `clot.config` | `config/` | `turbo.json` types and parsing (rejects the 1.x `pipeline` key) |
+| `clot.config` | `config/` | `turbo.json` types and parsing (rejects the 1.x `pipeline` key); key policy (harmless keys ignored with a `-v` note, unimplemented ones are errors naming the key); package `turbo.json` `extends` merged like Turborepo 2.11 (`extends.blood`); the cache directory (`cache_dir`) |
 | `clot.graph` | `graph/` | task graph from `dependsOn` (`^task`, `task`, `pkg#task`), cycle detection, topological order |
 | `clot.exec` | `exec/` | the executor seam `exec.run(graph, options)` (sequential today) and the process runner with prefixed output |
 | `clot.summary` | `summary/` | run summary / dry-run JSON (`.clot/runs/<id>.json`) |

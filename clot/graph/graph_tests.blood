@@ -101,3 +101,36 @@ test "root tasks run only when declared as //#task" {
     let g2 = build(w, turbo("{ \"tasks\": { \"lint\": {} } }")?, ["lint"])?
     assert ids(g2) == ["a#lint"]
 }
+
+test "a package turbo.json with extends false leaves the task out of that package" {
+    let w = ws([pkg("web", ["build"], ["ui"]), pkg("ui", ["build"], [])])
+    let root = turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] } } }")?
+    let web = clot.config.parse_package("{ \"extends\": [\"//\"], \"tasks\": { \"build\": { \"extends\": false } } }", "packages/web/turbo.json")?.turbo
+    let t = clot.config.resolve(root, [clot.config.PackageConfig { name: "web", path: "packages/web/turbo.json", turbo: web }])?
+    let g = build(w, t, ["build"])?
+    assert ids(g) == ["ui#build"]
+    assert graph_error(w, t, ["web#build"]).contains("web#build")
+}
+
+test "a task only a package turbo.json defines runs in that package" {
+    let w = ws([pkg("web", ["build", "deploy"], []), pkg("ui", ["build", "deploy"], [])])
+    let root = turbo("{ \"tasks\": { \"build\": {} } }")?
+    let web = clot.config.parse_package("{ \"extends\": [\"//\"], \"tasks\": { \"deploy\": { \"dependsOn\": [\"build\"] } } }", "packages/web/turbo.json")?.turbo
+    let t = clot.config.resolve(root, [clot.config.PackageConfig { name: "web", path: "packages/web/turbo.json", turbo: web }])?
+    let g = build(w, t, ["deploy"])?
+    assert ids(g) == ["web#build", "web#deploy"]
+}
+
+test "a root task excluded with extends false is not found" {
+    let w = ws([pkg("web", ["build"], [])])
+    let t = turbo("{ \"tasks\": { \"build\": { \"extends\": false } } }")?
+    assert graph_error(w, t, ["build"]).contains("could not find task `build`")
+}
+
+test "a root task can be run and depended on as //#task" {
+    let w = ws([pkg("a", ["build"], [])])
+    let t = turbo("{ \"tasks\": { \"//#gen\": {}, \"build\": { \"dependsOn\": [\"//#gen\"] } } }")?
+    assert ids(build(w, t, ["//#gen"])?) == ["//#gen"]
+    let g = build(w, t, ["build"])?
+    assert deps_of(g, "a#build") == ["//#gen"]
+}
