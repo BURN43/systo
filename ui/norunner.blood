@@ -2,7 +2,9 @@
 /// command choice, measurement wording and failure text. Pure functions only.
 namespace checkui
 
-pub const NO_RUNNER_NOTICE: str = "No task runner found. systo can set one up for this repo."
+pub const NO_RUNNER_NOTICE: str = "systo will set up this repo’s task graph."
+pub const NO_RUNNER_LABEL: str = "READY TO MEASURE"
+pub const NO_RUNNER_SUB: str = "Measures today’s build, then systo’s first run and its cached run. Nothing is saved into the repo unless you save the config."
 
 pub fn pick_pm(package_manager: str, has_pnpm: bool, has_yarn: bool, has_bun: bool) -> str {
     if has_pnpm { return "pnpm" }
@@ -94,6 +96,77 @@ pub fn no_runner_tasks(pkg_text: str) -> Vec<str> {
     if has_build { out.push("build") }
     for s in scripts {
         if !has_build || s != "build" { out.push(s.clone()) }
+    }
+    out
+}
+
+/// dev/start/watch/infra/db/clean/format scripts and anything with ":" are hidden by default.
+pub fn task_skipped(name: str) -> bool {
+    let u = std.text.upper(name)
+    if u.contains(":") { return true }
+    for bad in ["DEV", "START", "WATCH", "INFRA", "DB", "CLEAN", "FORMAT"] {
+        if u == bad || u.starts_with("${bad}-") { return true }
+    }
+    false
+}
+
+fn contains_task(tasks: Vec<str>, name: str) -> bool {
+    for t in tasks {
+        if std.text.upper(t) == std.text.upper(name) { return true }
+    }
+    false
+}
+
+/// Curated no-runner tabs: common workspace tasks in a fixed order, max 5.
+pub fn visible_no_runner_tasks(tasks: Vec<str>) -> Vec<str> {
+    let out = Vec.new<str>()
+    for want in ["build", "test", "lint", "typecheck", "check-types"] {
+        if contains_task(tasks, want) && out.len() < 5u64 {
+            // Preserve the original spelling from the repo.
+            for t in tasks {
+                if std.text.upper(t) == std.text.upper(want) {
+                    let dup = false
+                    for seen in out { if std.text.upper(seen) == std.text.upper(want) { dup = true } }
+                    if !dup { out.push(t.clone()) }
+                    break
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        for t in tasks {
+            if !task_skipped(t) { out.push(t.clone()); break }
+        }
+    }
+    out
+}
+
+pub fn default_no_runner_task(tasks: Vec<str>) -> str {
+    let vis = visible_no_runner_tasks(tasks.clone())
+    if vis.len() > 0u64 { return vis[0].clone() }
+    if tasks.len() > 0u64 { return tasks[0].clone() }
+    "build"
+}
+
+/// Turbo tabs: first `max` tasks, keeping the selected task visible.
+pub fn visible_turbo_tasks(tasks: Vec<str>, current: str, max: u64) -> Vec<str> {
+    let out = Vec.new<str>()
+    let cap = if max == 0u64 { 1u64 } else { max }
+    for i in 0..tasks.len() {
+        if out.len() >= cap { break }
+        out.push(tasks[i].clone())
+    }
+    if out.len() == cap && !current.is_empty() {
+        let found = false
+        for t in out { if t == current { found = true } }
+        if !found {
+            for t in tasks {
+                if t == current {
+                    out[cap - 1u64] = current.clone()
+                    break
+                }
+            }
+        }
     }
     out
 }
@@ -194,4 +267,24 @@ pub fn measure_temp_config_label(task: str) -> str {
 
 pub fn measure_consent_note() -> str {
     "Build outputs (dist, .next, …) are written in the repo like any normal build; systo’s cache and config live in a temp folder; nothing else is changed."
+}
+
+/// Up to `max_lines` trailing non-empty lines of `text` (the meaningful failure reason).
+pub fn reason_lines(text: str, max_lines: u64) -> Vec<str> {
+    let out = Vec.new<str>()
+    let meaningful = Vec.new<str>()
+    for line in text.lines() {
+        let t = line.trim()
+        if !t.is_empty() { meaningful.push(t.clone()) }
+    }
+    let n = meaningful.len()
+    let start = if n > max_lines { n - max_lines } else { 0u64 }
+    for i in start..n { out.push(meaningful[i].clone()) }
+    out
+}
+
+/// Last meaningful stderr lines (fallback stdout), max 3, for the failure screen.
+pub fn failure_reason_lines(r: ToolRun) -> Vec<str> {
+    if !r.err.trim().is_empty() { return reason_lines(r.err.clone(), 3u64) }
+    reason_lines(r.out.clone(), 3u64)
 }

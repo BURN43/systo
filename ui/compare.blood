@@ -109,6 +109,12 @@ pub struct CompareState {
     pub measure_result: Option<MeasureView>
     pub measure_failed: bool
     pub save_confirm: bool
+    pub more_tasks_open: bool
+    /// Resolved child-process environment (login-shell PATH + common dirs).
+    pub child_env: Vec<str>
+    pub pm_found: bool
+    pub pm_install_cmd: str
+    pub path_resolving: bool
 }
 
 pub fn initial_compare() -> CompareState {
@@ -179,6 +185,11 @@ pub fn initial_compare() -> CompareState {
         measure_result: .None,
         measure_failed: false,
         save_confirm: false,
+        more_tasks_open: false,
+        child_env: Vec.new<str>(),
+        pm_found: true,
+        pm_install_cmd: "",
+        path_resolving: false,
     }
 }
 
@@ -289,9 +300,21 @@ fn refresh_baseline(mut c: CompareState) needs { std.sys.Fs } {
     c.baseline_cmd = b.cmd
 }
 
+pub fn pm_missing_notice(pm: str) -> str {
+    "${pm} wasn't found. Install it or open ${APP_NAME} Compare from a terminal."
+}
+
+fn pm_available(pm: str, env: Vec<str>) -> bool needs { std.sys.Fs } {
+    if pm.is_empty() { return true }
+    let pathv = env_path_value(env.clone())
+    if pathv.is_empty() { return true }
+    binary_on_path(pm, pathv)
+}
+
 fn measure_precheck(c: CompareState) -> str {
     if c.repo.is_empty() { return "Choose a repository first." }
     if !c.no_runner { return "" }
+    if !c.pm_found { return pm_missing_notice(c.package_manager.clone()) }
     if !c.has_node_modules { return "Install dependencies first: ${c.install_cmd}" }
     if c.systo_bin.is_empty() { return "${APP_NAME}’s engine binary was not found." }
     if c.task.trim().is_empty() { return "Pick a task first." }
@@ -303,7 +326,8 @@ pub fn measure_consent_valid(c: CompareState) -> bool {
 }
 
 /// First press of Measure: opens the warning panel; never runs anything.
-pub fn request_measure(mut c: CompareState) -> bool {
+pub fn request_measure(mut c: CompareState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    sync_child_env(mut c)
     let err = measure_precheck(c)
     if !err.is_empty() {
         c.measure_consent_repo = ""
@@ -342,7 +366,8 @@ fn write_config_opt(path: str, text: str) -> bool needs { std.sys.Fs } {
 }
 
 /// Starts the three-run measurement only after explicit consent for this repo and task.
-fn start_measure(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn start_measure(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    sync_child_env(mut s.compare)
     if !take_measure_consent(mut s.compare) {
         s.compare.note = "Measuring needs confirmation: press Measure, then Run anyway."
         return false
@@ -368,7 +393,7 @@ fn start_measure(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.s
     s.compare.note = ""
     reset_stop(s)
     let work_dir = fresh_dir("systo-measure")
-    let sent = send_compare_job(s, CompareJob { kind: .Measure {
+    let sent = send_compare_job(s, CompareJob { env: Vec.new<str>(), kind: .Measure {
         repo: s.compare.repo.clone(), task, baseline_program: s.compare.baseline_program.clone(),
         baseline_args: s.compare.baseline_args.clone(), systo_bin: s.compare.systo_bin.clone(), work_dir,
     } })
@@ -413,10 +438,33 @@ fn save_config_confirm(mut c: CompareState) needs { std.sys.Fs } {
     }
 }
 
+/// Picks up the background-resolved login PATH if it has arrived.
+pub fn sync_child_env(mut c: CompareState) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let resolved = read_opt_text(path_cache_file()) ?? ""
+    if resolved.is_empty() { return }
+    let current_path = env_path_value(c.child_env.clone())
+    if resolved == current_path { return }
+    c.child_env = env_with_path(resolved)
+    if c.no_runner {
+        c.pm_found = pm_available(c.package_manager.clone(), c.child_env.clone())
+    }
+    if !c.root.is_empty() {
+        let pick = find_turbo(c.root.clone(), c.child_env.clone())
+        c.turbo_sys_bin = pick.path.clone()
+        c.turbo_sys_hint = pick.hint.clone()
+        refresh_turbo(mut c)
+        if !c.turbo_bin.is_empty() && c.turbo_version.is_empty() {
+            c.turbo_version = turbo_version_of(c.turbo_sys_bin.clone(), c.child_env.clone())
+        }
+    }
+}
+
 /// Opens whatever is in the path field as a local repo and remembers it.
-pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
+pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    sync_child_env(mut s.compare)
     reset_consent(mut s.compare)
     reset_measure(mut s.compare)
+    s.compare.more_tasks_open = false
     s.compare.turbo_consent_repo = ""
     s.compare.turbo_repo_bin = ""
     refresh_turbo(mut s.compare)
@@ -452,13 +500,15 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
     s.compare.repo_packages = info.packages
     s.compare.tasks = info.tasks
     s.compare.no_runner = info.no_runner
-    s.compare.package_manager = info.pm
+    s.compare.package_manager = info.pm.clone()
     s.compare.baseline_program = info.baseline_program
     s.compare.baseline_args = info.baseline_args
     s.compare.baseline_cmd = info.baseline_cmd
     s.compare.install_cmd = info.install_cmd
     s.compare.has_node_modules = info.has_node_modules
-    s.compare.task = default_task(s.compare.tasks)
+    s.compare.pm_install_cmd = if info.no_runner { "npm i -g ${info.pm}" } else { "" }
+    s.compare.pm_found = if info.no_runner { pm_available(info.pm.clone(), s.compare.child_env.clone()) } else { true }
+    s.compare.task = if info.no_runner { default_no_runner_task(s.compare.tasks.clone()) } else { default_task(s.compare.tasks.clone()) }
     s.compare.repo_error = ""
     s.compare.turbo_repo_bin = repo_turbo_bin(p)
     refresh_turbo(mut s.compare)
@@ -471,7 +521,7 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
 }
 
 /// Reopens the last repo only when it still exists; a stale remembered path is ignored.
-pub fn restore_last_path(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
+pub fn restore_last_path(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     if read_opt_text(last_path_file()) is .Some(prev) {
         if !prev.is_empty() && path_exists(prev) {
             s.compare.path = prev.clone()
@@ -504,10 +554,12 @@ fn reset_stop(s: AppState) {
 }
 
 fn send_compare_job(s: AppState, job: CompareJob) -> bool {
-    std.hot.with_box_mut<std.sync.Sink<CompareJob>, bool>(s.cjobs_box, |mut sink| sink.send(job.clone()).is_ok())
+    let with_env = CompareJob { kind: job.kind.clone(), env: s.compare.child_env.clone() }
+    std.hot.with_box_mut<std.sync.Sink<CompareJob>, bool>(s.cjobs_box, |mut sink| sink.send(with_env.clone()).is_ok())
 }
 
-fn start_clone(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn start_clone(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    sync_child_env(mut s.compare)
     reset_consent(mut s.compare)
     let url = s.compare.path.trim().clone()
     if url.is_empty() || !looks_like_url(url) {
@@ -523,7 +575,7 @@ fn start_clone(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys
     s.compare.phase = ""
     s.compare.note = ""
     reset_stop(s)
-    let sent = send_compare_job(s, CompareJob { kind: .Clone { url, dest, env: clone_env() } })
+    let sent = send_compare_job(s, CompareJob { env: Vec.new<str>(), kind: .Clone { url, dest, env: git_clone_env(s.compare.child_env.clone()) } })
     if !sent {
         s.compare.busy = ""
         s.compare.pending_compare = false
@@ -535,7 +587,8 @@ fn start_clone(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys
 
 /// The primary action from the empty state: open a local folder or clone a URL, then dry-run compare.
 /// Never runs repository scripts.
-fn start_compare(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn start_compare(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    sync_child_env(mut s.compare)
     reset_consent(mut s.compare)
     if !s.compare.busy.is_empty() {
         s.compare.note = "A comparison is already running. Stop it first."
@@ -553,7 +606,8 @@ fn start_compare(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.s
     start_dry(mut s)
 }
 
-fn start_dry(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn start_dry(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    sync_child_env(mut s.compare)
     if s.compare.repo.is_empty() {
         s.compare.note = "Choose a folder first."
         return false
@@ -581,7 +635,7 @@ fn start_dry(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.C
     reset_stop(s)
     let t_cache = fresh_dir("turbo-cache")
     let c_cache = fresh_dir("systo-cache")
-    let sent = send_compare_job(s, CompareJob { kind: .Dry { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), systo_bin: s.compare.systo_bin.clone(), t_cache, c_cache } })
+    let sent = send_compare_job(s, CompareJob { env: Vec.new<str>(), kind: .Dry { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), systo_bin: s.compare.systo_bin.clone(), t_cache, c_cache } })
     if !sent {
         s.compare.busy = ""
         s.compare.note = "The background worker is not available."
@@ -591,7 +645,8 @@ fn start_dry(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.C
 }
 
 /// Launches turbo then systo for real. Refuses unless the user confirmed this repo and task.
-fn start_real(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn start_real(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    sync_child_env(mut s.compare)
     if !take_consent(mut s.compare) {
         s.compare.note = "A real run needs confirmation: press Run for real…, then Run anyway."
         return false
@@ -612,7 +667,7 @@ fn start_real(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.
     reset_stop(s)
     let t_cache = fresh_dir("turbo-cache")
     let c_cache = fresh_dir("systo-cache")
-    let sent = send_compare_job(s, CompareJob { kind: .Real { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), systo_bin: s.compare.systo_bin.clone(), t_cache, c_cache } })
+    let sent = send_compare_job(s, CompareJob { env: Vec.new<str>(), kind: .Real { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), systo_bin: s.compare.systo_bin.clone(), t_cache, c_cache } })
     if !sent {
         s.compare.busy = ""
         s.compare.real_started = false
@@ -623,7 +678,7 @@ fn start_real(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.
 }
 
 /// Opts in to the open repo's own turbo (explicit consent) and continues the comparison.
-fn grant_repo_turbo(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn grant_repo_turbo(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if s.compare.repo.is_empty() || s.compare.turbo_repo_bin.is_empty() {
         s.compare.note = "This repository has no own turbo binary to use."
         return
@@ -645,6 +700,7 @@ fn pick_task(mut s: AppState, text: str) needs { std.sys.Fs } {
     reset_consent(mut s.compare)
     reset_measure(mut s.compare)
     s.compare.task = next
+    s.compare.more_tasks_open = false
     refresh_baseline(mut s.compare)
     clear_results(mut s.compare)
     s.compare.details_open = false
@@ -653,11 +709,12 @@ fn pick_task(mut s: AppState, text: str) needs { std.sys.Fs } {
 
 /// Rechecks the turbo binary and its version without restarting the app.
 fn recheck_turbo(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let pick = find_turbo(s.compare.root)
+    sync_child_env(mut s.compare)
+    let pick = find_turbo(s.compare.root.clone(), s.compare.child_env.clone())
     s.compare.turbo_sys_bin = pick.path.clone()
     s.compare.turbo_sys_hint = pick.hint.clone()
     refresh_turbo(mut s.compare)
-    s.compare.turbo_version = if s.compare.turbo_bin.is_empty() { "" } else { turbo_version_of(s.compare.turbo_sys_bin) }
+    s.compare.turbo_version = if s.compare.turbo_bin.is_empty() { "" } else { turbo_version_of(s.compare.turbo_sys_bin.clone(), s.compare.child_env.clone()) }
 }
 
 /// Applies compare messages; returns true when the message belonged to the compare screen.
@@ -862,6 +919,25 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
         .SaveConfigRequest => { save_config_request(mut s.compare) },
         .SaveConfigConfirm => { save_config_confirm(mut s.compare) },
         .SaveConfigCancel => { s.compare.save_confirm = false; s.compare.note = "" },
+        .ToggleMoreTasks => { s.compare.more_tasks_open = !s.compare.more_tasks_open },
+        .PathResolved { path } => {
+            if !path.is_empty() {
+                s.compare.child_env = env_with_path(path)
+                if s.compare.no_runner {
+                    s.compare.pm_found = pm_available(s.compare.package_manager.clone(), s.compare.child_env.clone())
+                }
+                if !s.compare.root.is_empty() {
+                    let pick = find_turbo(s.compare.root.clone(), s.compare.child_env.clone())
+                    s.compare.turbo_sys_bin = pick.path.clone()
+                    s.compare.turbo_sys_hint = pick.hint.clone()
+                    refresh_turbo(mut s.compare)
+                    if !s.compare.turbo_bin.is_empty() && s.compare.turbo_version.is_empty() {
+                        s.compare.turbo_version = turbo_version_of(s.compare.turbo_sys_bin.clone(), s.compare.child_env.clone())
+                    }
+                }
+            }
+            s.compare.path_resolving = false
+        },
         .Poll => {},
         _ => { return false },
     }
@@ -1148,18 +1224,40 @@ fn draw_task_picker(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme, enabled: 
         })
         return
     }
-    let rows = task_rows(c.tasks, 760.0)
+    let visible: Vec<str> = if c.no_runner {
+        visible_no_runner_tasks(c.tasks.clone())
+    } else {
+        visible_turbo_tasks(c.tasks.clone(), c.task.clone(), 6u64)
+    }
+    let vis_idx = Vec.new<u64>()
+    for vname in visible {
+        for j in 0..c.tasks.len() {
+            if c.tasks[j] == vname {
+                let dup = false
+                for seen in vis_idx { if seen == j { dup = true } }
+                if !dup { vis_idx.push(j); break }
+            }
+        }
+    }
+    let hidden_idx = Vec.new<u64>()
+    for j in 0..c.tasks.len() {
+        let shown = false
+        for seen in vis_idx { if seen == j { shown = true } }
+        if !shown { hidden_idx.push(j) }
+    }
+    let rows = task_rows(visible, 760.0)
     let tab_font = f_track(f_medium(fs, 12.5), 12.5)
     let hover_gray = ui.Color.from_rgb(0xc4c4c4u32, 1.0)
     let rule_on = v.style(ui.Style { bg: .Some(accent_base()) })
     let rule_off = v.style(ui.Style { bg: .Some(t.bg) })
+    let more_font = f_track(f_medium(fs, 12.5), 12.5)
     v.col("task-picker", ui.Box { w: .Fill, gap: S8 }, |mut v| {
         v.text("task-label", "TASK", label_st)
         for r in 0..rows.len() {
             v.row("task-row-${r}", ui.Box { w: .Fill, gap: 18.0, align: .End }, |mut v| {
                 let indices = rows[r]
                 for k in 0..indices.len() {
-                    let idx = indices[k]
+                    let idx = vis_idx[indices[k]]
                     let name = std.text.upper(c.tasks[idx].clone())
                     let active = c.tasks[idx] == c.task
                     let fg = if active { text_primary() } else { text_tertiary() }
@@ -1192,6 +1290,34 @@ fn draw_task_picker(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme, enabled: 
                     })
                 }
             })
+        }
+        if enabled && !hidden_idx.is_empty() {
+            v.row("task-more-row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, |mut v| {
+                blood_button(mut v, fs, "task-more", if c.more_tasks_open { "Less ▴" } else { "More ▾" }, BtnKind.Link, false, Msg.ToggleMoreTasks, reduce, false)
+            })
+            if c.more_tasks_open {
+                let more_st = v.style(ui.Style {
+                    bg: .Some(ground()), border: .Some(border_subtle()), border_w: 1.0,
+                    radius: 2.0, pad: ui.Insets.all(8.0),
+                })
+                v.scroll("task-more-scroll", ui.Box { w: .Fill, h: .Fixed(104.0), gap: 2.0, style: more_st }, |mut v| {
+                    for idx in hidden_idx {
+                        let name = std.text.upper(c.tasks[idx].clone())
+                        let active = c.tasks[idx] == c.task
+                        let mst = v.style(ui.Style {
+                            bg: .Some(ground()), hover_bg: .Some(ground()), pressed_bg: .Some(ground()),
+                            border_w: 0.0, radius: 0.0,
+                            pad: ui.Insets.xy(2.0, 3.0),
+                            color: .Some(if active { text_primary() } else { text_secondary() }),
+                            hover_color: .Some(text_primary()),
+                            font: more_font,
+                            animate: !reduce,
+                            transition: tween(reduce, .Curve(motion.Spring { duration: 0.18, bounce: 0.0 })),
+                        })
+                        v.button_styled("task-more-item-${idx}", name, mst, Msg.TaskPick { task: c.tasks[idx].clone() })
+                    }
+                })
+            }
         }
     })
 }
@@ -1662,21 +1788,33 @@ fn draw_no_runner(mut v: ui.View<Msg>, c: CompareState, t: ui.Theme) {
     let body_st = v.style(ui.Style { font: f_line(f_regular(fs, 14.0), 14.0), color: .Some(t.muted) })
     let cmd_st = v.style(ui.Style { font: f_regular(fs, 14.5), color: .Some(t.text) })
     let rule_st = v.style(ui.Style { bg: .Some(border_subtle()) })
-    let can_measure = c.has_node_modules && !c.systo_bin.is_empty()
+    let can_measure = c.has_node_modules && c.pm_found && !c.systo_bin.is_empty()
     let consent_open = c.measure_consent_open && measure_consent_valid(c)
     v.col("norunner", ui.Box { w: .Fill, gap: 8.0 }, |mut v| {
         if !consent_open {
-            v.text("norunner-eyebrow", "NO TASK RUNNER", eyebrow_st)
+            v.text("norunner-eyebrow", NO_RUNNER_LABEL, eyebrow_st)
         }
         v.text("norunner-title", NO_RUNNER_NOTICE, title_st)
         if !consent_open {
-            v.text("norunner-desc", "Measure today’s build, then systo’s first run and cached run. Nothing is saved into the repo unless you save the config.", body_st)
+            v.text("norunner-desc", NO_RUNNER_SUB, body_st)
         }
         v.rect("norunner-rule-0", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
         v.row("baseline-row", ui.Box { w: .Fill, align: .Center, gap: 16.0, pad: ui.Insets.xy(0.0, 4.0) }, |mut v| {
             v.text("baseline-label", "TODAY’S BUILD", eyebrow_st)
             v.text("baseline-cmd", c.baseline_cmd, cmd_st)
         })
+        if !c.pm_found && !consent_open {
+            v.rect("norunner-rule-pm", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+            v.col("pm-missing-notice", ui.Box { w: .Fill, gap: 6.0 }, |mut v| {
+                v.text("pm-eyebrow", "PACKAGE MANAGER", v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(error()) }))
+                v.row("pm-line", ui.Box { w: .Fill, align: .Center, gap: 16.0 }, |mut v| {
+                    v.text("pm-text", pm_missing_notice(c.package_manager.clone()), cmd_st)
+                    v.space()
+                    blood_copy_button(mut v, fs, "copy-pm-install", if c.copied == "pminstall" { "COPIED" } else { "COPY" }, Msg.CopyPmInstall, reduce)
+                })
+                v.text("pm-cmd", "Install: ${c.pm_install_cmd}", body_st)
+            })
+        }
         if !c.has_node_modules {
             v.rect("norunner-rule-deps", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
             v.col("deps-notice", ui.Box { w: .Fill, gap: 6.0 }, |mut v| {
@@ -1907,9 +2045,19 @@ fn draw_measure_failed(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: 
     let eyebrow_st = v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(error()) })
     let title_st = v.style(ui.Style { font: f_line(f_head(fs, 24.0), 24.0), color: .Some(t.text) })
     let hint_st = v.style(ui.Style { font: f_line(f_regular(fs, 14.5), 14.5), color: .Some(t.muted) })
+    let reason_st = v.style(ui.Style { font: f_regular(fs, 12.5), color: .Some(t.text) })
+    let failed_run = if m.failed_stage == "baseline" { m.baseline } else if !m.cold.out.is_empty() || !m.cold.err.is_empty() { m.cold } else if !m.warm.out.is_empty() || !m.warm.err.is_empty() { m.warm } else { m.baseline }
+    let reasons = failure_reason_lines(failed_run)
     v.col("measure-failed", ui.Box { w: .Fill, gap: 16.0 }, |mut v| {
         v.text("measure-failed-eyebrow", "MEASURE FAILED", eyebrow_st)
         v.text("measure-failed-title", measure_failed_title(m.failed_stage), title_st)
+        if reasons.len() > 0u64 {
+            v.col("measure-failed-reason", ui.Box { w: .Fill, gap: 2.0 }, |mut v| {
+                for i in 0..reasons.len() {
+                    v.text("reason-line-${i}", reasons[i], reason_st)
+                }
+            })
+        }
         v.text("measure-failed-hint", measure_failed_hint(m.failed_stage), hint_st)
         v.row("measure-failed-actions", ui.Box { w: .Fill, gap: 12.0, align: .Center }, |mut v| {
             blood_button(mut v, fs, "measure-again", "Measure again", BtnKind.Primary, false, Msg.MeasureAgain, reduce, c.press_primary)
@@ -2051,7 +2199,7 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
                             })
                         }
                     } else if !s.repo.is_empty() && s.no_runner && s.busy.is_empty() {
-                        v.col("stage-norunner", ui.Box { w: .Fill, h: .Fill, gap: S8, style: st }, |mut v| {
+                        v.scroll("stage-norunner", ui.Box { w: .Fill, h: .Fill, gap: S8, style: st }, |mut v| {
                             draw_repo_header(s, mut v, t)
                             v.rect("repo-rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
                             draw_task_picker(s, mut v, t, true)
@@ -2066,7 +2214,7 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
                                     draw_details(s, d, mut v, t)
                                 })
                             } else {
-                                v.col("stage-result", ui.Box { w: .Fill, h: .Fill, gap: S16, style: st }, |mut v| {
+                                v.scroll("stage-result", ui.Box { w: .Fill, h: .Fill, gap: S16, style: st }, |mut v| {
                                     draw_repo_header(s, mut v, t)
                                     v.rect("repo-rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
                                     draw_task_picker(s, mut v, t, true)
@@ -2083,7 +2231,7 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
                             })
                         }
                     } else if !s.repo.is_empty() {
-                        v.col("stage-repo", ui.Box { w: .Fill, h: .Fill, gap: S16, style: st }, |mut v| {
+                        v.scroll("stage-repo", ui.Box { w: .Fill, h: .Fill, gap: S16, style: st }, |mut v| {
                             draw_repo_header(s, mut v, t)
                             v.rect("repo-rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
                             draw_task_picker(s, mut v, t, true)

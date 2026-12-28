@@ -1,0 +1,151 @@
+/// Login-shell PATH discovery (like VS Code) so a Finder-launched app finds pnpm/node.
+namespace checkui
+
+pub const PATH_START: str = "__SYSTO_PATH__"
+pub const PATH_END: str = "__END__"
+
+/// Extracts the PATH between markers from noisy login-shell output; "" when absent.
+pub fn parse_shell_path(output: str) -> str {
+    let from = try { output.find(PATH_START)? + PATH_START.len() } catch {
+        std.NotFound { .. } => return "",
+    }
+    if from > output.len() { return "" }
+    let rest = output[from..output.len()].clone()
+    let to = try { rest.find(PATH_END)? } catch {
+        std.NotFound { .. } => return "",
+    }
+    rest[0..to].trim().clone()
+}
+
+/// Splits `parts` on ":", trims entries, drops empties and keeps first occurrence order.
+pub fn merge_paths(parts: Vec<str>) -> str {
+    let out = Vec.new<str>()
+    for part in parts {
+        for seg in part.split(":") {
+            let p = seg.trim()
+            if p.len() > 1u64 && p.ends_with("/") { p = p[0..p.len() - 1u64].clone() }
+            if !p.is_empty() && !out.contains(p) { out.push(p.clone()) }
+        }
+    }
+    std.text.join(out, ":")
+}
+
+fn dir_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+fn newest_nvm_bin(home: str) -> str needs { std.sys.Fs } {
+    let root = std.path.join(std.path.join(std.path.join(home, ".nvm"), "versions"), "node")
+    let best = ""
+    let listed: Option<Vec<std.sys.DirEntry>> = try { .Some(std.sys.Fs.list(root)?) } catch { std.sys.IoError { .. } => .None }
+    if listed is .Some(entries) {
+        for e in entries {
+            if best.is_empty() || e.name > best {
+                let bin = std.path.join(std.path.join(root, e.name.clone()), "bin")
+                if dir_exists(bin) { best = e.name.clone() }
+            }
+        }
+    }
+    if best.is_empty() { return "" }
+    std.path.join(std.path.join(root, best), "bin")
+}
+
+/// Common install dirs that exist on this machine, in priority order (nvm newest last).
+pub fn common_dirs(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let out = Vec.new<str>()
+    for d in ["/opt/homebrew/bin", "/usr/local/bin"] {
+        if dir_exists(d) { out.push(d.clone()) }
+    }
+    if !home.is_empty() {
+        for rel in [".local/bin", ".bun/bin", ".volta/bin", "Library/pnpm", ".npm-global/bin", ".cargo/bin"] {
+            let p = std.path.join(home, rel)
+            if dir_exists(p) { out.push(p) }
+        }
+        let nvm = newest_nvm_bin(home)
+        if !nvm.is_empty() { out.push(nvm) }
+    }
+    out
+}
+
+/// Merged fallback PATH without running any shell: current PATH + existing common dirs.
+pub fn fallback_path(home: str, current_path: str) -> str needs { std.sys.Fs } {
+    let parts = Vec.new<str>()
+    parts.push(current_path.clone())
+    for d in common_dirs(home) { parts.push(d.clone()) }
+    merge_paths(parts)
+}
+
+/// Runs the user's login shell once (3 s timeout) and returns the PATH between markers.
+pub fn resolve_login_shell_path(shell_env: str) -> str needs { std.sys.Process } {
+    let probe = "printf \"${PATH_START}%s${PATH_END}\" \"$$PATH\""
+    let candidates = Vec.new<str>()
+    if !shell_env.is_empty() { candidates.push(shell_env.clone()) }
+    candidates.push("/bin/zsh")
+    candidates.push("/bin/sh")
+    for sh in candidates {
+        let cmd = std.sys.command(sh.clone())
+        std.sys.arg(mut cmd, "-l")
+        if !sh.ends_with("/sh") { std.sys.arg(mut cmd, "-i") }
+        std.sys.arg(mut cmd, "-c")
+        std.sys.arg(mut cmd, probe)
+        std.sys.timeout(mut cmd, 3_000_000_000u64)
+        let r: Option<std.sys.Output> = try { .Some(std.sys.Process.run(cmd)?) } catch {
+            std.sys.IoError { .. } => .None,
+            std.sys.Nonzero { .. } => .None,
+        }
+        if r is .Some(o) {
+            let p = parse_shell_path(o.stdout)
+            if !p.is_empty() { return p }
+        }
+    }
+    ""
+}
+
+/// Shell PATH + fallback PATH, merged and deduped.
+pub fn merge_with_shell(shell_path: str, fallback: str) -> str {
+    if shell_path.is_empty() { return merge_paths([fallback.clone()]) }
+    merge_paths([shell_path.clone(), fallback.clone()])
+}
+
+/// Builds a complete environment vector with PATH replaced by `path`.
+pub fn env_with_path(path: str) -> Vec<str> needs { std.sys.Env } {
+    let out = Vec.new<str>()
+    let had = false
+    for kv in std.sys.Env.vars() {
+        if kv.0 == "PATH" {
+            out.push("PATH=${path}")
+            had = true
+        } else {
+            out.push("${kv.0}=${kv.1}")
+        }
+    }
+    if !had { out.push("PATH=${path}") }
+    out
+}
+
+pub fn env_path_value(env: Vec<str>) -> str {
+    for kv in env {
+        if kv.starts_with("PATH=") { return kv[5..kv.len()].clone() }
+    }
+    ""
+}
+
+fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+/// Whether `program` resolves in any PATH entry; "." entries are ignored.
+pub fn binary_on_path(program: str, path_value: str) -> bool needs { std.sys.Fs } {
+    if program.is_empty() { return false }
+    for seg in path_value.split(":") {
+        let d = seg.trim()
+        if d.is_empty() || d == "." { continue }
+        if file_exists(std.path.join(d, program)) { return true }
+    }
+    false
+}
+
+/// Where the background login-shell PATH resolver stores the merged PATH.
+pub fn path_cache_file() -> str needs { std.sys.Env } {
+    std.path.join(temp_root(), "resolved-path.txt")
+}

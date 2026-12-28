@@ -49,6 +49,9 @@ pub enum Msg {
     SaveConfigCancel
     CopyConfig
     CopyDepInstall
+    ToggleMoreTasks
+    CopyPmInstall
+    PathResolved { path: str }
 }
 
 /// Result of one captured dry-run command.
