@@ -44,8 +44,7 @@ copyright notice, and the license that applies.
 
 Unicode character data and property tables used by `std/unicode.blood`, `std/unicode_tests.blood`,
 `std/url/idna/data.blood`, and `pkg/regex/` are Copyright © 1991-2026 Unicode, Inc.
-Licensed under the Unicode License V3; the full text is in [UNICODE-LICENSE.txt](UNICODE-LICENSE.txt)
-(copied into each packaged tool release archive).
+Licensed under the Unicode License V3; the full text is at <https://www.unicode.org/license.txt>.
 
 ### notcurses — Apache License 2.0
 
