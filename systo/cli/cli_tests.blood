@@ -43,6 +43,14 @@ test "version and help" {
     assert parse(["run", "--help"])? == Command.Help
 }
 
+test "help has a compact Blood workspaces section" {
+    assert HELP.contains("Blood workspaces")
+    assert HELP.contains("workspace.blood")
+    assert HELP.contains("docs/blood.md")
+    assert HELP.contains("~/.blood/bin")
+    assert HELP.contains("build, test, check, lint")
+}
+
 test "unsupported and unknown flags are refused by name" {
     assert parse_error(["run", "build", "--parallel"]).contains("--parallel")
     assert parse_error(["build", "--bogus"]).contains("--bogus")
