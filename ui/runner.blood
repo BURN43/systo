@@ -4,10 +4,26 @@ namespace checkui
 /// UI messages: input changes, button clicks and progress from the compare worker.
 pub enum Msg {
     Poll
-    RepoPath { text: str }
+    AnimStep { n: u8 }
+    PressEnd
+    UrlText { text: str }
+    Note { text: str }
+    ChooseFolder
+    FolderChosen { path: str }
+    PasteFolder
+    RevealRepo
     TaskText { text: str }
+    TaskPick { task: str }
+    CloneGo
     CompareGo
+    CompareDry
     OpenRepo
+    CheckTurbo
+    SeeDifferences
+    CopyInstall
+    CopyResult
+    Copied { what: str }
+    CopiedClear
     CompareReal
     ConfirmReal
     CancelReal
@@ -16,7 +32,8 @@ pub enum Msg {
     StopCompare
     CloneOutput { text: str }
     CloneDone { ok: bool, exit_code: i64, ms: u64, output: str, stopped: bool }
-    DryDone { turbo: ToolRun, clot: ToolRun }
+    DryStep { which: u8, ok: bool, ms: u64 }
+    DryDone { turbo: ToolRun, hemo: ToolRun }
     RealStart { which: u8 }
     RealOutput { which: u8, text: str }
     RealDone { which: u8, ok: bool, exit_code: i64, ms: u64, stopped: bool }

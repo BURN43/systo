@@ -1,0 +1,177 @@
+/// Seeded demo states for `--demo <state>` screenshots and layout smoke tests.
+/// Pure data: no process, filesystem or clipboard access happens here.
+namespace checkui
+
+pub const DEMO_REPO_PATH: str = "/Users/alex/code/acme-monorepo"
+pub const DEMO_HOME: str = "/Users/alex"
+pub const DEMO_TURBO_VERSION: str = "2.11.17"
+
+fn demo_tasks() -> Vec<str> {
+    ["build", "lint", "test", "typecheck", "dev"]
+}
+
+fn demo_repo_tasks() -> Vec<str> {
+    ["web#build", "web#lint", "web#test", "web#typecheck", "web#dev",
+     "ui#build", "ui#lint", "ui#test",
+     "docs#build", "docs#lint", "docs#typecheck",
+     "config#build", "config#lint"]
+}
+
+fn demo_summary() -> DrySummary {
+    let tasks = Vec.new<DryTask>()
+    for id in demo_repo_tasks() {
+        let deps = Vec.new<str>()
+        if id.ends_with("#build") && !id.starts_with("config#") && !id.starts_with("ui#") { deps.push("ui#build") }
+        if id == "docs#build" { deps.push("config#build") }
+        let inputs = Vec.new<str>()
+        inputs.push("package.json")
+        inputs.push("src/index.ts")
+        if id.ends_with("#build") { inputs.push("turbo.json") }
+        tasks.push(DryTask { id: id.clone(), inputs, deps })
+    }
+    DrySummary { ok: true, error: "", version: DEMO_TURBO_VERSION, packages: 14u64, tasks }
+}
+
+fn demo_raw(tool: str) -> str {
+    let out = "{\n  \"turboVersion\": \"${DEMO_TURBO_VERSION}\",\n  \"monorepo\": true,\n  \"packages\": [\"acme-monorepo\", \"web\", \"ui\", \"docs\", \"config\", \"shared\", \"tokens\", \"icons\", \"api\", \"sdk\", \"cli\", \"e2e\", \"infra\", \"scripts\"],\n  \"tasks\": [\n"
+    let ids = demo_repo_tasks()
+    let shown = if tool == "turbo" { ids.len() } else { 4u64 }
+    for i in 0..shown {
+        if i > 0u64 { out.push(",\n") }
+        out.push("    {\"taskId\": \"${ids[i]}\", \"hash\": \"${tool}-hash-${i}\", \"dependencies\": [], \"inputs\": [\"package.json\", \"src/index.ts\"]}")
+    }
+    out.push("\n  ]\n}")
+    out
+}
+
+fn demo_dry(turbo_ms: u64, hemo_ms: u64) -> DryView {
+    let t = demo_summary()
+    let c = demo_summary()
+    let d = diff_dry(t, c)
+    DryView {
+        turbo_ok: true, hemo_ok: true, turbo_ms, hemo_ms, turbo_exit: 0, hemo_exit: 0,
+        turbo_err: "", hemo_err: "", turbo_raw: demo_raw("turbo"), hemo_raw: demo_raw("hemo"), diff: d,
+    }
+}
+
+fn demo_dry_mismatch(turbo_ms: u64, hemo_ms: u64) -> DryView {
+    let t = demo_summary()
+    let c = demo_summary()
+    for i in 0..c.tasks.len() {
+        if c.tasks[i].id == "web#build" {
+            let extra = Vec.new<str>()
+            for x in c.tasks[i].inputs { extra.push(x.clone()) }
+            extra.push("tailwind.config.ts")
+            c.tasks[i].inputs = extra
+        }
+        if c.tasks[i].id == "docs#build" {
+            let deps = Vec.new<str>()
+            deps.push("ui#build")
+            c.tasks[i].deps = deps
+        }
+    }
+    let d = diff_dry(t, c)
+    DryView {
+        turbo_ok: true, hemo_ok: true, turbo_ms, hemo_ms, turbo_exit: 0, hemo_exit: 0,
+        turbo_err: "", hemo_err: "", turbo_raw: demo_raw("turbo"), hemo_raw: demo_raw("hemo"), diff: d,
+    }
+}
+
+fn demo_base() -> CompareState {
+    let c = initial_compare()
+    c.home = DEMO_HOME
+    c.path = DEMO_REPO_PATH
+    c.repo = DEMO_REPO_PATH
+    c.repo_name = "acme-monorepo"
+    c.repo_packages = 14u64
+    c.tasks = demo_tasks()
+    c.task = "build"
+    c.turbo_sys_bin = "turbo"
+    c.turbo_bin = "turbo"
+    c.turbo_version = DEMO_TURBO_VERSION
+    c.hemo_bin = "hemo"
+    c
+}
+
+fn demo_error() -> CompareState {
+    let c = initial_compare()
+    c.home = DEMO_HOME
+    c.path = "https://github.com/acme/monorepo"
+    c.repo_error = "The repository could not be cloned."
+    c.clone_error = "Cloning into 'monorepo'...\nfatal: repository 'https://github.com/acme/monorepo/' not found\n"
+    c.turbo_sys_bin = "turbo"
+    c.turbo_bin = "turbo"
+    c.turbo_version = DEMO_TURBO_VERSION
+    c.hemo_bin = "hemo"
+    c
+}
+
+/// Builds the seeded state for a `--demo` name; unknown names fall back to empty.
+pub fn demo_compare(name: str) -> CompareState {
+    match name {
+        "repo" => demo_base(),
+        "turbo-missing" => {
+            let c = demo_base()
+            c.turbo_sys_bin = ""
+            c.turbo_bin = ""
+            c.turbo_version = ""
+            refresh_turbo(mut c)
+            c
+        },
+        "running" => {
+            let c = demo_base()
+            c.busy = "dry"
+            c
+        },
+        "result-faster" => {
+            let c = demo_base()
+            c.dry = .Some(demo_dry(2140u64, 810u64))
+            c
+        },
+        "result-faster-mid" => {
+            // Frozen mid-animation preview (hero counting up, bars half grown, later checks hidden).
+            let c = demo_base()
+            c.dry = .Some(demo_dry(2140u64, 810u64))
+            c.anim_step = 1u8
+            c.mid_progress = 0.30
+            c
+        },
+        "result-slower" => {
+            let c = demo_base()
+            c.dry = .Some(demo_dry(900u64, 1020u64))
+            c
+        },
+        "mismatch" => {
+            let c = demo_base()
+            c.dry = .Some(demo_dry_mismatch(1620u64, 1480u64))
+            c
+        },
+        "error" => demo_error(),
+        _ => {
+            let c = initial_compare()
+            c.home = DEMO_HOME
+            c.turbo_sys_bin = "turbo"
+            c.turbo_bin = "turbo"
+            c.turbo_version = DEMO_TURBO_VERSION
+            c.hemo_bin = "hemo"
+            c
+        },
+    }
+}
+
+/// Extra screenshot-only states for checking the Details disclosure and consent panel.
+pub fn demo_extra(name: str) -> Option<CompareState> {
+    if name == "result-details" {
+        let c = demo_compare("result-faster")
+        c.details_open = true
+        return .Some(c)
+    }
+    if name == "consent" {
+        let c = demo_compare("mismatch")
+        c.details_open = true
+        c.consent_repo = c.repo.clone()
+        c.consent_task = c.task.clone()
+        return .Some(c)
+    }
+    .None
+}

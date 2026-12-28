@@ -2,6 +2,10 @@
 /// No process or filesystem access here so the browser (`ui.web`) can reuse it later.
 namespace checkui
 
+/// The product name shown everywhere in the UI. Renaming is this one line.
+pub const APP_NAME: str = "hemo"
+pub const APP_VERSION: str = "0.1.0"
+
 pub struct DryTask {
     pub id: str
     pub inputs: Vec<str>
@@ -19,14 +23,14 @@ pub struct DrySummary {
 pub struct DryDiff {
     pub valid: bool,
     pub turbo_tasks: u64
-    pub clot_tasks: u64
+    pub hemo_tasks: u64
     pub matched: u64
     pub deps_equal: bool
     pub inputs_equal: bool
     pub tasks_equal: bool
     pub identical: bool
     pub only_turbo: Vec<str>
-    pub only_clot: Vec<str>
+    pub only_hemo: Vec<str>
     pub dep_diffs: Vec<str>
     pub input_diffs: Vec<str>
 }
@@ -128,7 +132,7 @@ fn parse_dry_inner(text: str) -> Option<DrySummary> fails { std.json.Bad } {
     .Some(DrySummary { ok: true, error: "", version, packages, tasks })
 }
 
-/// Parses `--dry=json` output from turbo or clot. Errors never trap; they land in `.error`.
+/// Parses `--dry=json` output from turbo or hemo. Errors never trap; they land in `.error`.
 pub fn parse_dry(text: str) -> DrySummary {
     if text.trim().is_empty() { return empty_summary("No dry-run output was produced.") }
     let r: Option<Option<DrySummary>> = try {
@@ -172,14 +176,14 @@ fn capped(ids: Vec<str>, limit: u64) -> Vec<str> {
 
 pub fn diff_dry(t: DrySummary, c: DrySummary) -> DryDiff {
     let only_turbo = Vec.new<str>()
-    let only_clot = Vec.new<str>()
+    let only_hemo = Vec.new<str>()
     let dep_diffs = Vec.new<str>()
     let input_diffs = Vec.new<str>()
     if !t.ok || !c.ok {
         return DryDiff {
-            valid: false, turbo_tasks: t.tasks.len(), clot_tasks: c.tasks.len(), matched: 0,
+            valid: false, turbo_tasks: t.tasks.len(), hemo_tasks: c.tasks.len(), matched: 0,
             deps_equal: false, inputs_equal: false, tasks_equal: false, identical: false,
-            only_turbo, only_clot, dep_diffs, input_diffs,
+            only_turbo, only_hemo, dep_diffs, input_diffs,
         }
     }
     let matched = 0u64
@@ -207,22 +211,22 @@ pub fn diff_dry(t: DrySummary, c: DrySummary) -> DryDiff {
         } else {
             false
         }
-        if !found { only_clot.push(c.tasks[j].id.clone()) }
+        if !found { only_hemo.push(c.tasks[j].id.clone()) }
     }
-    let tasks_equal = only_turbo.is_empty() && only_clot.is_empty()
+    let tasks_equal = only_turbo.is_empty() && only_hemo.is_empty()
     let deps_equal = dep_diffs.is_empty()
     let inputs_equal = input_diffs.is_empty()
     DryDiff {
         valid: true,
         turbo_tasks: t.tasks.len(),
-        clot_tasks: c.tasks.len(),
+        hemo_tasks: c.tasks.len(),
         matched,
         deps_equal,
         inputs_equal,
         tasks_equal,
         identical: tasks_equal && deps_equal && inputs_equal,
         only_turbo,
-        only_clot,
+        only_hemo,
         dep_diffs,
         input_diffs,
     }
@@ -248,41 +252,113 @@ fn ratio_tenths(slow_ms: u64, fast_ms: u64) -> str {
     "${tenths / 10u64}.${tenths % 10u64}"
 }
 
-/// "2.6× faster" when clot finished sooner, "1.3× slower" when later; "" without timings.
-pub fn speed_label(clot_ms: u64, turbo_ms: u64) -> str {
-    if clot_ms == 0u64 || turbo_ms == 0u64 { return "" }
-    if clot_ms <= turbo_ms { "${ratio_tenths(turbo_ms, clot_ms)}× faster" }
-    else { "${ratio_tenths(clot_ms, turbo_ms)}× slower" }
+/// True within ±5% of each other, so small timing noise is never sold as a win.
+pub fn about_same(hemo_ms: u64, turbo_ms: u64) -> bool {
+    if hemo_ms == 0u64 || turbo_ms == 0u64 { return false }
+    let big = if hemo_ms > turbo_ms { hemo_ms } else { turbo_ms }
+    let small = if hemo_ms > turbo_ms { turbo_ms } else { hemo_ms }
+    big * 100u64 <= small * 105u64
 }
 
-/// The calm headline: "clot 800ms · Turborepo 2.1s · 2.6× faster".
-pub fn speed_headline(clot_ms: u64, turbo_ms: u64) -> str {
-    let out = "clot ${duration_label(clot_ms)} · Turborepo ${duration_label(turbo_ms)}"
-    let speed = speed_label(clot_ms, turbo_ms)
+/// "2.6× faster" / "1.1× slower" / "about the same" (±5%); "" without timings.
+pub fn speed_label(hemo_ms: u64, turbo_ms: u64) -> str {
+    if hemo_ms == 0u64 || turbo_ms == 0u64 { return "" }
+    if about_same(hemo_ms, turbo_ms) { return "about the same" }
+    if hemo_ms < turbo_ms { "${ratio_tenths(turbo_ms, hemo_ms)}× faster" }
+    else { "${ratio_tenths(hemo_ms, turbo_ms)}× slower" }
+}
+
+/// The calm one-line summary: "hemo 800ms · Turborepo 2.1s · 2.6× faster".
+pub fn speed_headline(hemo_ms: u64, turbo_ms: u64) -> str {
+    let out = "${APP_NAME} ${duration_label(hemo_ms)} · Turborepo ${duration_label(turbo_ms)}"
+    let speed = speed_label(hemo_ms, turbo_ms)
     if !speed.is_empty() { out.push(" · ${speed}") }
     out
 }
 
-/// The one-line plan check: "Same 13 tasks ✓ · dependencies ✓ · inputs ✓", or what differs.
-pub fn checks_line(d: DryDiff) -> str {
-    if !d.valid { return "Comparison not available ✗" }
-    let out = ""
-    if d.tasks_equal && d.turbo_tasks == d.clot_tasks {
-        out.push("Same ${d.turbo_tasks} tasks ✓")
-    } else {
-        out.push("Tasks differ ✗ (Turborepo ${d.turbo_tasks}, clot ${d.clot_tasks})")
+fn plural(n: u64, word: str) -> str {
+    if n == 1u64 { "${n} ${word}" } else { "${n} ${word}s" }
+}
+
+/// One-sentence explanation of what differs between two plans; "" when they match.
+pub fn mismatch_line(d: DryDiff) -> str {
+    if !d.valid || d.identical { return "" }
+    let out = "Plans differ: "
+    let parts = 0u64
+    if !d.tasks_equal || d.turbo_tasks != d.hemo_tasks {
+        out.push("the task list differs (Turborepo ${d.turbo_tasks}, ${APP_NAME} ${d.hemo_tasks})")
+        parts += 1u64
     }
-    if d.deps_equal {
-        out.push(" · dependencies ✓")
-    } else {
-        out.push(" · dependencies ✗ (${d.dep_diffs.len()} differ)")
+    if !d.inputs_equal {
+        if parts > 0u64 { out.push(" and ") }
+        out.push("inputs differ on ${plural(d.input_diffs.len(), "task")}")
+        parts += 1u64
     }
-    if d.inputs_equal {
-        out.push(" · inputs ✓")
-    } else {
-        out.push(" · inputs ✗ (${d.input_diffs.len()} differ)")
+    if !d.deps_equal {
+        if parts > 0u64 { out.push(" and ") }
+        out.push("dependencies differ on ${plural(d.dep_diffs.len(), "task")}")
+        parts += 1u64
     }
+    out.push(".")
     out
+}
+
+/// The one-line plan check: "Same 13 tasks · same dependencies · same inputs", or what differs.
+pub fn checks_line(d: DryDiff) -> str {
+    if !d.valid { return "Comparison not available" }
+    if d.identical && d.turbo_tasks == d.hemo_tasks {
+        return "Same ${d.turbo_tasks} tasks · same dependencies · same inputs"
+    }
+    mismatch_line(d)
+}
+
+/// One-line text summary for Copy result.
+pub fn result_summary(hemo_ms: u64, turbo_ms: u64, d: DryDiff) -> str {
+    let out = speed_headline(hemo_ms, turbo_ms)
+    let check = checks_line(d)
+    if !check.is_empty() { out.push(" · ${check}") }
+    out
+}
+
+/// Accepts the URL shapes a user may paste into the clone field.
+pub fn looks_like_url(text: str) -> bool {
+    let t = text.trim()
+    t.starts_with("http://") || t.starts_with("https://") || t.starts_with("git@")
+        || t.starts_with("ssh://") || t.starts_with("git://")
+}
+
+/// Picks the default task from turbo.json: "build" when present, else the first task.
+pub fn default_task(tasks: Vec<str>) -> str {
+    for t in tasks {
+        if t == "build" { return "build" }
+    }
+    if tasks.len() > 0u64 { return tasks[0].clone() }
+    "build"
+}
+
+/// Shortens an absolute path for the repo header: `~/…` under home, else `…/last/two`.
+pub fn short_path(path: str, home: str) -> str {
+    let p = path.trim()
+    if p.is_empty() { return "" }
+    if !home.is_empty() {
+        let h = if home.ends_with("/") { home[0..home.len() - 1u64].clone() } else { home.clone() }
+        if p == h { return "~" }
+        let prefix = "${h}/"
+        if p.starts_with(prefix) { return "~/${p[prefix.len()..p.len()].clone()}" }
+    }
+    let parts = Vec.new<str>()
+    let cur = ""
+    for i in 0..p.len() {
+        let b = p.byte(i)
+        if b == 47u8 || b == 92u8 {
+            if !cur.is_empty() { parts.push(cur.clone()); cur.clear() }
+        } else {
+            cur.push(p[i..i + 1u64].clone())
+        }
+    }
+    if !cur.is_empty() { parts.push(cur) }
+    if parts.len() <= 2u64 { return p }
+    "…/${parts[parts.len() - 2u64]}/${parts[parts.len() - 1u64]}"
 }
 
 fn join_first(ids: Vec<str>) -> str {
@@ -298,7 +374,7 @@ fn join_first(ids: Vec<str>) -> str {
 pub fn format_diff(d: DryDiff) -> str {
     if !d.valid { return "Comparison is not available because at least one dry run failed." }
     let out = ""
-    out.push("Tasks: turbo ${d.turbo_tasks}, clot ${d.clot_tasks} (${d.matched} matched)\n")
+    out.push("Tasks: turbo ${d.turbo_tasks}, hemo ${d.hemo_tasks} (${d.matched} matched)\n")
     if d.deps_equal {
         out.push("Dependencies: equal on all ${d.matched} matched tasks\n")
     } else {
@@ -312,8 +388,8 @@ pub fn format_diff(d: DryDiff) -> str {
     if !d.only_turbo.is_empty() {
         out.push("Only in turbo: ${d.only_turbo.len()} · ${join_first(capped(d.only_turbo, 3u64))}\n")
     }
-    if !d.only_clot.is_empty() {
-        out.push("Only in clot: ${d.only_clot.len()} · ${join_first(capped(d.only_clot, 3u64))}\n")
+    if !d.only_hemo.is_empty() {
+        out.push("Only in hemo: ${d.only_hemo.len()} · ${join_first(capped(d.only_hemo, 3u64))}\n")
     }
     if d.identical { out.push("Result: dry-run plans match.\n") }
     out
