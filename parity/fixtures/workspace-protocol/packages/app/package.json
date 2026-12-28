@@ -1,0 +1,17 @@
+{
+  "name": "app",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node ../../tools/build.mjs"
+  },
+  "dependencies": {
+    "star": "workspace:*",
+    "caret": "workspace:^",
+    "aliased": "workspace:@scope/x@*",
+    "@scope/x": "workspace:@scope/x@8.0.1",
+    "plain": "workspace:plain@1.0.0",
+    "scoped-exact": "workspace:@scope/x@1.0.0",
+    "npm-alias": "npm:@scope/x@1"
+  }
+}

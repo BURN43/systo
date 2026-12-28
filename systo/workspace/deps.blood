@@ -24,7 +24,16 @@ pub fn resolve_dependency(name: str, spec: str, from_dir: str, members: Vec<Memb
             let dir = std.path.normalize(join_rel(from_dir, rest))
             return member_by_dir(members, dir)
         }
-        let target = alias_target(rest) ?? name.clone()
+        // Turborepo's WorkspacePackageSpecifier: only `name@*`, `name@^` and `name@~` are
+        // aliases; a scoped specifier with another suffix (`@scope/x@1.0.0`) is read as a
+        // relative path (not found in practice), and an unscoped one falls back to the
+        // dependency key name.
+        let alias = workspace_alias(rest)
+        if alias is .None && rest.contains("/") {
+            let dir = std.path.normalize(join_rel(from_dir, rest))
+            return member_by_dir(members, dir)
+        }
+        let target = alias ?? name.clone()
         let .Some(m) = member_by_name(members, target) else { return .None }
         return .Some(m.name.clone())
     }
@@ -37,12 +46,11 @@ pub fn resolve_dependency(name: str, spec: str, from_dir: str, members: Vec<Memb
     if npm_range_matches(s, m.version) { .Some(m.name.clone()) } else { .None }
 }
 
-/// `foo` from `foo@^1` or `@scope/foo@*`; `.None` for a plain range.
-priv fn alias_target(rest: str) -> Option<str> {
-    let from: u64 = if rest.starts_with("@") { 1 } else { 0 }
-    let .Ok(at) = try rest.find_from("@", from) else { return .None }
-    if at == 0 { return .None }
-    .Some(rest[0..at].clone())
+/// `foo` from `foo@*`, `@scope/foo@^` or `foo@~`; `.None` otherwise.
+priv fn workspace_alias(rest: str) -> Option<str> {
+    let .Ok(at) = try rest.rfind("@") else { return .None }
+    let suffix = rest[at + 1..rest.len()].clone()
+    if suffix == "*" || suffix == "^" || suffix == "~" { .Some(rest[0..at].clone()) } else { .None }
 }
 
 /// `github` in `github:user/repo`; `.None` without a `<letters>:` prefix.

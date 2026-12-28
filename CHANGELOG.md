@@ -33,6 +33,11 @@ pre-release.
 
 ### Fixed
 
+- **pnpm `workspace:@scope/name@version` no longer adds a graph edge.**
+  Turborepo 2.11.17 parses a scoped exact-version workspace specifier as a
+  relative path; only `*`, `^` and `~` suffixes are aliases. Matches prisma's
+  dependency graph (137 tasks, no diffs). Parity scenario
+  `workspace-protocol`.
 - **Global hash matches Turborepo's root internal dependency folding.**
   Workspace packages reached from the root through `dependencies`,
   `devDependencies` and `optionalDependencies` (not `peerDependencies`) are

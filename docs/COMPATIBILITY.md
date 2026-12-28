@@ -102,7 +102,7 @@ Status legend:
 | Run summaries (`--summarize`) | Supported with difference | Own JSON format under `.systo/runs/`. |
 | `--dry=json` | Supported with difference | Own documented format. |
 | Package manager scripts | Supported | npm, pnpm, yarn, bun detected (`systo/workspace/discover.blood`); scripts run through the package manager. |
-| Workspace discovery | Supported | `pnpm-workspace.yaml`, `package.json` `workspaces`; `npm-workspace` scenario. |
+| Workspace discovery | Supported | `pnpm-workspace.yaml`, `package.json` `workspaces`; `npm-workspace`, `workspace-protocol` scenarios. pnpm `workspace:` specifiers follow Turborepo 2.11.17: `workspace:*`/`^`/`~` and `workspace:<alias>@*`/`^`/`~` are internal; a scoped exact version like `workspace:@scope/x@1.0.0` is parsed as a path and adds no edge (prisma's `workspace:@repo/prisma-bin@8.0.1`); an unscoped `workspace:x@1.0.0` falls back to the dependency key name; `npm:` aliases stay external. |
 | pnpm and npm lockfile hashing | Supported with difference | Per-package dependency closures (pnpm v9, npm v2/v3). Unparseable lockfiles are errors instead of a whole-file fallback. Resolution (integrity) is hashed too, which is stricter than Turborepo. |
 | yarn and bun lockfile hashing | Supported with difference | Hashed whole; more misses possible, never a wrong hit (`docs/adr/lockfile-and-global-hash.md`). |
 | Sparse checkouts and submodules | Supported with difference | Sparse index entries are hashed (Turborepo drops them); unreadable index formats are refused; non-git dirs warn on stderr (`docs/adr/sparse-checkouts-and-non-git-repos.md`). |

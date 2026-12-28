@@ -142,6 +142,7 @@ covered too, through `dry` steps.
 | `failing-task` | a failed task is not cached; without `--continue` its dependents don't run (and aren't reported); with `--continue` they do |
 | `no-script-gap` | `app → mid → lib` where `mid` has no `bundle` script: changes in `lib` *and in `mid`* still miss `app#bundle` |
 | `npm-workspace` | npm workspaces: packages from `workspaces`, internal `"*"` deps form the `^build` chain; dry, cached second run, edits, restored outputs, `--filter=npm-ui...` |
+| `workspace-protocol` | pnpm `workspace:` specifiers: `*`/`^`/`~` and scoped `@*` aliases form edges; scoped exact versions add none; `npm:` aliases stay external |
 | `npm-lockfile-change` | `package-lock.json` is parsed: moving `npm-site`'s `is-number` misses only `npm-site`; a whitespace edit misses nothing; `globalDependencies` misses all |
 
 The recorded turbo results are in `baselines/turbo/<scenario>.json`; run any

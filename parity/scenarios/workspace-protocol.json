@@ -1,0 +1,8 @@
+{
+  "description": "pnpm workspace: specifiers resolve internal edges as Turborepo does: workspace:*, ^, ~, scoped @*; scoped exact versions are paths (no edge); npm: aliases stay external",
+  "fixture": "workspace-protocol",
+  "steps": [
+    { "run": ["build"], "note": "a#build depends only on star, caret, @scope/x (via *) and plain; not on scoped-exact or npm-alias" },
+    { "run": ["build"], "note": "all cached" }
+  ]
+}
