@@ -57,6 +57,8 @@ pub struct Report {
     pub results: Vec<TaskResult>,
     /// the signal (Ctrl-C = `Int`, or `Term`) that stopped the run
     pub interrupted: Option<std.sys.Signal>,
+    /// clot's output pipe closed (EPIPE), so the run stopped like on a signal
+    pub broken_pipe: bool = false,
 }
 
 /// How often the scheduler looks for signals while it waits for tasks.
@@ -71,8 +73,12 @@ pub fn script_command(pm: clot.workspace.PackageManager) -> Vec<str> {
 /// one has none), 0 when none failed; `128 + signal` when a signal stopped the run.
 pub fn exit_code_of(r: Report) -> u8 {
     if r.interrupted is .Some(sig) {
-        return if sig == std.sys.Signal.Int { 130 } else { 143 }
+        if sig == std.sys.Signal.Int { return 130 }
+        if sig == std.sys.Signal.Hup { return 129 }
+        if sig == std.sys.Signal.Quit { return 131 }
+        return 143
     }
+    if r.broken_pipe { return 141 }
     let code: u8 = 0
     for t in r.results {
         if t.outcome == Outcome.Failed {
@@ -87,7 +93,7 @@ pub fn exit_code_of(r: Report) -> u8 {
 /// Runs the graph; this is the executor seam. Watches Ctrl-C and SIGTERM for the duration of
 /// the run (see `run_watched` for the contract).
 pub fn run(g: clot.graph.TaskGraph, opts: Options) -> Report needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Fs } fails { clot.Error } {
-    let w = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term]) catch {
+    let w = std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term, std.sys.Signal.Hup, std.sys.Signal.Quit]) catch {
         std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot watch for Ctrl-C: $kind" },
     }
     let report = run_watched(g, opts, w)
@@ -125,6 +131,7 @@ pub fn run_watched(g: clot.graph.TaskGraph, opts: Options, w: std.sys.SignalWatc
     let work: std.sync.Channel<u64> = std.sync.Channel.unbounded()
     let done: std.sync.Channel<Done> = std.sync.Channel.unbounded()
     let interrupted: Option<std.sys.Signal> = .None
+    let broken_pipe = false
     scope {
         let pool = fork {
             std.tasks.for_n_bounded<u8>(width, width, |_k: u64| -> u8 {
@@ -167,6 +174,7 @@ pub fn run_watched(g: clot.graph.TaskGraph, opts: Options, w: std.sys.SignalWatc
                 },
                 .Err(_) => {},
             }
+            if stop.load(std.sync.Ordering.Acquire) == STOP_PIPE { broken_pipe = true }
             let sig = std.sys.Signals.try_recv(w) ?? .None
             if sig is .Some(s) {
                 if interrupted is .Some(_) {
@@ -186,7 +194,8 @@ pub fn run_watched(g: clot.graph.TaskGraph, opts: Options, w: std.sys.SignalWatc
     std.sync.Channel.release(move work)
     std.sync.Channel.release(move done)
     let _ = std.sync.Mutex.into_inner(move lock)
-    Report { results, interrupted }
+    if stop.load(std.sync.Ordering.Acquire) == STOP_PIPE { broken_pipe = true }
+    Report { results, interrupted, broken_pipe }
 }
 
 /// A dependency of `node` failed or never ran.

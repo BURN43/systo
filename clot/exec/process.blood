@@ -12,6 +12,8 @@ priv const READ_SLICE_NS: u64 = 20_000_000
 pub const RUNNING: u64 = 0
 pub const STOP_GRACEFULLY: u64 = 1
 pub const STOP_NOW: u64 = 2
+/// clot's stdout/stderr pipe closed (EPIPE): stop like STOP_GRACEFULLY, exit 141.
+pub const STOP_PIPE: u64 = 3
 
 /// How a task's process ended.
 @derive(Copy)
@@ -67,6 +69,7 @@ priv fn pump(prefix: str, o: Output, move c: std.sys.IoChild, stop: std.sync.Ato
     let err_open = true
     let leader: Option<std.sys.Exit> = .None
     let leader_done_at: u64 = 0
+    let last_output_at: u64 = 0
     let stopped = false
     let term_at: u64 = 0
     let r: Option<std.sys.IoError> = try {
@@ -76,7 +79,7 @@ priv fn pump(prefix: str, o: Output, move c: std.sys.IoChild, stop: std.sync.Ato
                 stopped = true
                 break
             }
-            if s == STOP_GRACEFULLY && !stopped {
+            if (s == STOP_GRACEFULLY || s == STOP_PIPE) && !stopped {
                 stopped = true
                 term_at = std.sys.Clock.now()
                 signal_group(pid, "TERM")
@@ -89,21 +92,32 @@ priv fn pump(prefix: str, o: Output, move c: std.sys.IoChild, stop: std.sync.Ato
                     // both pipes closed but the process lives on
                     leader = c.wait_within(READ_SLICE_NS)?
                 }
-                if leader is .Some(_) { leader_done_at = std.sys.Clock.now() }
-            } else if std.sys.Clock.now() - leader_done_at > DRAIN_NS {
-                break
+                if leader is .Some(_) {
+                    leader_done_at = std.sys.Clock.now()
+                    last_output_at = leader_done_at
+                }
             }
+            let wrote = false
             if out_open {
                 if read_slice(mut c, false, mut out, READ_SLICE_NS)? is .Some(n) {
                     if n == 0 { out_open = false }
-                    write_lines(prefix, mut out, !out_open, false, o, lock, mut log)?
+                    write_lines_or_stop(prefix, mut out, !out_open, false, o, stop, lock, mut log)?
+                    if n > 0 { wrote = true }
                 }
             }
             if err_open {
                 if read_slice(mut c, true, mut err, if out_open { 0 } else { READ_SLICE_NS })? is .Some(n) {
                     if n == 0 { err_open = false }
-                    write_lines(prefix, mut err, !err_open, true, o, lock, mut log)?
+                    write_lines_or_stop(prefix, mut err, !err_open, true, o, stop, lock, mut log)?
+                    if n > 0 { wrote = true }
                 }
+            }
+            if wrote {
+                // reset after the write, so a slow reader blocking clot's stdout is not idle time
+                last_output_at = std.sys.Clock.now()
+            } else if leader is .Some(_) && (out_open || err_open) && std.sys.Clock.now() - last_output_at > DRAIN_NS {
+                // the leader exited and its group holds a pipe open, but nothing is coming
+                break
             }
         }
         .None
@@ -117,8 +131,8 @@ priv fn pump(prefix: str, o: Output, move c: std.sys.IoChild, stop: std.sync.Ato
     if out_open || err_open || leader is .None {
         // stopped, or the leader is gone but its group still holds a pipe: kill the group
         c.abort()
-        write_lines(prefix, mut out, true, false, o, lock, mut log)?
-        write_lines(prefix, mut err, true, true, o, lock, mut log)?
+        write_lines_or_stop(prefix, mut out, true, false, o, stop, lock, mut log)?
+        write_lines_or_stop(prefix, mut err, true, true, o, stop, lock, mut log)?
         return Ended { exit: leader ?? std.sys.Exit.Signal { number: 9 }, stopped }
     }
     let exit = c.close_exit()?
@@ -177,6 +191,21 @@ priv fn read_slice(mut c: std.sys.IoChild, stderr: bool, mut into: std.bytes.Byt
     }
 }
 
+/// `write_lines`, turning a closed output pipe into a stop request instead of a failure.
+priv fn write_lines_or_stop(prefix: str, mut buf: std.bytes.Bytes, last: bool, stderr: bool, o: Output, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>, mut log: std.bytes.Bytes) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let r = try write_lines(prefix, mut buf, last, stderr, o, lock, mut log)
+    match r {
+        .Ok(_) => {},
+        .Err(std.sys.IoError { kind, path }) => {
+            if kind is .BrokenPipe {
+                if stop.load(std.sync.Ordering.Acquire) == RUNNING { stop.store(STOP_PIPE, std.sync.Ordering.Release) }
+            } else {
+                fail std.sys.IoError { kind, path }
+            }
+        },
+    }
+}
+
 /// Writes every complete line in `buf` as `prefix + line` (one write per line, under `lock`)
 /// when `o.live`, appends it to `log` when `o.capture`, and keeps the incomplete tail; with
 /// `last`, the tail is taken too, with a newline added.
@@ -225,7 +254,7 @@ pub fn replay(prefix: str, log: [u8], lock: std.sync.Mutex<u8>) needs { std.sys.
 
 priv fn write_line(line: std.bytes.Bytes, stderr: bool, lock: std.sync.Mutex<u8>) needs { std.sys.Stdio } fails { std.sys.IoError } {
     lock.with { _held =>
-        if stderr { std.sys.Stdio.write_err_bytes(line.view_of())? } else { std.sys.Stdio.write_out(line.view_of())? }
+        if stderr { std.sys.Stdio.write_err_bytes_no_sigpipe(line.view_of())? } else { std.sys.Stdio.write_out_no_sigpipe(line.view_of())? }
     }
 }
 
