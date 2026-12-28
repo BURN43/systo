@@ -26,8 +26,10 @@ jobs:
           blood test
           blood lint
   parity:
-    # Pinned turbo must still reproduce the committed baselines, and the
-    # harness must still catch a wrong cache hit. clot joins here once it builds.
+    # Pinned turbo must reproduce the committed baselines, the harness must
+    # catch a wrong cache hit, and clot (built from this commit) must fail
+    # exactly the scenarios in parity/expected-failures.json, both against
+    # the baselines and against a live turbo run. The list may only shrink.
     strategy:
       fail-fast: false
       matrix:
@@ -37,10 +39,36 @@ jobs:
       run: { working-directory: parity }
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
       - uses: pnpm/action-setup@v4
         with: { package_json_file: parity/package.json }
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
+      - name: Install Blood (pinned)
+        working-directory: .
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh -o /tmp/blood-install.sh
+          BLOOD_VERSION="$(cat .blood-version)" sh /tmp/blood-install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Build clot
+        working-directory: .
+        run: blood build clot.main -o out/clot
       - run: pnpm install --frozen-lockfile
-      - run: node run.ts --baseline --repeat 2
-      - run: node test/selftest.ts
+      - name: Harness unit tests
+        run: node --test test/*.test.ts
+      - name: turbo reproduces the baselines
+        run: node run.ts --baseline --repeat 2
+      - name: Harness self-test
+        run: node test/selftest.ts
+      - name: clot vs turbo baselines (expected failures)
+        if: ${{ !cancelled() }}
+        run: node run.ts --runner clot --clot-bin ../out/clot --baseline --expected-failures expected-failures.json
+      - name: clot vs turbo, both live (expected failures)
+        if: ${{ !cancelled() }}
+        run: node run.ts --compare turbo,clot --clot-bin ../out/clot --expected-failures expected-failures.json
+      - name: Expected-failures list only shrinks
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: node check-shrink.ts "origin/${{ github.base_ref }}"
+      - name: Expected-failures list only shrinks
+        if: ${{ !cancelled() && github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' }}
+        run: node check-shrink.ts "${{ github.event.before }}"

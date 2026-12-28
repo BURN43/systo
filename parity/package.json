@@ -5,7 +5,7 @@
   "description": "Parity harness: runs fixture scenarios against turbo and clot and compares task graphs and cache hits/misses.",
   "packageManager": "pnpm@10.4.1",
   "engines": {
-    "node": ">=23.6"
+    "node": ">=22.18"
   },
   "scripts": {
     "parity": "node run.ts",
