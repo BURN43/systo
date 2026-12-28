@@ -26,6 +26,7 @@ struct AppState {
     elapsed_ms: u64
     inbox_box: u64
     jobs_box: u64
+    tick: u64
 }
 
 fn initial_state(ctx: Context, scenarios: Vec<str>, inbox_box: u64, jobs_box: u64) -> AppState {
@@ -50,6 +51,7 @@ fn initial_state(ctx: Context, scenarios: Vec<str>, inbox_box: u64, jobs_box: u6
         elapsed_ms: 0,
         inbox_box: inbox_box,
         jobs_box: jobs_box,
+        tick: 0,
     }
 }
 
@@ -173,7 +175,7 @@ fn apply_msg(mut s: AppState, move msg: Msg) needs { std.sys.Clock } {
             if ix < s.steps.len() { s.selected = ix }
         }
         .SetFilter { text } => { s.filter = text }
-        .Poll => {}
+        .Poll => { s.tick += 1u64 }
         .StepStart { ix } => {
             if ix < s.steps.len() {
                 s.steps[ix].status = .Running
@@ -232,84 +234,183 @@ fn drain_inbox(mut s: AppState) needs { std.sys.Clock } {
     }
 }
 
+fn blood_theme() -> ui.Theme {
+    ui.Theme {
+        bg: ui.Color.from_rgb(0x090909u32, 1.0),
+        surface: ui.Color.from_rgb(0x111112u32, 1.0),
+        border: ui.Color.from_rgb(0x232326u32, 1.0),
+        text: ui.Color.from_rgb(0xf4f1eeu32, 1.0),
+        muted: ui.Color.from_rgb(0x9c9894u32, 1.0),
+        subtle: ui.Color.from_rgb(0x5f5c59u32, 1.0),
+        accent: ui.Color.from_rgb(0xff1739u32, 1.0),
+    }
+}
+
+fn accent_soft() -> ui.Color { ui.Color.from_rgb(0xff4157u32, 1.0) }
+fn accent_deep() -> ui.Color { ui.Color.from_rgb(0x80031fu32, 1.0) }
+
+/// pass = off-white, fail = brand red, running = lighter red.
 fn status_styles(t: ui.Theme) -> (ui.Color, ui.Color, ui.Color) {
-    (
-        ui.Color.from_rgb(0x22c55eu32, 1.0),
-        ui.Color.from_rgb(0xef4444u32, 1.0),
-        ui.Color.from_rgb(0xf59e0bu32, 1.0),
-    )
+    (t.text, t.accent, accent_soft())
+}
+
+/// A little overshoot for status markers settling on pass/fail.
+fn pop_token() -> motion.Token {
+    motion.Token {
+        enter: motion.Spring { duration: 0.32, bounce: 0.45 },
+        exit: motion.Spring { duration: 0.2, bounce: 0.0 },
+    }
+}
+
+fn roll(x: f32) -> u64 {
+    let v = if x < 0.0 { 0.0 } else { x }
+    (v + 0.5).to_u64()
+}
+
+priv fn blood_button(mut v: ui.View<Msg>, key: str, label: str, primary: bool, disabled: bool, msg: Msg) {
+    let t = blood_theme()
+    let fg = if primary { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text }
+    let font = ui.Font.sized(12.5, ui.FACE_MEDIUM)
+    let st = v.style(ui.Style {
+        bg: .Some(if primary { t.accent } else { t.surface }),
+        hover_bg: .Some(if primary { accent_soft() } else { ui.Color.over_srgb(t.surface, t.text, 0.07) }),
+        pressed_bg: .Some(if primary { accent_deep() } else { ui.Color.over_srgb(t.surface, t.text, 0.14) }),
+        border_w: if primary { 0.0 } else { 1.0 },
+        border: .Some(t.border),
+        radius: 4.0,
+        pad: ui.Insets.xy(14.0, 8.0),
+        color: .Some(fg),
+        font,
+        opacity: if disabled { 0.35 } else { 1.0 },
+        animate: true,
+        transition: .Curve(motion.SNAP.enter),
+    })
+    if disabled {
+        let label_st = v.style(ui.Style { color: .Some(fg), font })
+        v.row(key, ui.Box { style: st, align: .Center }, |mut v| {
+            v.text("label", label, label_st)
+        })
+    } else {
+        v.button_styled(key, label, st, move msg.clone())
+    }
+}
+
+fn stat_block(mut v: ui.View<Msg>, key: str, label: str, value: str, num_st: ui.StyleId, label_st: ui.StyleId) {
+    v.col(key, ui.Box { gap: 2.0 }, |mut v| {
+        v.text("num", value, num_st)
+        v.text("label", label, label_st)
+    })
 }
 
 fn draw(s: AppState, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
+    let t = blood_theme()
     let (ok_c, fail_c, run_c) = status_styles(t)
-    let root_st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
-    let title_st = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let muted_st = v.style(ui.Style { color: .Some(t.muted) })
-    let faint_st = v.style(ui.Style { color: .Some(t.subtle) })
+    let spring_soft = motion.Spring { duration: 0.36, bounce: 0.0 }
+    let mono = ui.FACE_MONO
+    let root_st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    let brand_st = v.style(ui.Style { font: ui.Font.sized(22.0, ui.FACE_SEMIBOLD), color: .Some(t.accent) })
+    let title_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, mono), color: .Some(t.muted) })
+    let faint_st = v.style(ui.Style { font: ui.Font.sized(11.5, mono), color: .Some(t.subtle) })
+    let micro_st = v.style(ui.Style { font: ui.Font.sized(10.5, mono), color: .Some(t.subtle) })
+    let rule_st = v.style(ui.Style { bg: .Some(t.border) })
     let panel_st = v.style(ui.Style {
-        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 10.0,
-        pad: ui.Insets.all(12.0), clip_children: true,
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 6.0,
+        pad: ui.Insets.all(14.0), clip_children: true,
+        fade_enter: true, transition: .Curve(spring_soft),
     })
-    let row_sel_st = v.style(ui.Style {
-        bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.10)), radius: 8.0,
-        pad: ui.Insets.xy(8.0, 6.0),
-    })
-    let row_st = v.style(ui.Style { radius: 8.0, pad: ui.Insets.xy(8.0, 6.0) })
-    let pass_st = v.style(ui.Style { color: .Some(ok_c), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
-    let fail_st = v.style(ui.Style { color: .Some(fail_c), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
-    let running_st = v.style(ui.Style { color: .Some(run_c), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD) })
-    let out_st = v.style(ui.Style {
-        font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(t.text),
-    })
+    let out_st = v.style(ui.Style { font: ui.Font.sized(12.0, mono), color: .Some(t.text) })
+    let num_pass = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_TABULAR_MONO), color: .Some(t.text) })
+    let num_fail = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_TABULAR_MONO), color: .Some(fail_c) })
+    let num_total = v.style(ui.Style { font: ui.Font.sized(30.0, ui.FACE_TABULAR_MONO), color: .Some(t.muted) })
 
-    v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root_st }, |mut v| {
+    let passed = 0u64
+    let failed = 0u64
+    for i in 0..s.steps.len() {
+        if s.steps[i].status == .Pass { passed += 1 }
+        if s.steps[i].status == .Fail { failed += 1 }
+    }
+    let total = s.steps.len()
+
+    v.col("root", ui.Box { h: .Fill, gap: 14.0, style: root_st }, |mut v| {
+        let passed_roll = v.spring("count-pass", passed.to_f32(), motion.SETTLE)
+        let failed_roll = v.spring("count-fail", failed.to_f32(), motion.SETTLE)
+        let total_roll = v.spring("count-total", total.to_f32(), motion.SETTLE)
         v.row("head", ui.Box { align: .Center, gap: 10.0 }, |mut v| {
-            v.text("title", "clot checks", title_st)
-            v.text("root", s.root, muted_st)
+            v.text("brand", "clot", brand_st)
+            v.text("title", "/ checks", muted_st)
             v.space()
-            v.text("filters", "filter: ${if s.filter.is_empty() { "(none)" } else { s.filter }}  ·  scenario: ${if s.scenario.is_empty() { "(all)" } else { s.scenario }}", faint_st)
+            v.text("root", s.root, faint_st)
+        })
+        v.rect("head-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
+        v.row("stats", ui.Box { align: .End, gap: 34.0 }, |mut v| {
+            stat_block(mut v, "stat-pass", "passed", "${roll(passed_roll)}", num_pass, micro_st)
+            stat_block(mut v, "stat-fail", "failed", "${roll(failed_roll)}", num_fail, micro_st)
+            stat_block(mut v, "stat-total", "total", "${roll(total_roll)}", num_total, micro_st)
+            v.space()
+            v.col("info", ui.Box { gap: 3.0 }, |mut v| {
+                v.text("filters", "filter · ${if s.filter.is_empty() { "(none)" } else { s.filter }}   scenario · ${if s.scenario.is_empty() { "(all)" } else { s.scenario }}", faint_st)
+                v.text("note", s.status_note, muted_st)
+            })
         })
         v.row("controls", ui.Box { gap: 8.0, align: .Center }, |mut v| {
-            ui.kit.button(mut v, "run-sel", "Run selected", ui.kit.ButtonStyle { kind: .Primary, size: .Md, radius: 8.0, disabled: s.running }, .Dark, Msg.RunSelected)
-            ui.kit.button(mut v, "run-all", "Run all", ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0, disabled: s.running }, .Dark, Msg.RunAll)
-            ui.kit.button(mut v, "rerun", "Rerun", ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0, disabled: s.running }, .Dark, Msg.Rerun)
-            ui.kit.button(mut v, "run-test-k", "Run test -k", ui.kit.ButtonStyle { kind: .Secondary, size: .Md, radius: 8.0, disabled: s.running }, .Dark, Msg.RunTestK)
-            ui.kit.button(mut v, "scenario", "Next scenario", ui.kit.ButtonStyle { kind: .Ghost, size: .Md, radius: 8.0, disabled: s.running }, .Dark, Msg.CycleScenario)
+            blood_button(mut v, "run-sel", "run selected", true, s.running, Msg.RunSelected)
+            blood_button(mut v, "run-all", "run all", false, s.running, Msg.RunAll)
+            blood_button(mut v, "rerun", "rerun", false, s.running, Msg.Rerun)
+            blood_button(mut v, "run-test-k", "run test -k", false, s.running, Msg.RunTestK)
+            blood_button(mut v, "scenario", "next scenario", false, s.running, Msg.CycleScenario)
         })
-        v.row("filter-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
-            v.text("filter-label", "Test filter (-k)", muted_st)
-            v.field("filter", "Substring for blood test -k", s.filter, ui.FieldSpec { w: .Fill, h: .Fixed(34.0) }, |move text| Msg.SetFilter { text: move text })
+        v.row("filter-row", ui.Box { gap: 10.0, align: .Center }, |mut v| {
+            v.text("filter-label", "test filter (-k)", muted_st)
+            v.field("filter", "substring for blood test -k", s.filter, ui.FieldSpec { w: .Fill, h: .Fixed(32.0) }, |move text| Msg.SetFilter { text: move text })
         })
-        v.text("note", s.status_note, muted_st)
-        v.row("body", ui.Box { h: .Fill, gap: 12.0, align: .Start }, |mut v| {
-            v.col("steps", ui.Box { w: .Fixed(390.0), h: .Fill, gap: 2.0, style: panel_st }, |mut v| {
+        v.row("body", ui.Box { h: .Fill, gap: 14.0, align: .Start }, |mut v| {
+            v.col("steps", ui.Box { w: .Fixed(400.0), h: .Fill, gap: 2.0, style: panel_st }, |mut v| {
                 for i in 0..s.steps.len() {
                     let st = s.steps[i]
                     let selected = i == s.selected
-                    let row_style = if selected { row_sel_st } else { row_st }
-                    let mark_st = match st.status {
-                        .Pass => pass_st,
-                        .Fail => fail_st,
-                        .Running => running_st,
-                        .Pending => faint_st,
+                    let sel = v.spring("sel-$i", if selected { 1.0 } else { 0.0 }, motion.SETTLE)
+                    let running = st.status == .Running
+                    let pulse_high = running && ((s.tick / 3u64) % 2u64 == 0u64)
+                    let pulse = v.spring("pulse-$i", if !running { 1.0 } else if pulse_high { 1.0 } else { 0.55 }, pop_token())
+                    let mark_color = match st.status {
+                        .Pass => ok_c,
+                        .Fail => fail_c,
+                        .Running => run_c,
+                        .Pending => t.subtle,
                     }
+                    let mark_st = v.style(ui.Style { color: .Some(mark_color), font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), scale: pulse })
+                    let row_style = v.style(ui.Style {
+                        bg: .Some(ui.Color.over_srgb(t.surface, t.accent, 0.11 * sel)),
+                        hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06)),
+                        radius: 4.0,
+                        pad: ui.Insets.xy(10.0, 7.0),
+                        scale: 1.0 + 0.012 * sel,
+                        anchor_x: 0.0,
+                        fade_enter: true,
+                        transition: .Curve(spring_soft),
+                    })
+                    let row_title_st = v.style(ui.Style {
+                        font: ui.Font.sized(12.5, if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }),
+                        color: .Some(if selected { t.text } else { t.muted }),
+                    })
+                    let meta_st = v.style(ui.Style { font: ui.Font.sized(11.0, mono), color: .Some(if running { run_c } else { t.subtle }) })
                     let title = step_title(st.kind, s.filter, s.scenario)
                     let meta = if st.status == .Pending {
                         status_label(st.status)
                     } else {
                         "${status_label(st.status)} · ${duration_label(st.elapsed_ms)}"
                     }
-                    v.row_ix(i, ui.Box { style: row_style, align: .Center, gap: 8.0 }, |mut v| {
+                    v.row_ix(i, ui.Box { style: row_style, align: .Center, gap: 10.0 }, |mut v| {
                         v.on_click(Msg.SelectStep { ix: i })
                         v.text("mark", status_mark(st.status), mark_st)
-                        v.text("title", title, if selected { title_st } else { muted_st })
+                        v.text("title", title, row_title_st)
                         v.space()
-                        v.text("meta", meta, faint_st)
+                        v.text("meta", meta, meta_st)
                     })
                 }
             })
-            v.col("output-panel", ui.Box { h: .Fill, gap: 6.0, style: panel_st }, |mut v| {
+            v.col("output-panel", ui.Box { h: .Fill, gap: 8.0, style: panel_st }, |mut v| {
                 let st = s.steps[s.selected]
                 let out_title = step_title(st.kind, s.filter, s.scenario)
                 v.row("out-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
@@ -317,15 +418,15 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
                     v.space()
                     v.text("out-meta", "${status_label(st.status)} · ${duration_label(st.elapsed_ms)} · exit ${st.exit_code}", muted_st)
                 })
-                v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.border) }) })
+                v.rect("rule", ui.Box { h: .Fixed(1.0), style: rule_st })
                 let lines = st.output.lines()
-                let total = lines.len()
-                let start = if total > 400u64 { total - 400u64 } else { 0u64 }
+                let total_lines = lines.len()
+                let start = if total_lines > 400u64 { total_lines - 400u64 } else { 0u64 }
                 v.scroll("output", ui.Box { h: .Fill, gap: 2.0 }, |mut v| {
-                    if total == 0u64 {
+                    if total_lines == 0u64 {
                         v.text("empty", "(no output yet)", faint_st)
                     }
-                    for k in start..total {
+                    for k in start..total_lines {
                         let line = lines[k]
                         v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| {
                             v.text("line", line, out_st)

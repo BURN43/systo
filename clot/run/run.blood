@@ -30,7 +30,10 @@ priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Std
 }
 
 priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { clot.Error } {
-    let root = clot.workspace.find_root(cwd)?
+    let root = match clot.v2.detect(cwd)? {
+        .V2(r) => return clot.v2.run_tasks(opts, args, r)?,
+        .V1 => clot.workspace.find_root(cwd)?,
+    }
     let ws = clot.workspace.load(root)?
     if !clot.inputs.in_git_repo(root)? {
         std.sys.Stdio.eprintln("clot: warning: not a git repository: inputs are the files on disk not matched by .gitignore")
@@ -58,6 +61,17 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
     let envs = clot.env.graph(ws, g, clot.env.current()?, clot.env.settings(turbo, opts.env_mode, opts.framework_inference)?)
     let hashes = clot.hash.graph(ws, turbo, g, envs)?
     let plans = cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)))?
+    let trace = opts.verbosity >= 2
+    if trace {
+        for i in 0..g.nodes.len() {
+            let n = g.nodes[i].clone()
+            let h = hashes[i].hash.clone()
+            std.sys.Stdio.eprintln("clot: trace: ${n.id}: hash $h")
+            std.sys.Stdio.eprintln("clot: trace: ${n.id}: cache key $h")
+            std.sys.Stdio.eprintln("clot: trace: ${n.id}: cache lookup ${cache_status(plans.get_cloned(i) ?? .None)}")
+            std.sys.Stdio.eprintln(clot.summary.env_line(n.id, envs[i]))
+        }
+    }
     let facts = task_facts(g, hashes, plans)
     if opts.dry == clot.cli.DryMode.Json {
         say(clot.summary.encode(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
@@ -67,6 +81,7 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         say(clot.summary.encode_text(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
         return 0
     }
+    let color = clot.summary.color_enabled(opts.color ?? std.sys.ColorMode.Auto, 1)
     let exec_opts = clot.exec.Options {
         root: root.clone(),
         command: clot.exec.script_command(ws.package_manager),
@@ -74,6 +89,8 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         concurrency,
         env: child_envs(envs, hashes),
         cache: plans,
+        color,
+        trace,
     }
     let report = clot.exec.run(g, exec_opts)?
     let results = report.results
@@ -94,7 +111,7 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
 }
 
 /// Each task's process environment, by node index: its filtered environment plus `TURBO_HASH`.
-priv fn child_envs(envs: Vec<clot.env.TaskEnv>, hashes: Vec<clot.hash.TaskHash>) -> Vec<Option<Vec<str>>> {
+pub fn child_envs(envs: Vec<clot.env.TaskEnv>, hashes: Vec<clot.hash.TaskHash>) -> Vec<Option<Vec<str>>> {
     let out: Vec<Option<Vec<str>>> = []
     for i in 0..envs.len() {
         out.push(.Some(clot.env.with_hash(envs[i], hashes[i].hash)))
@@ -104,7 +121,7 @@ priv fn child_envs(envs: Vec<clot.env.TaskEnv>, hashes: Vec<clot.hash.TaskHash>)
 
 /// Hash, inputs and predicted cache status of every task, keyed by task id. Hashes are taken
 /// before anything runs, as Turborepo does.
-priv fn task_facts(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, plans: Vec<Option<clot.cache.Plan>>) -> Map<str, clot.summary.TaskFacts> needs { std.sys.Fs } {
+pub fn task_facts(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, plans: Vec<Option<clot.cache.Plan>>) -> Map<str, clot.summary.TaskFacts> needs { std.sys.Fs } {
     let facts: Map<str, clot.summary.TaskFacts> = Map.new()
     for i in 0..g.nodes.len() {
         let h = hashes[i].clone()
@@ -124,7 +141,7 @@ priv fn cache_status(plan: Option<clot.cache.Plan>) -> str needs { std.sys.Fs } 
 /// reads nor writes; `--force` doesn't read but writes; `--cache=local:…` limits both; the log
 /// mode is `--output-logs`, else the task's `outputLogs`, else `full`. `cache_dir` is absolute.
 /// Persistent tasks are not special-cased: Turborepo stores and replays one that exits 0.
-priv fn cache_plans(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, opts: clot.cli.RunOptions, root: str, cache_dir: str) -> Vec<Option<clot.cache.Plan>> fails { clot.Error } {
+pub fn cache_plans(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, opts: clot.cli.RunOptions, root: str, cache_dir: str) -> Vec<Option<clot.cache.Plan>> fails { clot.Error } {
     let out: Vec<Option<clot.cache.Plan>> = []
     for i in 0..g.nodes.len() {
         let n = g.nodes[i].clone()
@@ -194,11 +211,11 @@ priv fn read_optional(path: str) -> Option<str> needs { std.sys.Fs } fails { clo
 }
 
 /// Unique enough for one repo: wall-clock nanoseconds.
-priv fn run_id() -> str needs { std.sys.Clock } {
+pub fn run_id() -> str needs { std.sys.Clock } {
     "${std.sys.Clock.wall().ns}"
 }
 
-priv fn say(s: str) needs { std.sys.Stdio } fails { clot.Error } {
+pub fn say(s: str) needs { std.sys.Stdio } fails { clot.Error } {
     std.sys.Stdio.write_out(s) catch {
         std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot write to stdout: $kind" },
     }

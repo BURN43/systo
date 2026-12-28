@@ -257,7 +257,13 @@ priv fn Builder.finish(b: Builder) -> TaskGraph fails { clot.Error } {
         let (package, task) = split_id(b.ids[i])
         let (dir, found_script) = dir_and_script(b.ws, package, task)
         let definition = definition_for(b.turbo, package, task)
-        let script: Option<str> = if definition is .None { .None } else { found_script }
+        let script: Option<str> = if definition is .None {
+            .None
+        } else if definition is .Some(d) && d.command is .Some(c) {
+            .Some(c.clone())
+        } else {
+            found_script
+        }
         let deps: Vec<u64> = []
         for d in dep_idx[i] {
             deps.push(position[d])

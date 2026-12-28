@@ -288,7 +288,10 @@ priv fn global_part_cached(ws: clot.workspace.Workspace, turbo: clot.config.Turb
     } else if lock.path != "" {
         put(mut h, lock.whole)
     } else {
-        put(mut h, file(manifest_path, .File)?)
+        let has_manifest = std.sys.Fs.exists(manifest_path) catch {
+            std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read $manifest_path: $kind" },
+        }
+        put(mut h, if has_manifest { file(manifest_path, .File)? } else { "" })
     }
     // a lockfile outside a sparse checkout still says which dependencies are meant
     for e in clot.inputs.sparse_cached(ws.root, mut icache)? {
@@ -327,6 +330,7 @@ priv fn global_part_cached(ws: clot.workspace.Workspace, turbo: clot.config.Turb
 /// The root `package.json` `engines` as JSON, `""` when absent.
 priv fn root_engines(path: str) -> str needs { std.sys.Fs } fails { clot.Error } {
     let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return "",
         std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read $path: $kind" },
         std.Malformed { .. } => fail clot.Error { message: "$path: not valid UTF-8" },
     }
