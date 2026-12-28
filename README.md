@@ -27,7 +27,8 @@ Prebuilt binaries are published on the
 [GitHub Releases page](https://github.com/BURN43/systo/releases) together with
 `SHA256SUMS`.
 
-Windows: experimental — not covered by CI parity runs; please report issues.
+Platforms: macOS (Apple silicon) and Linux x64/arm64. **Windows: use WSL for now** —
+WSL 2 runs the Linux binary. A native Windows build is planned.
 
 **npm** (package `systo`, command `systo`):
 
@@ -153,7 +154,8 @@ silently ignored.
 | macOS arm64 | Prebuilt binary, macOS 14.4 or newer (ad-hoc signed) |
 | Linux x86-64 | Prebuilt static musl binary, any distribution including Alpine |
 | Linux arm64 | Prebuilt static musl binary, any armv8 distribution |
-| Windows | Experimental (Blood's Windows support is experimental); no prebuilt binary |
+| Windows | Use WSL (Linux binary). Native build experimental (Blood's Windows support is experimental), no prebuilt binary; planned |
+| systo Compare app | macOS arm64 only in this beta; Linux and Windows planned |
 
 Intel Macs have no prebuilt binary.
 

@@ -43,7 +43,8 @@ First public beta. Previously named clot, then hemo (pre-release).
 - **Tracing with `-vv`** to inspect config, hashing and cache decisions.
 - **macOS Compare app (beta).** A native DMG that compares systo with
   Turborepo on a monorepo.
-- **Experimental Windows support** through Blood (no prebuilt binary yet).
+- **Windows:** use WSL 2 with the Linux binary. Native Windows support is experimental through Blood (no prebuilt binary yet).
+- **systo Compare** app ships for macOS arm64 only in this beta; Linux and Windows are planned.
 
 ### Platforms
 

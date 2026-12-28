@@ -14,7 +14,9 @@ Prebuilt binaries:
 
 Intel Macs and Windows have no prebuilt binary.
 
-Windows: experimental — not covered by CI parity runs; please report issues.
+Windows: use WSL (Windows Subsystem for Linux) and install the Linux binary there
+with any method below. `npx systo` in native PowerShell or cmd does not work yet
+(no Windows package). A native Windows build is experimental and planned.
 
 ## systo Compare (macOS app, beta)
 
@@ -31,7 +33,8 @@ A native app that compares systo with Turborepo on a monorepo, for macOS arm64
 4. First open: right-click (Control-click) **systo Compare** → **Open**, because
    the app is ad-hoc signed, not notarized. You only need to do this once.
 
-Windows and Linux app builds: later.
+The app is macOS-only in this beta. Linux and Windows builds are planned; on
+those systems use the `systo` command line.
 
 ## npm (JavaScript projects)
 
