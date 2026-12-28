@@ -1,71 +1,71 @@
-# systo
+<div align="center">
 
-**The simplicity of Turborepo. Without the JavaScript limitation.**
+<img src="docs/images/systo-mark.svg" alt="systo" width="96">
 
-A fast, language-agnostic monorepo task runner in a single native binary: run,
-orchestrate and cache tasks across any programming language.
+**systo — Turborepo's cache, stupidly fast, for every repo.**
+
+Up to 5× less overhead than Turborepo, a model-checked scheduler, works in repos
+without a task runner, and measures on your own repo whether it pays off.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/BURN43/systo/actions/workflows/ci.yml/badge.svg)](https://github.com/BURN43/systo/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/systo.svg)](https://www.npmjs.com/package/systo)
 [![Release](https://img.shields.io/github/v/release/BURN43/systo.svg)](https://github.com/BURN43/systo/releases)
 
-## Why systo
+</div>
 
-- **Drop-in for Turborepo 2.11.17.** Reads your existing `turbo.json` and
-  workspace; swap `turbo` for `systo`.
-- **Language-agnostic.** `systo.toml` runs commands in any language (Python, Go,
-  Rust, mixed), and `workspace.blood` / `package.blood` work with no config
-  file. JS workspaces keep working as before.
-- **One small native binary.** About 3 MB, no Node.js runtime required, no
-  daemon, local content-addressed cache, and no wrong cache hits. Parity and
-  benchmarks are scripted and include the cases where systo loses.
-
-## Install
-
-Prebuilt binaries are published on the
-[GitHub Releases page](https://github.com/BURN43/systo/releases) together with
-`SHA256SUMS`.
-
-Platforms: macOS (Apple silicon) and Linux x64/arm64. **Windows: use WSL for now** —
-WSL 2 runs the Linux binary. A native Windows build is planned.
-
-**npm** (package `systo`, command `systo`):
+<!-- HERO: replaced by the react-router measurement after Task 5b -->
+![systo Compare: choose a repo, measure, see the result](docs/images/systo-hero.gif)
 
 ```sh
-npm install --save-dev systo
-npx systo build
-```
-
-**Homebrew** (macOS arm64 and Linux):
-
-```sh
-brew tap BURN43/tap
-brew install systo
-```
-
-**Install script** (verifies the release checksum, installs to `~/.local/bin/systo`,
-no sudo):
-
-```sh
+brew tap BURN43/tap && brew install systo
+npm install --save-dev systo && npx systo build
 curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh
 ```
 
-**systo Compare** (macOS app, beta): download
-`systo-compare-<version>-macos-arm64.dmg` and `SHA256SUMS` from the
-[release page](https://github.com/BURN43/systo/releases), verify with
-`shasum -a 256 -c --ignore-missing SHA256SUMS`, drag **systo Compare** to
-Applications, and on first open right-click → **Open** (ad-hoc signed, not
-notarized). It compares systo with Turborepo on a monorepo: paste a local
-folder path or git URL (cloned shallowly), press **Compare**, and it runs
-`turbo --dry=json` and `systo --dry=json` only — no repository script is
-executed. The result is a short summary such as `systo 800ms · Turborepo 2.1s · 2.6×
-faster`; differing ids, raw output and **Run for real** live under
-**Details**, and a real run asks for explicit confirmation for that repo and
-task.
+Already have a `turbo.json`? Swap `turbo` for `systo`: `npx systo run build`.
+No task runner yet? `npx systo init` suggests a `turbo.json`.
 
-See [docs/installing.md](docs/installing.md) for options, manual installs and
-platform details.
+## Why systo
+
+1. **Up to 5.10× less runner overhead.** Planning, hashing and cache replay are
+   faster than Turborepo 2.11.17: on create-t3-turbo a dry run takes 9.7 ms vs
+   49.4 ms and a fully cached run 10.6 ms vs 47.0 ms. On a private 21-package
+   Next.js monorepo with 156 MB of build outputs, a fully cached run takes 81 ms
+   with systo vs 150 ms with Turborepo, with 4× less memory (21 tasks,
+   hyperfine 10 runs). Losses stay visible: cold runs on create-t3-turbo are
+   1.04× slower, and peak memory is higher on several public repos.
+   [Chart](docs/images/bench.svg) · [Numbers and method](docs/benchmarks.md).
+   On big public repos, astro (1 238 tasks) and n8n match Turborepo's task graph
+   and invalidation exactly; the rest, including open findings, are in
+   [bench/BIGREPOS.md](bench/BIGREPOS.md).
+2. **Model-checked scheduler.** `verify` explores the scheduler model and its
+   mutation tests must catch dependency, concurrency and fail-stop bugs; a
+   conformance layer records the real scheduler's decisions and replays every
+   trace through the model. A wrong cache hit is the failure that matters.
+   [systo/sched/sched_tests.blood](systo/sched/sched_tests.blood) ·
+   [parity](parity/README.md).
+3. **Every repo, runner or not.** Reads your existing `turbo.json` unchanged.
+   Repos without a task runner get `systo init` or the Compare app; `systo.toml`
+   runs Go, Rust, Python and mixed repos, and `workspace.blood` needs no config.
+   On big repos, `systo init` found tasks in react-router (31), hoppscotch (14)
+   and supabase (30). [bench/BIGREPOS.md](bench/BIGREPOS.md) ·
+   [docs/configuration.md](docs/configuration.md).
+4. **Built for coding agents.** Agents build and test constantly; cached
+   results save time and tokens. [docs/agents.md](docs/agents.md) lists the
+   commands, `--dry=json` fields, exit codes and rules, with a copyable prompt.
+5. **Built with Blood.** One ~3 MB native binary (Turborepo's install tree is
+   ~55 MB), no Node.js runtime, no daemon, written in Blood. The Compare app is
+   a native macOS app on Blood's UI library. [Sizes](docs/benchmarks.md).
+
+## Install
+
+Prebuilt binaries are on the
+[GitHub Releases page](https://github.com/BURN43/systo/releases) together with
+`SHA256SUMS`. The three lines above are Homebrew, npm and the install script
+(checksum-verified, installs to `~/.local/bin/systo`); options, manual installs
+and the **systo Compare** app (macOS, beta) are in
+[docs/installing.md](docs/installing.md).
 
 ## Quick start
 
@@ -112,6 +112,18 @@ Or just add a `workspace.blood` with `members` globs: Blood packages get
 default `build` and `test` tasks with no config file. Full schema and rules:
 [docs/configuration.md](docs/configuration.md).
 
+### Use with your coding agent
+
+Coding agents build and test constantly. Give yours systo so repeated runs
+come from the local cache and the task plan is explicit. Copy this prompt:
+
+```text
+Set up systo from https://github.com/BURN43/systo and read docs/agents.md. Use `systo run` for build, test and lint in this repo.
+```
+
+[docs/agents.md](docs/agents.md) covers the commands, `--dry=json` fields, exit
+codes and rules for agents.
+
 ### Sharing the cache in CI
 
 systo has no remote cache (yet). In CI, keep the local cache between runs with
@@ -130,16 +142,9 @@ GitHub Actions:
 Each run restores the newest cache from earlier runs, then saves its own.
 A cache entry is only reused when all task inputs match, as locally.
 
-## Use with your coding agent
-Coding agents build and test constantly. Give yours systo so repeated runs
-come from the local cache and the task plan is explicit. Copy this prompt:
-```text
-Set up systo from https://github.com/BURN43/systo and read docs/agents.md. Use `systo run` for build, test and lint in this repo.
-```
-[docs/agents.md](docs/agents.md) covers the commands, `--dry=json` fields, exit
-codes and rules for agents.
-
 ## Benchmarks
+
+![Fully cached run and one-file change times, systo vs Turborepo 2.11.17](docs/images/bench.svg)
 
 Measured by `sh bench/run.sh` against Turborepo 2.11.17 on public monorepos
 (Apple M5, 16 GB RAM, macOS 27.0.1; hyperfine mean over 5 runs). Current
@@ -159,9 +164,12 @@ slower, and peak memory is higher than Turborepo on several repositories
 (147 MiB vs 14 MiB on monorepo-benchmarks) while lower on others. Executable
 size is 1886 KiB vs 53873 KiB.
 
-What is measured, how to reproduce it, and the full tables (including losses
-and method): [docs/benchmarks.md](docs/benchmarks.md). Raw generated output:
-[bench/RESULTS.md](bench/RESULTS.md).
+These numbers measure runner overhead and skipped work, not build speed: real
+builds still spend their time in your scripts, which both tools invoke through
+your package manager. What is measured, how to reproduce it, and the full
+tables (including losses and method): [docs/benchmarks.md](docs/benchmarks.md).
+Raw generated output: [bench/RESULTS.md](bench/RESULTS.md). Big public repos:
+[bench/BIGREPOS.md](bench/BIGREPOS.md).
 
 ## Compatibility
 

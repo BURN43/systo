@@ -9,6 +9,8 @@ User-facing documentation:
 - [COMPATIBILITY.md](COMPATIBILITY.md) — Turborepo 2.11.17 feature matrix and
   known differences
 - [benchmarks.md](benchmarks.md) — what is measured and how to reproduce it
+- [agents.md](agents.md) — commands, `--dry=json`, exit codes and rules for
+  coding agents
 - [releasing.md](releasing.md) — release process for maintainers
 - [adr/](adr/) — architecture decision records
 
