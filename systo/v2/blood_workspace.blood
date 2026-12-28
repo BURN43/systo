@@ -297,6 +297,7 @@ pub fn to_turbo(cfg: Config, ws: systo.workspace.Workspace, blood: Vec<BloodPkg>
             }
         }
     }
+    let has_blood = !blood.is_empty()
     for b in blood {
         let name = b.name.clone()
         let global_build = tasks.lookup("build")
@@ -327,6 +328,19 @@ pub fn to_turbo(cfg: Config, ws: systo.workspace.Workspace, blood: Vec<BloodPkg>
                 depends_on: .Some(["^test"]),
                 command: .Some(test_cmd),
             })
+        }
+    }
+    if has_blood {
+        for task in ["check", "lint"] {
+            let defined = tasks.contains("//#$task") || tasks.contains("$task")
+            if !defined {
+                let cmd = if task == "check" {
+                    "blood check --slot systo-root-check"
+                } else {
+                    "blood lint --slot systo-root-lint"
+                }
+                tasks.insert("//#$task", systo.config.TaskDef { command: .Some(cmd.clone()) })
+            }
         }
     }
     // no packages: top-level tasks run in the repo root (`//#task`)

@@ -490,3 +490,86 @@ test "Blood workspace: Blood tasks use distinct slots and non-native entries get
         assert r8?
     }
 }
+
+@timeout(ms: 120000)
+test "Blood workspace: default check and lint run once at the workspace root and respect overrides" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-checklint")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n}\n")
+        let r3 = try t_put("$root/systo.toml", "[tasks.lint]\ncommand = \"echo custom\"\n")
+        let r4 = try {
+            let (ws, turbo) = load(root)?
+            let g = systo.graph.build(ws, turbo.clone(), ["check", "lint", "//#check"])?
+            let ids: Vec<str> = []
+            for n in g.nodes { ids.push(n.id.clone()) }
+            assert ids.contains("//#check") && !ids.contains("app#check")
+            assert !ids.contains("//#lint") && ids.contains("app#lint")
+            assert (turbo.tasks.lookup("//#check") ?? systo.config.TaskDef {}).command == .Some("blood check --slot systo-root-check")
+            assert turbo.tasks.lookup("//#lint") is .None
+            assert (turbo.tasks.lookup("lint") ?? systo.config.TaskDef {}).command == .Some("echo custom")
+            assert turbo.tasks.lookup("verify") is .None && turbo.tasks.lookup("//#verify") is .None
+            true
+        }
+        let r5 = try t_put("$root/systo.toml", "")
+        let r6 = try {
+            let (ws, turbo) = load(root)?
+            let g = systo.graph.build(ws, turbo.clone(), ["check", "lint"])?
+            let ids: Vec<str> = []
+            for n in g.nodes { ids.push(n.id.clone()) }
+            assert ids.contains("//#check") && ids.contains("//#lint")
+            assert (turbo.tasks.lookup("//#lint") ?? systo.config.TaskDef {}).command == .Some("blood lint --slot systo-root-lint")
+            assert turbo.tasks.lookup("verify") is .None && turbo.tasks.lookup("//#verify") is .None
+            true
+        }
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        assert r6?
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood workspace: blood pkg fetch runs once before a Blood task and not on a cache hit" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        std.sys.Env.Test.set("TMPDIR", "/tmp")
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-fetch")?
+        let root = t.path()
+        std.sys.Env.Test.set("HOME", root.clone())
+        std.sys.Env.Test.set("PATH", "$root/bin:/usr/bin:/bin")
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n}\n")
+        let r3 = try t_put("$root/app/app_tests.blood", "test \"app ok\" { assert true }\n")
+        let r4 = try t_put("$root/package.lock", "Lock { deps: [] }\n")
+        let r5 = try t_put("$root/bin/blood", "#!/bin/sh\necho \"$$@\" >> \"$root/blood.log\"\nexit 0\n")
+        let r6 = try {
+            let cmd = std.sys.command("chmod")
+            cmd.args.push("+x")
+            cmd.args.push("$root/bin/blood")
+            let out = std.sys.Process.run_status(cmd)?
+            out.status == (std.sys.Exit.Code { code: 0 })
+        }
+        let cache = "$root/cache"
+        let code1 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
+        let out1 = stdout_text()
+        let log1 = t_read("$root/blood.log")
+        let code2 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
+        let out2 = stdout_text()
+        let log2 = t_read("$root/blood.log")
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        assert r6?
+        assert code1 == 0 && out1.contains("cache miss")
+        assert log1 == "pkg fetch\ntest app_tests.blood --slot systo-app-test\n"
+        assert code2 == 0 && out2.contains("cache hit")
+        assert log2 == log1
+    }
+}

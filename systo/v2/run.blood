@@ -77,6 +77,9 @@ pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, root: str) -> u8 ne
         systo.run.say(systo.summary.encode_text(systo.summary.with_facts(systo.summary.of_dry(g, info), facts)))?
         return 0
     }
+    if opts.dry == systo.cli.DryMode.Off && file_exists(systo.workspace.join_rel(root, "package.lock"))? && blood_needs_run(g, plans) {
+        blood_fetch(root)?
+    }
     let exec_opts = systo.exec.Options {
         root: root.clone(),
         command: systo.exec.script_command(ws.package_manager),
@@ -100,6 +103,42 @@ pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, root: str) -> u8 ne
         std.sys.Stdio.eprintln("systo: run summary: $path")
     }
     code
+}
+
+priv fn blood_needs_run(g: systo.graph.TaskGraph, plans: Vec<Option<systo.cache.Plan>>) -> bool needs { std.sys.Fs } {
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i].clone()
+        let .Some(cmd) = n.definition.command else { continue }
+        if !cmd.starts_with("blood ") { continue }
+        let p = plans.get_cloned(i) ?? .None
+        let hit = if p is .Some(plan) { plan.read && systo.cache.has(plan) } else { false }
+        if !hit { return true }
+    }
+    false
+}
+
+priv fn blood_fetch(root: str) needs { std.sys.Process, std.sys.Env } fails { systo.Error } {
+    let vars = systo.env.current()?
+    let keys: Vec<str> = []
+    for k in vars.keys_view() { keys.push(k.clone()) }
+    keys.sort()
+    let env_entries: Vec<str> = []
+    for k in keys { env_entries.push("$k=${vars.get(k.clone()) ?? ""}") }
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push("blood pkg fetch")
+    cmd.cwd = root.clone()
+    cmd.env = .Some(env_entries)
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot run `blood pkg fetch`: $kind" },
+    }
+    if out.status != (std.sys.Exit.Code { code: 0 }) {
+        let detail = if out.stderr.trim() != "" { out.stderr.trim() } else { out.stdout.trim() }
+        if detail != "" {
+            fail systo.Error { message: "`blood pkg fetch` failed: $detail" }
+        }
+        fail systo.Error { message: "`blood pkg fetch` failed" }
+    }
 }
 
 priv fn file_exists(path: str) -> bool needs { std.sys.Fs } fails { systo.Error } {
