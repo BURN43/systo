@@ -124,10 +124,12 @@ pub fn graph(ws: clot.workspace.Workspace, g: clot.graph.TaskGraph) -> Vec<TaskH
     let out: Vec<TaskHash> = []
     for i in 0..g.nodes.len() {
         let n = g.nodes[i].clone()
-        if !by_dir.contains(n.dir) {
-            by_dir.insert(n.dir.clone(), package_files(ws, n.dir)?)
+        // tasks of one package with the same `inputs` share their listing
+        let key = "${n.dir}\u{0}${std.text.join(n.definition.inputs ?? [], "\u{0}")}\u{0}${n.definition.inputs.is_some()}"
+        if !by_dir.contains(key) {
+            by_dir.insert(key.clone(), task_files(ws, n.dir, n.definition.inputs)?)
         }
-        let fs = by_dir.get(n.dir) ?? []
+        let fs = by_dir.get(key) ?? []
         let deps: Vec<(str, str)> = []
         for d in n.deps {
             // `g` is in topological order: dependencies are hashed already
@@ -166,6 +168,13 @@ priv fn external_deps_part(_ws: clot.workspace.Workspace, _n: clot.graph.TaskNod
 /// its `package.json` and `turbo.json` if they exist. Nested packages (all packages, for the
 /// root package) and `.clot` are left out.
 pub fn package_files(ws: clot.workspace.Workspace, dir: str) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    task_files(ws, dir, .None)?
+}
+
+/// The input files of a task of the package in `dir` (relative to the root) selected by its
+/// `inputs` (`clot.inputs.select`), hashed. The default listing leaves out nested packages (all
+/// packages, for the root package) and `.clot`.
+pub fn task_files(ws: clot.workspace.Workspace, dir: str, inputs: Option<Vec<str>>) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let skip: Vec<str> = [".clot"]
     for p in ws.packages {
         if p.dir == dir { continue }
@@ -176,5 +185,5 @@ pub fn package_files(ws: clot.workspace.Workspace, dir: str) -> Vec<FileHash> ne
         }
     }
     let abs = clot.workspace.join_rel(ws.root, dir)
-    files(abs, clot.inputs.with_config_files(abs, clot.inputs.list(abs, skip)?)?)?
+    files(abs, clot.inputs.select(ws.root, abs, inputs, skip)?)?
 }

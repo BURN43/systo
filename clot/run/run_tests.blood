@@ -288,3 +288,27 @@ test "a package turbo.json is an input of that package's tasks; editing it chang
         assert b.get("app#build")?.0 != a.get("app#build")?.0
     }
 }
+
+test "a task's inputs globs select its files; an edit outside them keeps its hash" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try {
+            three_packages(root, "echo lib")?
+            put("$root/turbo.json", "{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"], \"inputs\": [\"$$TURBO_DEFAULT$$\", \"!**/*.md\"] }, \"lint\": { \"inputs\": [\"src/**\"] } } }")?
+            put("$root/packages/ui/src/index.ts", "export {}\n")?
+            put("$root/packages/ui/README.md", "docs\n")?
+        }
+        let a: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        let r2 = try put("$root/packages/ui/README.md", "more docs\n")
+        let b: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        t.close()?
+        r?
+        r2?
+        let a = a ?? Map.new()
+        let b = b ?? Map.new()
+        let (ui_a, ui_inputs) = a.get("ui#build")?
+        assert ui_inputs == ["package.json", "src/index.ts"]
+        assert b.get("ui#build")?.0 == ui_a
+    }
+}

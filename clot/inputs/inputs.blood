@@ -17,7 +17,9 @@ pub struct Entry {
 ///   ones, `.git/info/exclude`, the global excludes file), sees hidden files and does not read
 ///   `.ignore`/`.rgignore` (git doesn't);
 /// - plus every file in the git index under `dir` that the walk skipped and that still exists
-///   (files force-added with `git add -f` despite an ignore rule).
+///   (files force-added with `git add -f` despite an ignore rule);
+/// - plus, as Turborepo does, the files below every listed symlink to a directory (followed, no
+///   ignore rules); the link itself stays an entry of its own.
 ///
 /// `skip` are directories relative to `dir` left out completely (nested packages, `.clot`).
 /// Answers the entries sorted by path. Anything that can't be read fails: a file is never
@@ -52,6 +54,16 @@ pub fn list(dir: str, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.
         }
         seen.insert(p.clone())
         out.push(Entry { path: p.clone(), kind })
+    }
+    // Turborepo also hashes the files below a symlinked directory (git lists only the link)
+    let links: Vec<str> = []
+    for e in out {
+        if e.kind == std.sys.FileKind.Symlink { links.push(e.path.clone()) }
+    }
+    if !links.is_empty() {
+        for e in walk_globs(dir, links, [], std.path.join(dir, ".clot"), true)? {
+            if e.path.contains("/") && !skipped(e.path, skip) && seen.insert(e.path.clone()) { out.push(e.clone()) }
+        }
     }
     out.sort_by { a, b => a.path.cmp(b.path) }
     out

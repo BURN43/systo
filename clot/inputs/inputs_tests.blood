@@ -82,7 +82,7 @@ priv fn edge_repo(root: str) needs { std.sys.Fs, std.sys.Process } fails { clot.
     put("$p/untracked.ts", "u\n")?
 }
 
-test "listing equals git ls-files --cached --others --exclude-standard on an edge-case repo" {
+test "listing equals git ls-files --cached --others --exclude-standard plus symlinked directories' files" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let t = std.test.TempDir.with_prefix("clot-inputs")?
         let root = t.path()
@@ -96,6 +96,10 @@ test "listing equals git ls-files --cached --others --exclude-standard on an edg
         for w in want? {
             if !w.starts_with(".clot/") { want_paths.push(w.clone()) }
         }
+        // Turborepo follows the symlinked directory git lists as a link
+        want_paths.push("link-dir/a b ü.ts")
+        want_paths.push("link-dir/index.ts")
+        want_paths.sort()
         assert got_paths == want_paths
         assert got_paths.contains("generated/forced.txt")
         assert !got_paths.contains("generated/plain.txt")
@@ -141,7 +145,7 @@ test "symlinks are listed as symlinks, files as files" {
         t.close()?
         r?
         for e in got? {
-            if e.path.starts_with("link-") {
+            if e.path.starts_with("link-") && !e.path.contains("/") {
                 assert e.kind == std.sys.FileKind.Symlink
             } else {
                 assert e.kind == std.sys.FileKind.File
