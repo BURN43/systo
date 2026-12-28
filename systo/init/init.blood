@@ -210,7 +210,7 @@ priv fn non_ignored(root: str, dir: str) -> Set<str> needs { std.sys.Fs } fails 
         if e.kind == std.sys.FileKind.Dir { continue }
         if prefix == "" {
             let _ = out.insert(e.rel.clone())
-        } else if e.rel.starts_with(prefix.clone()) {
+        } else if e.rel.starts_with(prefix) {
             let _ = out.insert(e.rel[prefix.len()..e.rel.len()].clone())
         }
     }
@@ -237,7 +237,7 @@ pub fn diff_created(ws: systo.workspace.Workspace, before: Snapshot, after: Snap
             if old.contains(f.path.clone()) { continue }
             if is_cache_path(f.path.clone()) { continue }
             if !allowed.contains(f.path.clone()) { continue }
-            if excluded.contains(std.path.normalize(std.path.join(ws.root.clone(), f.path.clone()))) { continue }
+            if excluded.contains(std.path.normalize(std.path.join(ws.root, f.path.clone()))) { continue }
             if pa.name == systo.workspace.ROOT_NAME {
                 let in_pkg = false
                 for p in ws.packages {
@@ -509,8 +509,13 @@ fn task_entry(key: str, lines: Vec<str>) -> str {
 }
 
 fn json_has_key(path: str, key: str) -> bool needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text(path) catch { _e => return false }
-    let v = std.json.Value.parse(text) catch { _e => return false }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return false,
+        std.Malformed { .. } => return false,
+    }
+    let v = std.json.Value.parse(text) catch {
+        std.json.Bad { .. } => return false,
+    }
     v.get_view(key).is_some()
 }
 
@@ -518,7 +523,7 @@ fn note_nested_runners(ws: systo.workspace.Workspace) needs { std.sys.Fs, std.sy
     let wireit = json_has_key(std.path.join(ws.root.clone(), "package.json"), "wireit")
     if !wireit {
         for p in ws.packages {
-            if json_has_key(std.path.join(ws.root.clone(), std.path.join(p.dir.clone(), "package.json")), "wireit") { wireit = true }
+            if json_has_key(std.path.join(ws.root, std.path.join(p.dir, "package.json")), "wireit") { wireit = true }
         }
     }
     if wireit {
@@ -857,7 +862,7 @@ pub fn run(opts: systo.cli.InitOptions, cwd: str) -> bool needs { std.sys.Fs, st
     if opts.observe is .Some(o) {
         if o.contains(",") {
             for part in std.text.split(o.clone(), ",") {
-                snapshot_files.push(if std.path.is_abs(part.clone()) { std.path.normalize(part.clone()) } else { std.path.normalize(std.path.join(cwd.clone(), part.clone())) })
+                snapshot_files.push(if std.path.is_abs(part) { std.path.normalize(part.clone()) } else { std.path.normalize(std.path.join(cwd.clone(), part.clone())) })
             }
         } else {
             snapshot_files.push(if std.path.is_abs(o.clone()) { std.path.normalize(o.clone()) } else { std.path.normalize(std.path.join(cwd.clone(), o.clone())) })
