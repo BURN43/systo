@@ -405,7 +405,12 @@ pub fn generate(ws: systo.workspace.Workspace, extra_tasks: Vec<str>, observed: 
         entries.push("    \"$name\": {\n      ${std.text.join(lines, sep)}\n    }")
     }
     for o in overrides {
-        entries.push("    \"${o.0}#build\": {\n      \"outputs\": ${json_str_list(o.1)}\n    }")
+        // Turborepo's pkg#task entry replaces the generic task definition, so an override must
+        // repeat every field the generic build has (at least dependsOn) and only change outputs.
+        let o_lines: Vec<str> = []
+        if !ws.single_package { o_lines.push("\"dependsOn\": [\"^build\"]") }
+        o_lines.push("\"outputs\": ${json_str_list(o.1)}")
+        entries.push("    \"${o.0}#build\": {\n      ${std.text.join(o_lines, ",\n      ")}\n    }")
     }
     out.push(std.text.join(entries, ",\n"))
     out.push("\n  }\n}\n")
@@ -416,6 +421,51 @@ fn exists(path: str) -> bool needs { std.sys.Fs } fails { systo.Error } {
     std.sys.Fs.exists(path) catch {
         std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $path: $kind" },
     }
+}
+
+/// Self-check after generation: loading the suggested config through the normal loader must
+/// give every task the same dependencies as the same config without package overrides.
+/// A pkg#task key replaces the generic task in Turborepo, so forgetting a field would drop
+/// dependencies and cause wrong cache hits.
+pub fn check_generated(ws: systo.workspace.Workspace, json: str) -> bool fails { systo.Error } {
+    let turbo = systo.config.parse_turbo(json, "generated turbo.json")?
+    let plain_tasks: Map<str, systo.config.TaskDef> = Map.new()
+    let task_names: Vec<str> = []
+    for k in turbo.tasks.keys_view() {
+        if k.contains("#") { continue }
+        plain_tasks.insert(k.clone(), turbo.tasks.get_cloned(k.clone()) ?? systo.config.TaskDef {})
+        task_names.push(k.clone())
+    }
+    let plain = systo.config.TurboJson {
+        extends: turbo.extends.clone(),
+        tasks: plain_tasks,
+        global_dependencies: turbo.global_dependencies.clone(),
+        global_env: turbo.global_env.clone(),
+        global_pass_through_env: turbo.global_pass_through_env.clone(),
+        cache_dir: turbo.cache_dir.clone(),
+        cache_max_size: turbo.cache_max_size.clone(),
+        env_mode: turbo.env_mode.clone(),
+        concurrency: turbo.concurrency.clone(),
+    }
+    let with_generated = systo.graph.build(ws, turbo, task_names.clone())?
+    let without = systo.graph.build(ws, plain, task_names)?
+    let expected: Map<str, Vec<str>> = Map.new()
+    for n in without.nodes {
+        let ds: Vec<str> = []
+        for d in n.deps { ds.push(without.nodes[d].id.clone()) }
+        ds.sort()
+        expected.insert(n.id.clone(), ds)
+    }
+    for n in with_generated.nodes {
+        let got: Vec<str> = []
+        for d in n.deps { got.push(with_generated.nodes[d].id.clone()) }
+        got.sort()
+        let want = expected.get_cloned(n.id.clone()) ?? ["<missing>"]
+        if got != want {
+            fail systo.Error { message: "internal error: generated config changes dependencies of ${n.id} (got [${std.text.join(got, ", ")}], expected [${std.text.join(want, ", ")}]); refusing to write it" }
+        }
+    }
+    true
 }
 
 /// Runs `systo init`.
@@ -436,6 +486,7 @@ pub fn run(opts: systo.cli.InitOptions, cwd: str) -> bool needs { std.sys.Fs, st
         observed = .Some(diff_outputs(p.0, p.1))
     }
     let json = generate(ws, opts.extra_tasks, observed)?
+    let _ = check_generated(ws, json.clone())?
     if opts.print {
         std.sys.Stdio.write_out(json) catch {
             std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot write to stdout: $kind" },

@@ -1,0 +1,113 @@
+{
+  "scenario": "override-deps",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "dry",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "@x/web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "@x/lib#build"
+          ],
+          "inputs": [
+            "package.json",
+            "src/page.tsx"
+          ]
+        }
+      }
+    },
+    {
+      "step": 2,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "@x/web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "@x/lib#build"
+          ],
+          "inputs": [
+            "package.json",
+            "src/page.tsx"
+          ]
+        }
+      },
+      "executed": [
+        "@x/web#build"
+      ],
+      "artifacts": {
+        "apps/web/.next/index.txt": "56f6e6304d02"
+      }
+    },
+    {
+      "step": 3,
+      "kind": "edit",
+      "description": "write packages/lib/src/index.ts"
+    },
+    {
+      "step": 4,
+      "kind": "dry",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "@x/web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "@x/lib#build"
+          ],
+          "inputs": [
+            "package.json",
+            "src/page.tsx"
+          ]
+        }
+      }
+    },
+    {
+      "step": 5,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "@x/web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "@x/lib#build"
+          ],
+          "inputs": [
+            "package.json",
+            "src/page.tsx"
+          ]
+        }
+      },
+      "executed": [
+        "@x/web#build"
+      ],
+      "artifacts": {
+        "apps/web/.next/index.txt": "56f6e6304d02"
+      }
+    },
+    {
+      "step": 6,
+      "kind": "read",
+      "path": "apps/web/.next/index.txt",
+      "content": "built\n"
+    }
+  ]
+}

@@ -43,7 +43,9 @@ test "init --print suggests tasks, dependencies and per-framework outputs for a 
         assert tasks.get("dev")?.get("cache")?.as_bool() == .Some(false)
         assert tasks.get("dev")?.get("persistent")?.as_bool() == .Some(true)
         assert tasks.get("@x/web#build")?.get("outputs")?.len() == 2
+        assert tasks.get("@x/web#build")?.get("dependsOn")?.at(0)?.as_str() == .Some("^build")
         assert tasks.get("@x/lib#build")?.get("outputs")?.at(0)?.as_str() == .Some("dist/**")
+        assert tasks.get("@x/lib#build")?.get("dependsOn")?.at(0)?.as_str() == .Some("^build")
         // the suggestion parses with the v1 loader
         let _ = systo.config.parse_turbo(out, "turbo.json")?
     }
@@ -423,5 +425,59 @@ test "cli parses init options and --config precedence" {
     match systo.cli.parse(["run", "build", "--config", "alt.json"])? {
         .Run(o) => assert o.config_file == .Some("alt.json"),
         _ => assert false,
+    }
+}
+
+@timeout(ms: 120000)
+test "generated override keeps ^build: changing a dependency invalidates a package with an outputs override" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-override")?
+        let root = t.path()
+        let r1 = try put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"pnpm@10.4.1\" }")
+        let r2 = try put("$root/pnpm-workspace.yaml", "packages:\n  - \"apps/*\"\n  - \"packages/*\"\n")
+        let r3 = try put("$root/packages/lib/package.json", "{ \"name\": \"@x/lib\", \"scripts\": { \"test\": \"echo t\" } }")
+        let r4 = try put("$root/packages/lib/src/index.ts", "export const x = 1\n")
+        let r5 = try put("$root/apps/web/package.json", "{ \"name\": \"@x/web\", \"scripts\": { \"build\": \"next build\" }, \"dependencies\": { \"@x/lib\": \"workspace:*\", \"next\": \"14.0.0\" } }")
+        let r6 = try put("$root/apps/web/src/page.tsx", "export default 1\n")
+        let code_init = systo.run.execute(["init"], root)
+        let code1 = systo.run.execute(["run", "build", "--dry=json"], root)
+        let all1 = stdout_text()
+        let base = all1.len()
+        let r7 = try put("$root/packages/lib/src/index.ts", "export const x = 2\n")
+        let code2 = systo.run.execute(["run", "build", "--dry=json"], root)
+        let all2 = stdout_text()
+        t.close()?
+        r1?
+        r2?
+        r3?
+        r4?
+        r5?
+        r6?
+        r7?
+        let web_hash1 = ""
+        let web_hash2 = ""
+        let web_deps: Vec<str> = []
+        let j1 = all1.find("{") ?? 0
+        let d1 = std.json.Value.parse(all1[j1..base])?
+        let web1 = d1.get("tasks")?
+        for i in 0..web1.len() {
+            let t1 = web1.at(i)?
+            if t1.get("taskId")?.as_str() == .Some("@x/web#build") {
+                web_hash1 = t1.get("hash")?.as_str() ?? ""
+                let ds = t1.get("dependencies")?
+                for j in 0..ds.len() { web_deps.push(ds.at(j)?.as_str() ?? "") }
+            }
+        }
+        let d2 = std.json.Value.parse(all2[base..all2.len()])?
+        let web2 = d2.get("tasks")?
+        for i in 0..web2.len() {
+            let t2 = web2.at(i)?
+            if t2.get("taskId")?.as_str() == .Some("@x/web#build") {
+                web_hash2 = t2.get("hash")?.as_str() ?? ""
+            }
+        }
+        assert code_init == 0 && code1 == 0 && code2 == 0
+        assert web_deps == ["@x/lib#build"]
+        assert web_hash1 != "" && web_hash2 != "" && web_hash1 != web_hash2
     }
 }

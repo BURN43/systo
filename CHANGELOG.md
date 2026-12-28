@@ -9,6 +9,13 @@ pre-release.
 
 ### Fixed
 
+- **`systo init` package overrides keep the generic task definition.** A
+  `pkg#build` entry replaces `build` in Turborepo, so emitted overrides now
+  repeat `dependsOn` (and any other generic fields); previously they dropped
+  `^build`, letting a dependency change produce a wrong cache hit. `init`
+  verifies the generated config's dependencies against the no-override graph
+  and refuses to write it on mismatch.
+
 - **`systo init --snapshot` now sees gitignored build outputs** (`.next`,
   `dist`, …), so `--observe` learns real `build` outputs instead of emitting
   none. When a package with a build script has no observed outputs, framework
