@@ -1,9 +1,9 @@
-/// Process launching and message plumbing shared by the TUI worker, headless mode and tests.
+/// Process launching and message plumbing shared by the native UI worker, headless mode and tests.
 namespace checkui
 
 pub struct RunJob {
     pub indices: Vec<u64>
-    pub ctx: Ctx
+    pub ctx: Context
     pub started_ms: i64
 }
 
@@ -11,13 +11,17 @@ pub struct RunJob {
 pub enum Msg {
     RunSelected
     RunAll
-    EditFilter
+    Rerun
+    RunTestK
     CycleScenario
+    SelectStep { ix: u64 }
+    SetFilter { text: str }
+    Poll
     StepStart { ix: u64 }
     StepOutput { ix: u64, text: str }
     StepTick { ix: u64, elapsed_ms: u64 }
     StepDone { ix: u64, ok: bool, exit_code: i64, elapsed_ms: u64 }
-    RunDone { started_ms: i64, elapsed_ms: u64 }
+    RunDone { started_ms: i64, elapsed_ms: u64, report_error: Option<str> }
 }
 
 pub struct Capture {
@@ -42,27 +46,25 @@ pub fn is_success(status: std.sys.Exit) -> bool {
     }
 }
 
-fn spawn_step(kind: StepKind, ctx: Ctx) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+fn spawn_step(kind: StepKind, ctx: Context) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
     let argv = command_for(kind, ctx.blood_bin, ctx.filter, ctx.scenario)
     let cmd = std.sys.argv_command(argv)
     std.sys.in_dir(mut cmd, ctx.root)
     std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
 }
 
-fn notify(sink: std.sync.Sink<Msg>, waker: terminal.Waker, move msg: Msg) needs { terminal.TermWakeSys } {
+fn notify(sink: std.sync.Sink<Msg>, move msg: Msg) {
     let _ = sink.send(move msg)
-    let _ = waker.wake()
 }
 
 /// Runs one step with a pipe and reports output/tick/done messages for live display.
 pub fn run_step_streaming(
     ix: u64,
     kind: StepKind,
-    ctx: Ctx,
+    ctx: Context,
     sink: std.sync.Sink<Msg>,
-    waker: terminal.Waker,
-) needs { std.sys.Process, terminal.TermWakeSys } {
-    notify(sink, waker, Msg.StepStart { ix })
+) -> Capture needs { std.sys.Process } {
+    notify(sink, Msg.StepStart { ix })
     let t0 = std.perf.now_ns()
     let child_opt: Option<std.sys.IoChild> = try {
         .Some(spawn_step(kind, ctx)?)
@@ -70,11 +72,13 @@ pub fn run_step_streaming(
         std.sys.IoError { .. } => .None
     }
     let .Some(child) = child_opt else {
-        notify(sink, waker, Msg.StepOutput { ix, text: "could not start command\n" })
-        notify(sink, waker, Msg.StepDone { ix, ok: false, exit_code: -1, elapsed_ms: 0 })
-        return
+        let msg = "could not start command\n"
+        notify(sink, Msg.StepOutput { ix, text: "could not start command\n" })
+        notify(sink, Msg.StepDone { ix, ok: false, exit_code: -1, elapsed_ms: 0 })
+        return Capture { ok: false, exit_code: -1, elapsed_ms: 0, output: msg }
     }
     let buf = std.bytes.Bytes.new()
+    let text = ""
     loop {
         buf.clear()
         let polled: Option<u64> = try {
@@ -84,7 +88,9 @@ pub fn run_step_streaming(
         }
         if polled is .Some(n) {
             if n == 0u64 { break }
-            notify(sink, waker, Msg.StepOutput { ix, text: std.text.from_utf8_lossy(buf.view_of()) })
+            let chunk = std.text.from_utf8_lossy(buf.view_of())
+            text.push(chunk)
+            notify(sink, Msg.StepOutput { ix, text: chunk })
         } else {
             let exited: Option<std.sys.Exit> = try {
                 child.try_wait()?
@@ -94,7 +100,7 @@ pub fn run_step_streaming(
             if exited is .Some(_) { break }
         }
         let now = std.perf.now_ns()
-        notify(sink, waker, Msg.StepTick { ix, elapsed_ms: (now - t0) / 1_000_000u64 })
+        notify(sink, Msg.StepTick { ix, elapsed_ms: (now - t0) / 1_000_000u64 })
     }
     let closed: Option<std.sys.Output> = try {
         .Some(child.close()?)
@@ -104,35 +110,52 @@ pub fn run_step_streaming(
     let elapsed = (std.perf.now_ns() - t0) / 1_000_000u64
     if closed is .Some(out) {
         if !out.stderr.is_empty() {
-            notify(sink, waker, Msg.StepOutput { ix, text: out.stderr.clone() })
+            text.push(out.stderr)
+            notify(sink, Msg.StepOutput { ix, text: out.stderr.clone() })
         }
-        notify(sink, waker, Msg.StepDone { ix, ok: is_success(out.status), exit_code: exit_code(out.status), elapsed_ms: elapsed })
+        notify(sink, Msg.StepDone { ix, ok: is_success(out.status), exit_code: exit_code(out.status), elapsed_ms: elapsed })
+        Capture { ok: is_success(out.status), exit_code: exit_code(out.status), elapsed_ms: elapsed, output: text }
     } else {
-        notify(sink, waker, Msg.StepDone { ix, ok: false, exit_code: -1, elapsed_ms: elapsed })
+        notify(sink, Msg.StepDone { ix, ok: false, exit_code: -1, elapsed_ms: elapsed })
+        Capture { ok: false, exit_code: -1, elapsed_ms: elapsed, output: text }
     }
 }
 
-/// Background worker: runs queued jobs until the job channel closes.
-pub fn worker_run(jobs: std.sync.Channel<RunJob>, out_sink: std.sync.Sink<Msg>, waker: terminal.Waker) needs { std.sys.Process, terminal.TermWakeSys } {
+/// Background worker: runs queued jobs until the stop flag is set or the job channel closes.
+pub fn worker_run(jobs: std.sync.Channel<RunJob>, out_sink: std.sync.Sink<Msg>, stop_box: u64) needs { std.sys.Process, std.sys.Fs } {
     loop {
-        let job_opt: Option<RunJob> = try {
-            .Some(jobs.recv()?)
-        } catch {
-            std.sync.ChannelClosed { .. } => .None
+        let stopped = std.hot.with_box<std.sync.Atomic<u32>, bool>(stop_box, |a| a.load(.Acquire) != 0u32)
+        if stopped { break }
+        let job_opt: Option<RunJob> = match jobs.recv_timeout(50_000_000u64) {
+            .Ok(job) => .Some(job.clone()),
+            .Err(.Timeout) => .None,
+            .Err(.Closed) => break,
         }
-        let .Some(job) = job_opt else { break }
+        let .Some(job) = job_opt else { continue }
         let t0 = std.perf.now_ns()
+        let rows = Vec.new<ResultRow>()
         for k in 0..job.indices.len() {
             let ix = job.indices[k]
-            run_step_streaming(ix, kind_at(ix), job.ctx, out_sink, waker)
+            let kind = kind_at(ix)
+            let cap = run_step_streaming(ix, kind, job.ctx, out_sink)
+            rows.push(ResultRow {
+                id: id_of(kind).clone(),
+                title: step_title(kind, job.ctx.filter, job.ctx.scenario),
+                command: command_text(kind, job.ctx.blood_bin, job.ctx.filter, job.ctx.scenario),
+                status: if cap.ok { .Pass } else { .Fail },
+                exit_code: cap.exit_code,
+                elapsed_ms: cap.elapsed_ms,
+                output: cap.output,
+            })
         }
         let elapsed = (std.perf.now_ns() - t0) / 1_000_000u64
-        notify(out_sink, waker, Msg.RunDone { started_ms: job.started_ms, elapsed_ms: elapsed })
+        let report_error = write_report_files(job.ctx.root, job.started_ms, elapsed, rows)
+        notify(out_sink, Msg.RunDone { started_ms: job.started_ms, elapsed_ms: elapsed, report_error: report_error })
     }
 }
 
 /// Blocking variant for `--headless`: captures all output and returns structured result.
-pub fn run_capture(kind: StepKind, ctx: Ctx) -> Capture needs { std.sys.Process } {
+pub fn run_capture(kind: StepKind, ctx: Context) -> Capture needs { std.sys.Process } {
     let t0 = std.perf.now_ns()
     let child_opt: Option<std.sys.IoChild> = try {
         .Some(spawn_step(kind, ctx)?)

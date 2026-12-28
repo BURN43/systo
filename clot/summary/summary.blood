@@ -156,10 +156,12 @@ priv fn task_summary(g: clot.graph.TaskGraph, i: u64, status: str) -> TaskSummar
 
 /// Pretty-printed JSON with a trailing newline.
 pub fn encode(s: RunSummary) -> str {
-    let compact = std.json.encode(s)
-    let out = std.json.format_pretty(compact) ?? compact
-    out.push("\n")
-    out
+    let out = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(s, std.json.PrettyOptions { indent: 2, max_output: 0, escape_non_ascii: false }, mut out)
+    out.push_str("\n")
+    let fallback = std.json.encode(s)
+    let text = out.to_str() ?? ""
+    if text.is_empty() { "$fallback\n" } else { text }
 }
 
 /// Writes `s` to `<root>/.clot/runs/<id>.json` and answers the path.

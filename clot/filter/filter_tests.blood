@@ -171,3 +171,15 @@ test "directory filters must point at an existing directory" {
         assert select_error(["[main...HEAD]"]).contains("not supported yet")
     }
 }
+
+@budget(max_heap_allocs: 0)
+priv fn budget_parse(raw: str) -> bool {
+    match try parse(raw) {
+        .Ok(s) => s.name_pattern.len() > 0u64,
+        .Err(_) => false,
+    }
+}
+
+test "filter parse stays allocation-free" {
+    assert budget_parse("...^lib-ui") == true
+}

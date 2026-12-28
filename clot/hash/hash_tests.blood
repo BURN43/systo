@@ -495,3 +495,13 @@ test "globalDependencies a sparse checkout left out are still hashed" {
         assert excluded?.is_empty()
     }
 }
+
+@budget(max_heap_allocs: 32)
+priv fn budget_task(p: TaskParts) -> str {
+    task(p)
+}
+
+test "task hash stays within a small heap budget" {
+    let p = parts([], [])
+    assert budget_task(p).len() == 64u64
+}
