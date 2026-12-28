@@ -2,7 +2,7 @@ namespace clot.hash
 
 /// Names the layout of everything hashed below. Changing what goes into a hash means changing
 /// this string, so old cache entries can never be mistaken for new ones.
-pub const LAYOUT: str = "clot-task-hash-v1"
+pub const LAYOUT: str = "clot-task-hash-v2"
 
 /// One hashed input file: its path relative to the package directory and its Blake3 (hex).
 @derive(std.Eq, std.Show)
@@ -175,7 +175,7 @@ pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot
 /// Editing the root `turbo.json` changes nothing here: task definitions are hashed per task.
 pub fn global_part(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, lock: clot.lockfile.Lockfile) -> str needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let h = std.hash.Blake3.new()
-    put(mut h, "clot-global-v1")
+    put(mut h, "clot-global-v2")
     let fs = global_files(ws.root, turbo.global_dependencies ?? [])?
     put_count(mut h, fs.len())
     for f in fs {
@@ -246,6 +246,7 @@ priv fn root_engines(path: str) -> str needs { std.sys.Fs } fails { clot.Error }
 pub fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.sys.Fs } fails { clot.Error } {
     let out: Vec<FileHash> = []
     let seen: Set<str> = Set.new()
+    let visited: Set<str> = Set.new()
     let includes: Vec<str> = []
     let excludes: Vec<str> = []
     for p in patterns {
@@ -264,8 +265,14 @@ pub fn global_files(root: str, patterns: Vec<str>) -> Vec<FileHash> needs { std.
     let w = walk.Walk.new(opts)
     loop {
         let .Some(e) = w.next() else { break }
-        if e.kind == std.sys.FileKind.Dir { continue }
-        add_global_path(e.path, e.rel, includes, excludes, mut out, mut seen)?
+        if e.kind == std.sys.FileKind.Dir {
+            let real = std.path.resolve(e.path) catch {
+                std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot resolve ${e.path}: $kind" },
+            }
+            visited.insert(real)
+            continue
+        }
+        add_global_path(e.path, e.rel, includes, excludes, mut visited, mut out, mut seen)?
     }
     for e in clot.inputs.sparse(root)? {
         let segments = std.text.split(e.path, "/")
@@ -312,17 +319,22 @@ priv fn normalize_global_pattern(p: str) -> str fails { clot.Error } {
 }
 
 /// Adds a global dependency file at `abs` (relative path `rel`), following symlinks to their
-/// content and walking symlinked directories.
-priv fn add_global_path(abs: str, rel: str, includes: Vec<str>, excludes: Vec<str>, mut out: Vec<FileHash>, mut seen: Set<str>) needs { std.sys.Fs } fails { clot.Error } {
+/// content and walking symlinked directories. `visited` are the resolved real directories already
+/// walked (loop guard), like `collect` in `clot.inputs.globs`.
+priv fn add_global_path(abs: str, rel: str, includes: Vec<str>, excludes: Vec<str>, mut visited: Set<str>, mut out: Vec<FileHash>, mut seen: Set<str>) needs { std.sys.Fs } fails { clot.Error } {
     let .Some(kind) = kind_on_disk_hash(abs)? else { return }
     if kind == std.sys.FileKind.Dir {
         if matches_any(excludes, rel) { return }
+        let real = std.path.resolve(abs) catch {
+            std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot resolve $abs: $kind" },
+        }
+        if !visited.insert(real) { return }
         let entries = std.sys.Fs.list(abs) catch {
             std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot list $abs: $kind" },
         }
         for e in entries {
             if e.name == ".clot" || e.name == "node_modules" { continue }
-            add_global_path(std.path.join(abs, e.name), "$rel/${e.name}", includes, excludes, mut out, mut seen)?
+            add_global_path(std.path.join(abs, e.name), "$rel/${e.name}", includes, excludes, mut visited, mut out, mut seen)?
         }
         return
     }
@@ -336,7 +348,7 @@ priv fn add_global_path(abs: str, rel: str, includes: Vec<str>, excludes: Vec<st
         }
         let .Some(target_kind) = kind_on_disk_hash(real)? else { return }
         if target_kind == std.sys.FileKind.Dir {
-            add_global_path(real, rel, includes, excludes, mut out, mut seen)?
+            add_global_path(real, rel, includes, excludes, mut visited, mut out, mut seen)?
         } else if matches_any(includes, rel) && !matches_any(excludes, rel) {
             if seen.insert(rel.clone()) {
                 out.push(FileHash { path: rel.clone(), hash: file(real, target_kind)? })
