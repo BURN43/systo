@@ -16,8 +16,9 @@ folder; each has its tests next to it in `*_tests.blood`.
 | `clot.exec` | `exec/` | the executor seam `exec.run(graph, options) -> Report`: bounded parallel scheduler (`--concurrency`, fail-fast, `--continue`, Ctrl-C/SIGTERM), process runner (own process group, stdin null, separate prefixed stdout/stderr, SIGTERM then SIGKILL); `stop-check.sh` checks real signals with `pgrep` |
 | `clot.summary` | `summary/` | run summary / dry-run JSON (`.clot/runs/<id>.json`), `with_facts` (hash, inputs, cache status per task), `--dry=text` |
 | `clot.inputs` | `inputs/` | a package's default input files: git-ignore-aware walk (hidden files on, `.ignore` off, global excludes on) ∪ index-tracked files on disk (force-added); never `git status`; nothing unreadable is skipped |
-| `clot.hash` | `hash/` | file hashes (Blake3; symlinks by target text) and task hashes (definition + inputs + dependency hashes); extension points `global_part` / `external_deps_part` (T7) and `env_part` (T8) |
+| `clot.hash` | `hash/` | file hashes (Blake3; symlinks by target text) and task hashes (definition + inputs + dependency hashes); `global_part` (`globalDependencies` files, root `engines`, root dependencies, lockfile state; see `docs/adr/lockfile-and-global-hash.md`), `external_deps_part` (the package's lockfile closure); extension point `env_part` (T7) |
+| `clot.lockfile` | `lockfile/` | lockfile per package manager: pnpm v9 (last YAML document) and npm v2/v3 parsed into per-package external dependency closures (`Lockfile.closure`, `closure_hash`: format-independent, resolution included); yarn, bun and old formats hashed whole; unparseable pnpm/npm lockfiles are errors |
 
-Later work plugs in as new folders (cache, lockfile, env)
+Later work plugs in as new folders (cache, env)
 called from `clot.run`; the executor keeps the contract documented on
 `clot.exec.run_watched`; per-task environments go in `Options.env`.

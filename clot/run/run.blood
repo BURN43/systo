@@ -49,7 +49,7 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         package_manager: ws.package_manager.command(),
         exit_code: 0,
     }
-    let facts = task_facts(ws, g, opts)?
+    let facts = task_facts(ws, turbo, g, opts)?
     if opts.dry == clot.cli.DryMode.Json {
         say(clot.summary.encode(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
         return 0
@@ -78,8 +78,8 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
 
 /// Hash, inputs and predicted cache status of every task, keyed by task id. Hashes are taken
 /// before anything runs, as Turborepo does.
-priv fn task_facts(ws: clot.workspace.Workspace, g: clot.graph.TaskGraph, opts: clot.cli.RunOptions) -> Map<str, clot.summary.TaskFacts> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
-    let hashes = clot.hash.graph(ws, g)?
+priv fn task_facts(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot.graph.TaskGraph, opts: clot.cli.RunOptions) -> Map<str, clot.summary.TaskFacts> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    let hashes = clot.hash.graph(ws, turbo, g)?
     let facts: Map<str, clot.summary.TaskFacts> = Map.new()
     for i in 0..g.nodes.len() {
         let h = hashes[i].clone()
