@@ -8,8 +8,7 @@ monorepo from bleeding minutes on work it already did. npm package:
 
 Test data: public open-source monorepos only, cloned into
 `~/Downloads/clot-testdata/` and treated as untrusted (read, walk, hash; no
-installs or scripts run inside them unless a test explicitly needs it). The
-user's own projects on this machine are not used for testing for now.
+installs or scripts run inside them unless a test explicitly needs it).
 
 ## Intent and why
 

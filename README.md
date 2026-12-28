@@ -1,136 +1,80 @@
-# clot — The simplicity of Turborepo. Without the JavaScript limitation.
+# clot
 
-A fast, lightweight, language-agnostic task runner for monorepos. Run,
-orchestrate, and cache tasks across any programming language — with a single
-binary.
+**The simplicity of Turborepo. Without the JavaScript limitation.**
 
-- **Drop-in compatibility with Turborepo 2.11.17.** Reads your existing
-  `turbo.json` and workspace; swap `turbo` for `clot`.
-- **Language-agnostic task execution.** `clot.toml` defines tasks for any
-  language (Python, Go, Rust, mixed), and JS workspaces keep working as before.
-- **~3 MB standalone binary** (Turborepo: ~54 MB). One executable, no install tree.
-- **No Node.js runtime required.** Your package scripts still run through your
-  package manager.
-- **Native Blood workspace support.** `workspace.blood` and `package.blood` are
-  understood with no config file at all.
+A fast, language-agnostic monorepo task runner in a single native binary: run,
+orchestrate and cache tasks across any programming language.
 
-clot is written in [Blood](https://github.com/anomalyco/blood). Every task
-produces the same task graph, hashes and cache hits/misses as Turborepo 2.11.17
-in the parity suite (`parity/`), and its cache never serves a wrong hit. See
-[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for what is supported and what
-is not.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![CI](https://github.com/BURN43/clot/actions/workflows/ci.yml/badge.svg)](https://github.com/BURN43/clot/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/clot-run.svg)](https://www.npmjs.com/package/clot-run)
+[![Release](https://img.shields.io/github/v/release/BURN43/clot.svg)](https://github.com/BURN43/clot/releases)
+
+## Why clot
+
+- **Drop-in for Turborepo 2.11.17.** Reads your existing `turbo.json` and
+  workspace; swap `turbo` for `clot`.
+- **Language-agnostic.** `clot.toml` runs commands in any language (Python, Go,
+  Rust, mixed), and `workspace.blood` / `package.blood` work with no config
+  file. JS workspaces keep working as before.
+- **One small native binary.** About 3 MB, no Node.js runtime required, no
+  daemon, local content-addressed cache, and no wrong cache hits. Parity and
+  benchmarks are scripted and include the cases where clot loses.
 
 ## Install
 
-Prebuilt binaries cover macOS arm64 (macOS 14.4 or newer), Linux x86-64 and
-Linux arm64. Intel Macs and Windows have no prebuilt binary.
+Prebuilt binaries are published on the
+[GitHub Releases page](https://github.com/BURN43/clot/releases) together with
+`SHA256SUMS`.
 
-With the install script (verifies the release checksum, installs to
-`~/.local/bin/clot`, no sudo):
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/BURN43/clot/main/install.sh | sh
-```
-
-With npm (the npm name `clot` is taken, so the package is `clot-run` and the
-command is still `clot`):
+**npm** (the npm name `clot` is taken, so the package is `clot-run`; the command
+is still `clot`):
 
 ```sh
 npm install --save-dev clot-run
 npx clot build
 ```
 
-### clot Compare (macOS app, beta)
+**Homebrew** (macOS arm64 and Linux):
 
-A native app that compares clot with Turborepo on a monorepo (macOS arm64,
-14.4+, needs `npm i -g turbo`). Download `clot-compare-<version>-macos-arm64.dmg`
-and `SHA256SUMS` from the [release page](https://github.com/BURN43/clot/releases),
-verify with `shasum -a 256 -c --ignore-missing SHA256SUMS`, drag **clot Compare**
-to Applications, and on first open right-click → **Open** (ad-hoc signed, not
-notarized). Windows and Linux app builds: later.
+```sh
+brew tap BURN43/tap
+brew install clot
+```
+
+**Install script** (verifies the release checksum, installs to `~/.local/bin/clot`,
+no sudo):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BURN43/clot/main/install.sh | sh
+```
+
+**clot Compare** (macOS app, beta): download
+`clot-compare-<version>-macos-arm64.dmg` and `SHA256SUMS` from the
+[release page](https://github.com/BURN43/clot/releases), verify with
+`shasum -a 256 -c --ignore-missing SHA256SUMS`, drag **clot Compare** to
+Applications, and on first open right-click → **Open** (ad-hoc signed, not
+notarized). It compares clot with Turborepo on a monorepo.
 
 See [docs/installing.md](docs/installing.md) for options, manual installs and
-platform details. No release has been tagged yet; the commands above work from
-the first `v*` release.
+platform details.
 
-## Quickstart
+## Quick start
 
-### Turborepo repo (v1 config)
+### Turborepo repo
 
 clot reads your existing `turbo.json`, so trying it means swapping one command:
 
 ```sh
-clot build                   # same as: clot run build
+npx clot-run build          # or: clot run build
 clot run lint test --filter=web...
 ```
 
-A tiny workspace with two packages, where `b` depends on `a`:
-
-```sh
-mkdir -p my-monorepo/packages/a my-monorepo/packages/b
-cd my-monorepo
-
-cat > package.json <<'EOF'
-{
-  "name": "my-monorepo",
-  "private": true,
-  "workspaces": ["packages/*"]
-}
-EOF
-
-cat > turbo.json <<'EOF'
-{
-  "tasks": {
-    "build": {
-      "dependsOn": ["^build"],
-      "outputs": ["dist/**"]
-    }
-  }
-}
-EOF
-
-cat > .gitignore <<'EOF'
-node_modules/
-dist/
-.clot/
-EOF
-
-cat > packages/a/package.json <<'EOF'
-{
-  "name": "@acme/a",
-  "scripts": { "build": "mkdir -p dist && echo built-a > dist/out.txt" }
-}
-EOF
-
-cat > packages/b/package.json <<'EOF'
-{
-  "name": "@acme/b",
-  "dependencies": { "@acme/a": "workspace:*" },
-  "scripts": { "build": "mkdir -p dist && echo built-b > dist/out.txt" }
-}
-EOF
-```
-
-Run it, then run it again:
-
-```sh
-$ clot build
-@acme/a:build: cache miss, executing 74fe3c5a...
-...
-@acme/b:build: cache miss, executing 9b6b772c...
-...
-
-$ clot build
-@acme/a:build: cache hit, replaying logs 74fe3c5a...
-@acme/b:build: cache hit, replaying logs 9b6b772c...
-```
-
 The cache lives in `.clot/cache` inside the monorepo. `clot --dry=json` shows
-the task graph, inputs and hashes without running anything; `clot build
---force` ignores cache hits. Keep build outputs in `.gitignore`, as with
-Turborepo.
+the task graph, inputs and hashes without running anything; `clot build --force`
+ignores cache hits.
 
-### Any language (v2 config) or Blood workspace
+### Any language (`clot.toml`)
 
 Write a `clot.toml` at the repo root and run shell commands in any language:
 
@@ -153,50 +97,13 @@ command = "go build ./..."
 
 Or just add a `workspace.blood` with `members` globs: Blood packages get
 default `build` and `test` tasks with no config file. Full schema and rules:
-[docs/config-v2.md](docs/config-v2.md).
-
-## v1 vs v2
-
-| | v1 | v2 |
-|---|---|---|
-| Config | `turbo.json` (+ package `turbo.json`) | `clot.toml` (or `workspace.blood` alone) |
-| Packages | JS/TS workspaces (`pnpm-workspace.yaml`, `package.json` `workspaces`) | Any directory, JS packages, and Blood packages |
-| Tasks | Package manager scripts | `command = "..."` (`sh -c`) or package scripts |
-| Features | Full CLI, watch mode, Turborepo parity | Same graph, hashing, local cache and executor; no watch mode yet |
-
-Having both `turbo.json` and `clot.toml` in one directory is an error: keep
-one. Which loader is chosen is described in [docs/config-v2.md](docs/config-v2.md).
-
-## What is supported
-
-- **Workspaces:** `pnpm-workspace.yaml` or `workspaces` in the root
-  `package.json`; pnpm and npm lockfiles are parsed into per-package
-  dependency closures, yarn and bun lockfiles are hashed whole.
-- **Config:** Turborepo 2.x `turbo.json` (`tasks`, not the 1.x `pipeline`),
-  root `globalDependencies`, `globalEnv`, `globalPassThroughEnv`, `cacheDir`,
-  `cacheMaxSize`, root `concurrency`, `envMode`, and package `turbo.json` with
-  `"extends": ["//"]`.
-- **Tasks:** `dependsOn` (`task`, `^task`, `pkg#task`), `inputs` (globs,
-  `$TURBO_DEFAULT$`, `$TURBO_ROOT$`, `!` negations), `outputs` (globs and
-  negations), `cache`, `env`, `passThroughEnv`, `persistent`, `outputLogs`.
-- **Environment:** strict and loose modes (`envMode`, `--env-mode`) and
-  framework environment inference (`--framework-inference`).
-- **CLI:** `clot run <task>...`, the shorthand `clot <task>`, `clot dev` for
-  persistent tasks, `--filter` (names, `*` globs, `pkg...`, `...pkg`, `^`,
-  `!`, directories, git ranges `[main...HEAD]`), `--concurrency`, `--force`,
-  `--continue`, `--dry[=text|json]`, `--summarize`, `--cache`, `--cache-dir`,
-  `--cache-compression=zstd`, `--output-logs`, `--env-mode`,
-  `--framework-inference`, `--watch`, `--color`/`--no-color`, `-v`.
-- **Cache:** local content-addressed cache, restored byte-identical; success
-  is stored and a cache hit restores outputs and replays the log.
-- **Positions:** every Turborepo 2.11.17 key, flag and feature, with the
-  reason, is listed in [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md).
+[docs/configuration.md](docs/configuration.md).
 
 ## Benchmarks
 
 Measured by `sh bench/run.sh` against Turborepo 2.11.17 on public monorepos
-(Apple M5, 16 GB RAM, macOS 27.0.1; hyperfine mean over 5 runs). Full method,
-timings with stddev and memory numbers: [bench/RESULTS.md](bench/RESULTS.md).
+(Apple M5, 16 GB RAM, macOS 27.0.1; hyperfine mean over 5 runs). Current
+snapshot, 2026-12-28:
 
 | Repository (packages) | Dry run | Cold run | Fully cached | One-file change |
 |---|---|---|---|---|
@@ -205,7 +112,6 @@ timings with stddev and memory numbers: [bench/RESULTS.md](bench/RESULTS.md).
 | documenso (16) | 1.23x faster | 1.26x faster | 1.49x faster | 2.27x faster |
 | ui (6) | 1.82x faster | 1.75x faster | 2.49x faster | 2.07x faster |
 | monorepo-benchmarks (110) | 1.09x faster | 1.63x faster | 1.25x faster | 2.11x faster |
-| next.js | 1.21x faster | not measured | not measured | not measured |
 | turborepo (19) | 1.43x faster | 1.88x faster | 1.78x faster | 2.93x faster |
 
 Where clot is slower, it is listed too: cold runs on create-t3-turbo are 4%
@@ -213,73 +119,52 @@ slower, and peak memory is higher than Turborepo on several repositories
 (147 MiB vs 14 MiB on monorepo-benchmarks) while lower on others. Executable
 size is 1886 KiB vs 53873 KiB.
 
-## Known differences from Turborepo
+What is measured, how to reproduce it, and the full tables (including losses
+and method): [docs/benchmarks.md](docs/benchmarks.md). Raw generated output:
+[bench/RESULTS.md](bench/RESULTS.md).
 
-- **No remote cache.** By design: Blood's TLS is unaudited, so v1 is local
-  only; `remote:` parts of `--cache` are accepted and do nothing. The
-  Turborepo remote cache API is a later candidate.
-- **No watch mode for v2.** `--watch` works for `turbo.json` repos only.
-- **No TUI, daemon, generators, `prune` or `turbo` subcommands.** Run
-  summaries and `--dry=json` use clot's own documented format rather than
-  Turborepo's undocumented one. Unsupported Turborepo flags are refused by
-  name, not ignored.
-- **yarn and bun lockfiles are hashed whole,** which can cause more cache
-  misses than Turborepo; it never causes a wrong cache hit.
-- **Stricter inputs:** symlinked files and sparse checkouts are hashed, not
-  dropped; unparseable pnpm/npm lockfiles and unsupported config keys are
-  errors, not silent fallbacks.
-- **Cache format differs.** A Turborepo cache directory cannot be shared with
-  clot; hashes differ too.
-- **No Blood toolchain needed, but the CLI is not Node.** The npm `clot-run`
-  wrapper adds about 25 ms per invocation; install the binary directly with
-  `install.sh` or set `CLOT_BINARY` to skip the wrapper.
+## Compatibility
 
-## Documentation
+clot targets Turborepo 2.11.17. See
+[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) for the feature matrix and known
+differences.
 
-- [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) — feature matrix against
-  Turborepo 2.11.17
-- [docs/config-v2.md](docs/config-v2.md) — `clot.toml` and Blood workspaces
-- [docs/installing.md](docs/installing.md) — install options and platforms
-- [docs/adr/](docs/adr/) — architecture decisions
-- [bench/RESULTS.md](bench/RESULTS.md) — benchmark results
-- [parity/README.md](parity/README.md) — parity harness and scenarios
-- [docs/superpowers/specs/2026-12-28-clot-design.md](docs/superpowers/specs/2026-12-28-clot-design.md)
-  — design
-- [clot/README.md](clot/README.md) — package map for contributors
-- [ui/](ui/) — contributor check TUI (not part of the CLI)
+In short: no remote cache (by design), no watch mode for `clot.toml` v2 repos
+yet, no TUI/daemon/prune, yarn and bun lockfiles are hashed whole, and
+unsupported Turborepo keys and flags are refused or reported rather than
+silently ignored.
 
-## Development
+## Platforms
 
-The design is in
-[docs/superpowers/specs/2026-12-28-clot-design.md](docs/superpowers/specs/2026-12-28-clot-design.md),
-architecture decisions in [docs/adr/](docs/adr/), and the package map in
-[clot/README.md](clot/README.md). Parity against pinned Turborepo is described
-in [parity/README.md](parity/README.md); the benchmark harness is in
-[bench/](bench/) ([results](bench/RESULTS.md)). See
-[docs/releasing.md](docs/releasing.md) for releasing.
+| Platform | Status |
+|---|---|
+| macOS arm64 | Prebuilt binary, macOS 14.4 or newer (ad-hoc signed) |
+| Linux x86-64 | Prebuilt static musl binary, any distribution including Alpine |
+| Linux arm64 | Prebuilt static musl binary, any armv8 distribution |
+| Windows | Experimental (Blood's Windows support is experimental); no prebuilt binary |
 
-### Check UI (`ui/`)
+Intel Macs have no prebuilt binary.
 
-`ui/` is a small Blood TUI to run and watch the checks live. It is its own
-package (not a root workspace member), so normal test runs do not build it.
+## How it works
 
-```sh
-cd ui
-blood run              # or: blood build checkui.main -o out/ui && ./out/ui
-```
+- **Written in Blood**, a small native language; the binary statically includes
+  the parts of Blood's standard library it uses.
+- **Local content-addressed cache.** Each task's inputs are hashed; on a hit,
+  outputs are restored byte-identical and the log is replayed.
+- **No daemon and no Node.js runtime.** One process runs the task graph; your
+  package scripts still run through your package manager.
+- **No remote cache, by design.** Blood's TLS is unaudited, so the cache is
+  local only. Remote cache support is a later candidate.
 
-- Up/Down or `j`/`k` select a step; Enter runs it; `a` runs all; `r` reruns the
-  last set; `f` edits the `blood test -k` filter (Enter runs it); `p` cycles the
-  parity scenario; `q` quits. The same actions are available as buttons.
-- Steps: blood check, blood test, blood test -k, blood lint, build clot, exec
-  stop-check/dev-check, parity harness tests, and one parity scenario (or all).
-  Commands run from the repo root under `nice -n 19`.
-- Each step shows pending/running/pass/fail, live elapsed time and its output
-  tail. A run writes `ui/reports/last-run.json` (structured) and
-  `ui/reports/last-run.html` (static report) for CI artifacts or Pages.
-- Headless for CI: `cd ui && blood run -- --headless [--all|--only id,id]
-  [--filter TEXT] [--scenario NAME] [--verbose]`.
-- Check the UI itself with `cd ui && blood check && blood test && blood lint`.
+## Contributing
+
+Bug reports, Turborepo compatibility gaps, and pull requests are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for building and testing, and
+[CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community expectations. Agents
+should start with [AGENTS.md](AGENTS.md).
+
+Releasing is documented in [docs/releasing.md](docs/releasing.md). All docs
+are indexed in [docs/README.md](docs/README.md).
 
 ## License
 

@@ -105,8 +105,8 @@ Status legend:
 | yarn and bun lockfile hashing | Supported with difference | Hashed whole; more misses possible, never a wrong hit (`docs/adr/lockfile-and-global-hash.md`). |
 | Sparse checkouts and submodules | Supported with difference | Sparse index entries are hashed (Turborepo drops them); unreadable index formats are refused; non-git dirs warn on stderr (`docs/adr/sparse-checkouts-and-non-git-repos.md`). |
 | Platforms | Supported with difference | Prebuilt binaries: macOS arm64 (macOS 14.4+), Linux x86-64 and arm64 (static). No Intel Mac, no Windows (Blood's Windows support is experimental). |
-| Blood workspaces (`workspace.blood`, `package.blood`) | Supported | clot extension (v2), no Turborepo equivalent. See `docs/config-v2.md`. |
-| `clot.toml` (v2 config) | Supported | clot extension for any language. Same graph, hashing, cache and executor; no watch mode. See `docs/config-v2.md`. |
+| Blood workspaces (`workspace.blood`, `package.blood`) | Supported | clot extension (v2), no Turborepo equivalent. See `docs/configuration.md`. |
+| `clot.toml` (v2 config) | Supported | clot extension for any language. Same graph, hashing, cache and executor; no watch mode. See `docs/configuration.md`. |
 
 ## Known differences from Turborepo
 
