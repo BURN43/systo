@@ -6,8 +6,10 @@ Name: **clot**, the command `clot`. A clot stops the bleeding: clot stops a
 monorepo from bleeding minutes on work it already did. npm package:
 `clot-run` (`clot` is taken). Repository: `github.com/BURN43/clot`.
 
-First real-world test bed: public open-source monorepos (Turborepo + pnpm), next
-to public monorepos for the benchmark.
+Test data: public open-source monorepos only, cloned into
+`~/Downloads/clot-testdata/` and treated as untrusted (read, walk, hash; no
+installs or scripts run inside them unless a test explicitly needs it). The
+user's own projects on this machine are not used for testing for now.
 
 ## Intent and why
 
