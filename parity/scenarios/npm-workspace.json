@@ -1,0 +1,17 @@
+{
+  "description": "npm workspaces: packages come from \"workspaces\", internal \"*\" deps form the ^build chain, edits and caching work as with pnpm",
+  "fixture": "npm",
+  "steps": [
+    { "dry": ["build", "test"], "note": "cold: everything predicted as a miss" },
+    { "run": ["build", "test"] },
+    { "run": ["build", "test"], "note": "unchanged: all hits" },
+    { "append": "packages/ui/src/index.ts", "content": "export const changed = 1;\n" },
+    { "run": ["build"], "note": "npm-ui and npm-site miss; npm-core hits" },
+    { "append": "apps/site/README.md", "content": "more\n" },
+    { "run": ["build", "lint"], "note": "README is a default input of build, not of lint" },
+    { "delete": "apps/site/dist" },
+    { "run": ["build"], "note": "restored from cache" },
+    { "read": "apps/site/dist/index.txt" },
+    { "run": ["build", "--filter=npm-ui..."] }
+  ]
+}
