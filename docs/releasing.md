@@ -43,7 +43,7 @@ uploads everything as workflow artifacts (`release`, `npm-stage`,
    `SHA256SUMS` again, `gh release create` with the 3 binaries, the macOS
    DMG and `SHA256SUMS`, then `npm publish --provenance` for the three platform
    packages and then `systo`. A version with a prerelease suffix
-   (`v0.1.0-beta.1`) is marked `--prerelease` on GitHub and published to the
+   (`v0.1.0-beta.2`) is marked `--prerelease` on GitHub and published to the
    npm `beta` dist-tag, so `latest` stays free for the first stable release.
    If `secrets.NPM_TOKEN` is empty, the npm publish step is skipped with a
    notice; the GitHub release still ships.
@@ -72,9 +72,8 @@ brew tap BURN43/tap
 brew install systo
 ```
 
-That needs a tap repository named `BURN43/homebrew-tap` with the rendered
-file at `Formula/systo.rb`. **The tap repo does not exist yet**; creating it
-and pushing the formula are the owner's steps. After the first push:
+That needs the tap repository `BURN43/homebrew-tap` with the rendered
+`Formula/systo.rb`. After pushing the formula:
 
 ```sh
 brew update
@@ -128,7 +127,7 @@ for public repositories, so the repository has to be public first.
       `sh npm/test/e2e.sh dist/systo-<target> --version` and
       `sh scripts/check-local.sh --quick` (or the full check).
 - [ ] Confirm the binary version (`systo --version`) matches the tag
-      (`0.1.0-beta.1` today, so `v0.1.0-beta.1`).
+      (`0.1.0-beta.2` today, so `v0.1.0-beta.2`).
 - [ ] Run a dry run on the release branch (Actions → release → Run
       workflow, `dry-run` ticked) and check the three `build` logs
       (static check, `file` output, sizes) and the `verify` jobs.
@@ -140,14 +139,14 @@ for public repositories, so the repository has to be public first.
       DMG + `SHA256SUMS`, the four npm packages are on npm under the `beta`
       dist-tag, and
       `curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh`
-      plus `npm install -D systo@beta` work on a clean machine.
+      works on a clean machine.
 - [ ] **(owner)** Create `BURN43/homebrew-tap`, add the rendered
       `Formula/systo.rb` (`sh packaging/homebrew/render.sh vX.Y.Z > Formula/systo.rb`),
       push, and check `brew install BURN43/tap/systo`.
 
 `SYSTO_ENTRY` at the top of `release.yml` is the `blood build` entry,
 `systo.main` (the `entry` in `systo/package.blood`). Change it there if the
-entry moves. `SYSTO_SMOKE_ARGS` is `--version` (prints `0.1.0-beta.1` today).
+entry moves. `SYSTO_SMOKE_ARGS` is `--version` (prints `0.1.0-beta.2` today).
 
 ## What Blood 0.0.25 can build
 

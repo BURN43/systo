@@ -143,11 +143,12 @@ priv fn build_plan(root: str, wroot: str, opts: systo.cli.RunOptions) -> Plan ne
         .Some(p) => .Some(std.sys.Fs.resolve(p.clone()) ?? p.clone()),
         .None => .None,
     }
-    let turbo = systo.run.load_turbo(root, ws, opts.verbosity, cfg)?
+    let turbo = systo.run.load_turbo(root, ws, opts.verbosity, cfg.clone())?
+    let source = systo.run.config_source(root.clone(), cfg)
     let g = if opts.filters.is_empty() {
-        systo.graph.build(ws, turbo, opts.tasks)?
+        systo.graph.build(ws, turbo, opts.tasks, source)?
     } else {
-        systo.graph.build_scoped(ws, turbo, opts.tasks, systo.filter.select(ws, opts.filters)?)?
+        systo.graph.build_scoped(ws, turbo, opts.tasks, systo.filter.select(ws, opts.filters)?, source)?
     }
     let dirs: Vec<str> = []
     let seen: Set<str> = Set.new()

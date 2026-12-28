@@ -1,7 +1,7 @@
 namespace systo.workspace
 
 @derive(std.Eq, std.Show, Copy)
-pub enum PackageManager { Npm, Pnpm, Yarn, Bun }
+pub enum PackageManager { Npm, Pnpm, Yarn, Bun, Blood }
 
 /// The command that runs package scripts, e.g. `pnpm`.
 pub fn PackageManager.command(pm: PackageManager) -> str {
@@ -10,6 +10,7 @@ pub fn PackageManager.command(pm: PackageManager) -> str {
         .Pnpm => "pnpm",
         .Yarn => "yarn",
         .Bun => "bun",
+        .Blood => "blood",
     }
 }
 

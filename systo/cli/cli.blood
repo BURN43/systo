@@ -89,6 +89,10 @@ Usage:
 
 Tasks are names from turbo.json (`build`) or one package's task (`web#build`).
 
+Blood workspaces:
+  With workspace.blood, no config is needed: build, test, check, lint are built in
+  (needs `blood` on PATH, ~/.blood/bin). Overrides go in systo.toml. See docs/blood.md.
+
 Options:
   --summarize          write a JSON run summary to .systo/runs/
   --dry[=text|json]    print the tasks that would run, with hashes and inputs; run nothing

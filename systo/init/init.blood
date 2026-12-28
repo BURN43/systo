@@ -817,7 +817,81 @@ pub fn check_generated(ws: systo.workspace.Workspace, json: str, extra_tasks: Ve
 }
 
 /// Runs `systo init`.
+/// Nearest directory at or above `start` with a `workspace.blood` file.
+priv fn find_blood_root(start: str) -> Option<str> needs { std.sys.Fs } fails { systo.Error } {
+    let dir = std.path.normalize(start)
+    loop {
+        if exists(systo.workspace.join_rel(dir, "workspace.blood"))? { return .Some(dir) }
+        let .Ok(up) = try std.path.parent(dir) else { break }
+        if up == dir || up == "" { break }
+        dir = up
+    }
+    .None
+}
+
+priv fn task_name_of(key: str) -> str {
+    if !key.contains("#") { return key.clone() }
+    let .Ok(kv) = try std.text.rsplit_once(key, "#") else { return key.clone() }
+    kv.after.clone()
+}
+
+/// The effective (non-excluded) tasks of a Blood workspace, one `id: command` line each.
+priv fn effective_tasks_text(root: str, turbo: systo.config.TurboJson) -> str {
+    let keys: Vec<str> = []
+    for k in turbo.tasks.keys_view() {
+        let d = turbo.tasks.lookup(k.clone()) ?? systo.config.TaskDef {}
+        if d.is_excluded() { continue }
+        keys.push(k.clone())
+    }
+    keys.sort()
+    let lines: Vec<str> = ["# Effective tasks for the Blood workspace at $root"]
+    for k in keys {
+        let d = turbo.tasks.lookup(k.clone()) ?? systo.config.TaskDef {}
+        let what = d.command ?? "(package script)"
+        lines.push("$k: $what")
+    }
+    "${std.text.join(lines, "\n")}\n"
+}
+
+priv fn blood_init_message(root: str, turbo: systo.config.TurboJson) -> str {
+    let names: Set<str> = Set.new()
+    for k in turbo.tasks.keys_view() {
+        let d = turbo.tasks.lookup(k.clone()) ?? systo.config.TaskDef {}
+        if d.is_excluded() { continue }
+        names.insert(task_name_of(k.clone()))
+    }
+    let ordered: Vec<str> = []
+    for name in ["build", "test", "check", "lint"] {
+        if names.contains(name.clone()) { ordered.push(name.clone()) }
+    }
+    let rest: Vec<str> = []
+    for n in names.items_view() {
+        if !ordered.contains(n.clone()) { rest.push(n.clone()) }
+    }
+    rest.sort()
+    for r in rest { ordered.push(r.clone()) }
+    let list = std.text.join(ordered.clone(), ", ")
+    let run_list = std.text.join(ordered, " ")
+    "Blood workspace at $root needs no systo config (built-in tasks: $list).\nRun them with `systo run $run_list`. Override any task in systo.toml ([tasks.<name>] or [packages.\"<name>\".tasks.<name>]).\n"
+}
+
 pub fn run(opts: systo.cli.InitOptions, cwd: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { systo.Error } {
+    if find_blood_root(cwd)? is .Some(blood_root) {
+        if exists(systo.workspace.join_rel(blood_root.clone(), "turbo.json"))? || exists(systo.workspace.join_rel(blood_root.clone(), "turbo.jsonc"))? {
+            fail systo.Error { message: "already configured: $blood_root has a turbo.json or turbo.jsonc; remove it to use the built-in Blood workspace tasks" }
+        }
+        let (ws, turbo) = systo.v2.load(blood_root.clone())?
+        let _ = ws
+        let out = if opts.print {
+            effective_tasks_text(blood_root.clone(), turbo)
+        } else {
+            blood_init_message(blood_root.clone(), turbo)
+        }
+        std.sys.Stdio.write_out(out) catch {
+            std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot write to stdout: $kind" },
+        }
+        return true
+    }
     let root = systo.workspace.find_root(cwd)?
     if exists(systo.workspace.join_rel(root, "turbo.json"))? || exists(systo.workspace.join_rel(root, "turbo.jsonc"))? || exists(systo.workspace.join_rel(root, "systo.toml"))? {
         fail systo.Error { message: "already configured: $root has a turbo.json, turbo.jsonc or systo.toml; remove it before running `systo init`" }

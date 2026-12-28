@@ -486,7 +486,7 @@ test "turbo missing is an amber inline notice with command, Copy and Check again
     assert scene.rect_of(body.child("error-card")) is .None
     // Footer only names what is known: APP_NAME's version without a Turbo version.
     assert scene.rect_of(root.child("center").child("column").child("footer").child("versions")) is .Some(_)
-    assert footer_versions(state.compare) == "systo 0.1.0-beta.1"
+    assert footer_versions(state.compare) == "systo 0.1.0-beta.2"
     assert state.compare.turbo_hint == turbo_missing()
 }
 
@@ -559,7 +559,7 @@ test "faster result shows the hero number, scaled bars, checks and actions" {
     assert scene.rect_of(body.child("repo-header")) is .Some(_)
     assert scene.rect_of(body.child("task-picker")) is .Some(_)
     assert speed_label(810u64, 2140u64) == "2.6× faster"
-    assert footer_versions(state.compare) == "Turborepo 2.11.17 · systo 0.1.0-beta.1"
+    assert footer_versions(state.compare) == "Turborepo 2.11.17 · systo 0.1.0-beta.2"
 }
 
 test "slower and about-the-same results are worded honestly" {

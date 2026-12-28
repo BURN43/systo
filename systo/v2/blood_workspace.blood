@@ -202,6 +202,7 @@ priv fn member_test_files(root: str, dir: str, dirs: Vec<str>) -> Vec<str> needs
 pub fn load_workspace(root: str, cfg: Config) -> (systo.workspace.Workspace, Vec<BloodPkg>) needs { std.sys.Fs } fails { systo.Error } {
     let packages: Vec<systo.workspace.Package> = []
     let pm = systo.workspace.PackageManager.Npm
+    let has_js_workspace = false
     let root_scripts: Map<str, str> = Map.new()
     let manifest_path = systo.workspace.join_rel(root, "package.json")
     if exists(manifest_path)? {
@@ -212,9 +213,11 @@ pub fn load_workspace(root: str, cfg: Config) -> (systo.workspace.Workspace, Vec
             for p in ws.packages { packages.push(p.clone()) }
             for k in ws.root_package.scripts.keys_view() { root_scripts.insert(k.clone(), ws.root_package.scripts.lookup(k.clone()) ?? "") }
             pm = ws.package_manager
+            has_js_workspace = true
         }
     }
     let blood = blood_packages(root)?
+    if !blood.is_empty() && !has_js_workspace { pm = .Blood }
     for b in blood {
         if find_pkg(packages, b.name) is .Some(_) {
             fail systo.Error { message: "package \"${b.name}\" is both a JS workspace package and a Blood package" }

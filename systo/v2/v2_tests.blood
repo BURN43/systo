@@ -559,6 +559,7 @@ test "Blood workspace: blood pkg fetch runs once before a Blood task and not on 
         let code1 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
         let out1 = stdout_text()
         let log1 = t_read("$root/blood.log")
+        let _ = try std.sys.Fs.remove("$root/bin/blood")
         let code2 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
         let out2 = stdout_text()
         let log2 = t_read("$root/blood.log")
@@ -573,6 +574,36 @@ test "Blood workspace: blood pkg fetch runs once before a Blood task and not on 
         assert log1 == "pkg fetch\ntest app_tests.blood --slot systo-app-test\n"
         assert code2 == 0 && out2.contains("cache hit")
         assert log2 == log1
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood workspace: missing blood on PATH fails before blood pkg fetch on a cache miss" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        std.sys.Env.Test.set("TMPDIR", "/tmp")
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-nopath")?
+        let root = t.path()
+        std.sys.Env.Test.set("HOME", root.clone())
+        std.sys.Env.Test.set("PATH", "$root/bin:/usr/bin:/bin")
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n}\n")
+        let r3 = try t_put("$root/app/app_tests.blood", "test \"app ok\" { assert true }\n")
+        let r4 = try t_put("$root/package.lock", "Lock { deps: [] }\n")
+        let cache = "$root/cache"
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
+        let out = stdout_text()
+        let err = stderr_text()
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        assert code == 1
+        assert out == ""
+        assert err.contains("systo: `blood` not found on PATH (Blood installs to ~/.blood/bin)")
+        assert !err.contains("pkg fetch")
     }
 }
 
@@ -651,5 +682,73 @@ outputs = ["testruns.txt"]
         assert code1 == 0 && out1.contains("cache miss") && tr == "tested\n"
         assert code2 == 0 && out2.contains("cache miss") && built == "built\n"
         assert code3 == 0 && out3.contains("cache hit") && tr == "tested\n"
+    }
+}
+
+@timeout(ms: 120000)
+test "unknown task in a Blood workspace names workspace.blood built-ins and suggests a close task" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-unknown")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n    entry: \"app.main\"\n}\n")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["run", "tset"], root)
+        let err = stderr_text()
+        let out = stdout_text()
+        t.close()?
+        r?
+        r2?
+        assert code == 1
+        assert out == ""
+        assert err.contains("could not find task `tset`")
+        assert err.contains("in workspace.blood built-ins")
+        assert err.contains("available tasks: build, check, lint, test")
+        assert err.contains("did you mean `test`?")
+    }
+}
+
+@timeout(ms: 120000)
+test "unknown task in a systo.toml workspace names systo.toml" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-toml-unknown")?
+        let root = t.path()
+        let r = try t_put("$root/systo.toml", "[tasks.build]\ncommand = \"true\"\n")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["run", "tset"], root)
+        let err = stderr_text()
+        t.close()?
+        r?
+        assert code == 1
+        assert err.contains("in systo.toml")
+        assert err.contains("available tasks: build")
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood workspace without package.json reports packageManager blood and warns once per run" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-pm")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n    entry: \"app.main\"\n}\n")
+        let r3 = try t_put("$root/app/main.blood", "pub fn main() -> u8 { 0 }\n")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["run", "build", "test", "check", "lint", "--dry=json"], root)
+        let out = stdout_text()
+        let err = stderr_text()
+        t.close()?
+        r?
+        r2?
+        r3?
+        let doc = std.json.Value.parse(out)?
+        assert code == 0
+        assert doc.get("packageManager")?.as_str() == .Some("blood")
+        assert !out.contains("\"packageManager\": \"npm\"")
+        assert doc.get("tasks")?.len() == 4
+        assert err.split("not a git repository").len() == 2
     }
 }

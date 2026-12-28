@@ -1,5 +1,77 @@
 # systo for Blood workspaces
 
+One task graph and one cache for a Blood workspace: dependencies run first,
+each member's own tests run in isolation, and unchanged tasks hit the cache in
+~10 ms without starting Blood.
+
+## Prerequisites and install
+
+- **Blood 0.0.25** on `PATH` (`systo` calls `blood`; cached hits do not need it):
+
+  ```sh
+  curl -fsSL https://blood-lang.org/install.sh | sh
+  export PATH="$HOME/.blood/bin:$PATH"
+  blood --version   # blood 0.0.25
+  ```
+
+- **systo** v0.1.0-beta.2 or newer (beta.1 predates Blood workspace support):
+
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh
+  # or on macOS / Linux: brew install BURN43/tap/systo
+  ```
+
+## 30-second quick start
+
+In a Blood workspace (`workspace.blood` + `package.blood`; create one with
+`blood new my-ws --workspace` and add members) there is nothing to configure:
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH"
+printf '.systo/\nout/\n' >> .gitignore   # cache and build outputs
+systo init --print                       # show the effective built-in tasks
+systo run check lint test                # check, lint and test, cached
+systo run build                          # native main() entries, cached
+systo run test                           # second run: cache hits, Blood not started
+```
+
+`build`, `test`, `check` and `lint` are built in. `systo.toml` overrides any
+task (`[tasks.*]` or `[packages."name".tasks.*]`), adds non-Blood packages, or
+sets `global_env` / `concurrency` as usual.
+
+## GitHub Actions
+
+```yaml
+- uses: actions/checkout@v4
+- name: Install Blood (pinned by .blood-version)
+  run: |
+    curl -fsSL https://blood-lang.org/install.sh -o /tmp/blood-install.sh
+    BLOOD_VERSION="$(cat .blood-version)" sh /tmp/blood-install.sh
+    echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+- name: Install systo
+  run: |
+    curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh
+    echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+- uses: actions/cache@v4
+  with:
+    path: .systo/cache
+    key: systo-${{ runner.os }}-${{ github.sha }}
+    restore-keys: systo-${{ runner.os }}-
+- run: systo run check lint test
+```
+
+## Cheat sheet
+
+| Command | What it does |
+|---|---|
+| `systo run test --dry=json` | print the task plan (tasks, hashes, inputs, cache status) as JSON; runs nothing |
+| `systo run test -F app` | only member `app` (and its dependencies); `--filter=app...` adds its dependents |
+| `systo run test --force` | ignore cache hits and rerun every task |
+| `systo init --print` | list this workspace's effective tasks without writing a config |
+| `systo run test --cache-dir=<dir>` | use another cache directory (default `.systo/cache`) |
+
+## What systo discovers
+
 Blood workspaces (`workspace.blood` + `package.blood`) work without a `turbo.json` or
 `systo.toml`. From the workspace root:
 
