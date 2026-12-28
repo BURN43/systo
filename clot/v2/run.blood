@@ -1,0 +1,101 @@
+namespace clot.v2
+
+/// Which config loader owns this repo: v1 (`turbo.json`) or v2 (`clot.toml` / `workspace.blood`).
+@derive(std.Show)
+pub enum Loader {
+    V1,
+    V2(str),
+}
+
+/// Finds the config root at or above `start`. A directory with both `turbo.json` and
+/// `clot.toml` is refused: keep one (turbo.json selects the v1 loader, clot.toml the v2 one).
+pub fn detect(start: str) -> Loader needs { std.sys.Fs } fails { clot.Error } {
+    let dir = std.path.normalize(start)
+    loop {
+        let turbo = file_exists(clot.workspace.join_rel(dir, "turbo.json"))?
+        let toml = file_exists(clot.workspace.join_rel(dir, "clot.toml"))?
+        let blood = file_exists(clot.workspace.join_rel(dir, "workspace.blood"))?
+        let pnpm = file_exists(clot.workspace.join_rel(dir, "pnpm-workspace.yaml"))?
+        let manifest = clot.workspace.join_rel(dir, "package.json")
+        let js_ws = if file_exists(manifest)? {
+            (clot.workspace.read_manifest(manifest)?.workspaces is .Some(_))
+        } else { false }
+        if turbo && toml {
+            fail clot.Error { message: "$dir has both turbo.json and clot.toml; keep one (turbo.json uses the Turborepo-compatible v1 loader, clot.toml the v2 loader)" }
+        }
+        if turbo { return .V1 }
+        if toml || blood { return .V2(dir) }
+        if pnpm || js_ws { return .V1 }
+        let .Ok(up) = try std.path.parent(dir) else { break }
+        if up == dir || up == "" { break }
+        dir = up
+    }
+    .V1
+}
+
+/// The v2 pipeline: `clot.toml` and/or a Blood workspace, same graph, hash, cache and executor
+/// as v1, and command tasks run through `sh -c` in the package directory.
+pub fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Env } fails { clot.Error } {
+    let (ws, turbo) = load(root)?
+    if !clot.inputs.in_git_repo(root)? {
+        std.sys.Stdio.eprintln("clot: warning: not a git repository: inputs are the files on disk not matched by .gitignore")
+    }
+    let cache_dir = clot.config.cache_dir(opts.cache_dir, turbo)
+    if opts.verbosity > 0 {
+        std.sys.Stdio.eprintln("clot: note: cache directory: $cache_dir")
+    }
+    let g = if opts.filters.is_empty() {
+        clot.graph.build(ws, turbo, opts.tasks)?
+    } else {
+        clot.graph.build_scoped(ws, turbo, opts.tasks, clot.filter.select(ws, opts.filters)?)?
+    }
+    let concurrency = if opts.concurrency_given { opts.concurrency } else { clot.config.concurrency(turbo)? ?? opts.concurrency }
+    clot.graph.check_persistent(g, if opts.dry == clot.cli.DryMode.Off { .Some(concurrency) } else { .None })?
+    let info = clot.summary.RunInfo {
+        id: clot.run.run_id(),
+        command: "clot ${std.text.join(args, " ")}",
+        package_manager: ws.package_manager.command(),
+        exit_code: 0,
+    }
+    let envs = clot.env.graph(ws, g, clot.env.current()?, clot.env.settings(turbo, opts.env_mode, opts.framework_inference)?)
+    let hashes = clot.hash.graph(ws, turbo, g, envs)?
+    let plans = clot.run.cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)))?
+    let facts = clot.run.task_facts(g, hashes, plans)
+    if opts.dry == clot.cli.DryMode.Json {
+        clot.run.say(clot.summary.encode(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
+        return 0
+    }
+    if opts.dry == clot.cli.DryMode.Text {
+        clot.run.say(clot.summary.encode_text(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
+        return 0
+    }
+    let exec_opts = clot.exec.Options {
+        root: root.clone(),
+        command: clot.exec.script_command(ws.package_manager),
+        continue_on_error: opts.continue_on_error,
+        concurrency,
+        env: clot.run.child_envs(envs, hashes),
+        cache: plans,
+    }
+    let report = clot.exec.run(g, exec_opts)?
+    let results = report.results
+    let code = clot.exec.exit_code_of(report)
+    if opts.summarize {
+        info.exit_code = code
+        for i in 0..g.nodes.len() {
+            let .Some(f) = facts.lookup(g.nodes[i].id) else { continue }
+            let actual = f.clone()
+            actual.cache_status = if results[i].cache_hit { "HIT" } else { "MISS" }
+            facts.insert(g.nodes[i].id.clone(), actual)
+        }
+        let path = clot.summary.write(root, clot.summary.with_facts(clot.summary.of_run(g, results, info), facts))?
+        std.sys.Stdio.eprintln("clot: run summary: $path")
+    }
+    code
+}
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } fails { clot.Error } {
+    std.sys.Fs.exists(path) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read $path: $kind" },
+    }
+}
