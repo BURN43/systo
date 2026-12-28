@@ -2,16 +2,18 @@
 # Install systo from GitHub releases. No sudo, no root.
 #
 #   curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh
-#   curl -fsSL .../install.sh | sh -s -- --version v0.1.0 --prefix "$HOME/.systo"
+#   curl -fsSL .../install.sh | sh -s -- --version v0.1.0-beta.1 --prefix "$HOME/.systo"
 #
 # Options:
-#   --version TAG   release tag to install (default: latest)
+#   --version TAG   release tag to install (default: newest release, prereleases included)
 #   --prefix DIR    install to DIR/bin/systo (default: ~/.local, i.e. ~/.local/bin/systo)
 #   -h, --help      show this help
 #
 # Environment (mainly for testing):
 #   SYSTO_INSTALL_BASE_URL  directory holding the assets and SHA256SUMS
 #                          (overrides --version; file:// works)
+#   SYSTO_RELEASES_API_URL  releases list JSON used to resolve the default
+#                           (file:// works)
 #   SYSTO_UNAME_S, SYSTO_UNAME_M  override `uname -s` / `uname -m`
 set -eu
 
@@ -23,7 +25,7 @@ die() { printf 'systo-install: error: %s\n' "$*" >&2; exit 1; }
 usage() {
   cat <<'EOF'
 usage: install.sh [--version TAG] [--prefix DIR]
-  --version TAG   release tag to install (default: latest)
+  --version TAG   release tag to install (default: newest release, prereleases included)
   --prefix DIR    install to DIR/bin/systo (default: ~/.local)
 Verifies the download against the release's SHA256SUMS. Needs no sudo.
 EOF
@@ -85,16 +87,22 @@ main() {
     die "unsupported platform: ${SYSTO_UNAME_S:-$(uname -s)}/${SYSTO_UNAME_M:-$(uname -m)} (prebuilt: macOS arm64, Linux x86-64, Linux arm64)"
   asset="systo-$target"
 
-  if [ -n "${SYSTO_INSTALL_BASE_URL:-}" ]; then
-    base="$SYSTO_INSTALL_BASE_URL"
-  elif [ -n "$version" ]; then
-    base="https://github.com/$REPO/releases/download/$version"
-  else
-    base="https://github.com/$REPO/releases/latest/download"
-  fi
-
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/systo-install.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT INT TERM
+
+  if [ -n "${SYSTO_INSTALL_BASE_URL:-}" ]; then
+    base="$SYSTO_INSTALL_BASE_URL"
+  else
+    if [ -z "$version" ]; then
+      # /releases/latest skips prereleases, so pick the first listed release.
+      api="${SYSTO_RELEASES_API_URL:-https://api.github.com/repos/$REPO/releases?per_page=1}"
+      fetch "$api" "$tmp/releases.json" || die "could not resolve the latest release from $api"
+      version="$(sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/releases.json" | head -n 1)"
+      [ -n "$version" ] || die "no release tag found in $api"
+      say "latest release is $version"
+    fi
+    base="https://github.com/$REPO/releases/download/$version"
+  fi
 
   say "downloading $asset from $base"
   fetch "$base/SHA256SUMS" "$tmp/SHA256SUMS" || die "could not download $base/SHA256SUMS"

@@ -19,8 +19,10 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>__VERSION__</string>
+	<string>__SHORT_VERSION__</string>
 	<key>CFBundleVersion</key>
+	<string>__SHORT_VERSION__</string>
+	<key>SystoReleaseVersion</key>
 	<string>__VERSION__</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>

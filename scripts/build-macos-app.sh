@@ -24,6 +24,18 @@ SYSTO_MACOS_MIN="${SYSTO_MACOS_MIN:-14.4}"
 die() { printf 'build-macos-app: error: %s\n' "$*" >&2; exit 1; }
 say() { printf 'build-macos-app: %s\n' "$*"; }
 
+# Apple requires a numeric CFBundleShortVersionString; the full string goes in SystoReleaseVersion.
+render_plist() { # render_plist VERSION
+  full="${1#v}"; short="${full%%-*}"
+  sed -e "s/__SHORT_VERSION__/$short/g" -e "s/__VERSION__/$full/g" "$ROOT/packaging/macos/Info.plist"
+}
+
+if [ "${1:-}" = "--render-plist" ]; then
+  [ $# -eq 2 ] || die "usage: build-macos-app.sh --render-plist VERSION"
+  render_plist "$2"
+  exit 0
+fi
+
 [ "$(uname -s)" = Darwin ] || die "macOS only (found $(uname -s))"
 [ "$(uname -m)" = arm64 ] || die "Apple silicon only (found $(uname -m))"
 
@@ -59,7 +71,7 @@ say "version $version"
 [ -x "$macos/systo-compare" ] || die "UI build produced no executable $macos/systo-compare"
 
 # Info.plist with the version filled in.
-sed "s/__VERSION__/$version/g" packaging/macos/Info.plist > "$app/Contents/Info.plist"
+render_plist "$version" > "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 printf 'APPL????' > "$app/Contents/PkgInfo"
 

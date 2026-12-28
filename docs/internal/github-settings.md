@@ -4,9 +4,9 @@ For the repository owner to apply in the GitHub UI.
 
 ## Description
 
-The simplicity of Turborepo. Without the JavaScript limitation. Language-agnostic monorepo task runner and cache.
+systo — Turborepo's cache, stricter and 16× smaller. Drop-in for your turbo.json: 2–5× less runner overhead on most repos, six cache-correctness bugs fixed, a 3.3 MB binary.
 
-(113 characters including spaces.)
+(173 characters including spaces.)
 
 ## Topics
 
@@ -26,10 +26,9 @@ The simplicity of Turborepo. Without the JavaScript limitation. Language-agnosti
 ## Social preview
 
 Text card, same as the tagline: dark background, a single small systo mark on
-the left, **"systo"** in a plain sans-serif, the tagline "The simplicity of
-Turborepo. Without the JavaScript limitation." in smaller type, and "MIT ·
-single binary · macOS & Linux" as a footer. No benchmark numbers in the image
-so it does not need updating when results change. 1280×640 px.
+the left, **"systo"** in a plain sans-serif, the tagline "Turborepo's cache,
+stricter and 16× smaller." in smaller type, and "MIT · single binary · macOS &
+Linux" as a footer. 1280×640 px.
 
 ## Other settings to consider
 

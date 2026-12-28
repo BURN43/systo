@@ -5,7 +5,9 @@ All notable changes to systo are recorded here. The format follows
 [Semantic Versioning](https://semver.org/). Versions before 0.1.0 are
 pre-release.
 
-## Unreleased
+## 0.1.0-beta.1 — 2026-12-29
+
+First public beta. Previously named clot, then hemo (pre-release).
 
 ### Changed
 
@@ -19,6 +21,7 @@ pre-release.
 
 ### Added
 
+
 - **Root app tasks in `systo init`.** Workspaces whose main app is the root
   package (e.g. Shopify apps with `extensions/*`) now get `"//#<task>"`
   entries with the generic dependencies and root framework/observed outputs;
@@ -30,6 +33,38 @@ pre-release.
   `systo init` supports them too (tasks without `^build`, framework or
   observed root outputs). Parity scenarios cover dry-run equality and cache
   hit/miss with output restore.
+
+
+- **Turborepo v1 drop-in.** Reads `turbo.json` (Turborepo 2.11.17 keys,
+  package `turbo.json` with `extends`, workspaces, lockfile-aware hashing,
+  environment modes and framework inference) and runs the same task graph
+  with the same cache hits and misses in the parity suite.
+- **v2 configuration.** `systo.toml` for any language (shell commands, explicit
+  packages, dependencies and per-package overrides) and native Blood
+  workspaces (`workspace.blood`, `package.blood`) with default `build` and
+  `test` tasks and no config file.
+- **Local cache with limits and zstd.** Content-addressed local cache,
+  `cacheMaxSize` / `--cache-dir` support, LRU pruning, and optional zstd
+  compression (`--cache-compression=zstd`).
+- **Watch mode** for v1 (`turbo.json`) repos: re-runs affected tasks when
+  inputs change.
+- **Git-range filters** in `--filter`, such as `[main...HEAD]`, alongside
+  names, globs, directories and dependency selectors.
+- **Tracing with `-vv`** to inspect config, hashing and cache decisions.
+- **macOS Compare app (beta).** A native DMG that compares systo with
+  Turborepo on a monorepo.
+- **Windows:** use WSL 2 with the Linux binary. Native Windows support is experimental through Blood (no prebuilt binary yet).
+- **systo Compare** app ships for macOS arm64 only in this beta; Linux and Windows are planned.
+
+- **`systo init`** suggests a Turborepo-compatible `turbo.json` for pnpm, npm,
+  yarn and bun workspaces that have no task runner yet (`--print`, `--out`,
+  `--task`), with framework-inferred `build` outputs and package overrides.
+  `--snapshot` records cheap package-tree fingerprints and `--observe` /
+  `--before`/`--after` infer `build` outputs from a baseline build that ran
+  outside systo.
+- **`--config FILE`** (and `SYSTO_CONFIG`) for `systo run`, `--dry` and
+  `--dry=json`: load the root config from another file while keeping the repo
+  root; the file is hashed like `turbo.json`.
 
 ### Fixed
 
@@ -84,45 +119,6 @@ pre-release.
   none. When a package with a build script has no observed outputs, framework
   inference is used and a warning is printed; an unknown framework gets a loud
   warning that cache hits will not restore files.
-
-### Added
-
-- **`systo init`** suggests a Turborepo-compatible `turbo.json` for pnpm, npm,
-  yarn and bun workspaces that have no task runner yet (`--print`, `--out`,
-  `--task`), with framework-inferred `build` outputs and package overrides.
-  `--snapshot` records cheap package-tree fingerprints and `--observe` /
-  `--before`/`--after` infer `build` outputs from a baseline build that ran
-  outside systo.
-- **`--config FILE`** (and `SYSTO_CONFIG`) for `systo run`, `--dry` and
-  `--dry=json`: load the root config from another file while keeping the repo
-  root; the file is hashed like `turbo.json`.
-
-## 0.1.0-beta.1 — unreleased
-
-First public beta. Previously named clot, then hemo (pre-release).
-
-### Added
-
-- **Turborepo v1 drop-in.** Reads `turbo.json` (Turborepo 2.11.17 keys,
-  package `turbo.json` with `extends`, workspaces, lockfile-aware hashing,
-  environment modes and framework inference) and runs the same task graph
-  with the same cache hits and misses in the parity suite.
-- **v2 configuration.** `systo.toml` for any language (shell commands, explicit
-  packages, dependencies and per-package overrides) and native Blood
-  workspaces (`workspace.blood`, `package.blood`) with default `build` and
-  `test` tasks and no config file.
-- **Local cache with limits and zstd.** Content-addressed local cache,
-  `cacheMaxSize` / `--cache-dir` support, LRU pruning, and optional zstd
-  compression (`--cache-compression=zstd`).
-- **Watch mode** for v1 (`turbo.json`) repos: re-runs affected tasks when
-  inputs change.
-- **Git-range filters** in `--filter`, such as `[main...HEAD]`, alongside
-  names, globs, directories and dependency selectors.
-- **Tracing with `-vv`** to inspect config, hashing and cache decisions.
-- **macOS Compare app (beta).** A native DMG that compares systo with
-  Turborepo on a monorepo.
-- **Windows:** use WSL 2 with the Linux binary. Native Windows support is experimental through Blood (no prebuilt binary yet).
-- **systo Compare** app ships for macOS arm64 only in this beta; Linux and Windows are planned.
 
 ### Platforms
 

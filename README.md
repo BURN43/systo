@@ -2,10 +2,11 @@
 
 <img src="docs/images/systo-mark.svg" alt="systo" width="96">
 
-**systo — Turborepo's cache, stupidly fast, for every repo.**
+**systo — Turborepo's cache, stricter and 16× smaller.**
 
-Up to 5× less overhead than Turborepo, a model-checked scheduler, works in repos
-without a task runner, and measures on your own repo whether it pays off.
+Drop-in for your `turbo.json`: 2–5× less runner overhead on most repos, six
+cache-correctness bugs that Turborepo still has are fixed, a 3.3 MB binary, and
+it works in repos with no task runner at all.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/BURN43/systo/actions/workflows/ci.yml/badge.svg)](https://github.com/BURN43/systo/actions/workflows/ci.yml)

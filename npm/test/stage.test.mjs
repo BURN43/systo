@@ -75,6 +75,20 @@ test("a leading v in the version is dropped (tag v1.2.3 -> 1.2.3)", () => {
   assert.equal(readJson(join(out, "systo", "package.json")).version, "1.2.3");
 });
 
+test("stages a prerelease version for every package (v0.1.0-beta.1 -> 0.1.0-beta.1)", () => {
+  const { out, status, stderr } = stage(fakeRelease(), "v0.1.0-beta.1");
+  assert.equal(status, 0, stderr);
+  assert.equal(readJson(join(out, "systo", "package.json")).version, "0.1.0-beta.1");
+  for (const name of ["systo-darwin-arm64", "systo-linux-x64", "systo-linux-arm64"]) {
+    assert.equal(readJson(join(out, name, "package.json")).version, "0.1.0-beta.1");
+  }
+  assert.deepEqual(readJson(join(out, "systo", "package.json")).optionalDependencies, {
+    "systo-darwin-arm64": "0.1.0-beta.1",
+    "systo-linux-x64": "0.1.0-beta.1",
+    "systo-linux-arm64": "0.1.0-beta.1",
+  });
+});
+
 test("refuses a binary whose sha256 does not match SHA256SUMS", () => {
   const { status, stderr } = stage(fakeRelease(TARGETS, { corrupt: "linux-x64" }), "1.2.3");
   assert.notEqual(status, 0);

@@ -31,6 +31,12 @@ grep -q 'version "0.1.0"' "$WORK/systo.rb" || fail "version not filled in"
 grep -q "url \"file://$REL/systo-macos-arm64\"" "$WORK/systo.rb" || fail "base URL not filled in"
 if grep -q '@[A-Z_]*@' "$WORK/systo.rb"; then fail "placeholder left in formula"; fi
 
+# Prerelease versions keep the full string in `version`.
+sh "$RENDER" v0.1.0-beta.1 "file://$REL" > "$WORK/prerelease.rb"
+grep -q 'version "0.1.0-beta.1"' "$WORK/prerelease.rb" || fail "prerelease version not filled in"
+[ "$(grep -c '^  version "0.1.0-beta.1"$' "$WORK/prerelease.rb")" -eq 1 ] || fail "prerelease version appears more than once"
+if grep -q '@[A-Z_]*@' "$WORK/prerelease.rb"; then fail "placeholder left in prerelease formula"; fi
+
 # A missing binary in SHA256SUMS is refused.
 grep -v 'systo-linux-x64$' "$REL/SHA256SUMS" > "$REL/SHA256SUMS.tmp"
 mv "$REL/SHA256SUMS.tmp" "$REL/SHA256SUMS"
