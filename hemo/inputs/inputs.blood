@@ -1,0 +1,367 @@
+namespace hemo.inputs
+
+/// One input file of a package: its path relative to the package directory (`/`-separated) and
+/// what it is on disk. Symlinks are kept as symlinks (hashed by their target, not followed).
+@derive(std.Eq, std.Show)
+pub struct Entry {
+    pub path: str,
+    pub kind: std.sys.FileKind,
+    /// `""` for a file on disk; for one a sparse checkout left out, its index mode and object id,
+    /// which is then what gets hashed.
+    pub index: str = "",
+}
+
+/// The default input files of the package in `dir` (an absolute path), as Turborepo selects them
+/// when a task has no `inputs`: the files git would list with
+/// `git ls-files --cached --others --exclude-standard`, minus tracked files deleted from disk.
+///
+/// Built without asking git for the status of the whole repository:
+/// - a walk of `dir` that honours the repo's ignore rules like git (`.gitignore` files, ancestor
+///   ones, `.git/info/exclude`, the global excludes file), sees hidden files and does not read
+///   `.ignore`/`.rgignore` (git doesn't);
+/// - plus every file in the git index under `dir` (submodules' indexes included) that the walk
+///   skipped and that still exists (files force-added with `git add -f` despite an ignore rule);
+/// - plus the files a sparse checkout left out, from the index (`Entry.index`), so that a change
+///   to them is never a cache hit (Turborepo drops them);
+/// - plus, as Turborepo does, the files below every listed symlink to a directory (followed, no
+///   ignore rules); the link itself stays an entry of its own.
+///
+/// Outside a git repository there is only the walk: `.gitignore` files from `root` (the
+/// repository root) down to `dir` apply, none above `root`.
+///
+/// `skip` are directories relative to `dir` left out completely (`.hemo`).
+/// Answers the entries sorted by path. Anything that can't be read fails: a file is never
+/// silently dropped.
+/// `list`, sharing the repository walk and git index reads with the other listings of one run.
+pub fn list_cached(root: str, dir: str, skip: Vec<str>, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { hemo.Error } {
+    let out: Vec<Entry> = []
+    let seen: Set<str> = Set.new()
+    let has_index = ensure_index(mut cache, dir)?
+    ensure_walk(mut cache, root)?
+    let below = if dir == root { "" } else { "${std.path.relative(root, dir)}/" }
+    let wkey = std.path.normalize(root)
+    let .Some(walked) = cache.walks.get_view(wkey) else { fail hemo.Error { message: "missing walk for $root" } }
+    let lo = 0u64
+    if below.len() > 0 {
+        // the walk is sorted: entries below `below` are one contiguous range
+        let hi = walked.len()
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if walked[mid].rel.cmp(below) is .Less { lo = mid + 1 } else { hi = mid }
+        }
+    }
+    let i = lo
+    while i < walked.len() && walked[i].rel.starts_with(below) {
+        let e = walked[i]
+        i += 1
+        let rel = if below == "" { e.rel.clone() } else { e.rel[below.len()..e.rel.len()].clone() }
+        if skipped(rel, skip) { continue }
+        if seen.insert(rel.clone()) {
+            out.push(Entry { path: rel.clone(), kind: e.kind })
+        }
+    }
+    if has_index {
+        let ikey = std.path.normalize(dir)
+        let .Some(indexed) = cache.indexes.get_view(ikey) else { fail hemo.Error { message: "missing index for $dir" } }
+        for t in indexed {
+            if seen.contains(t.path) || skipped(t.path, skip) { continue }
+            match kind_on_disk(std.path.join(dir, t.path))? {
+                .Some(kind) => {
+                    // a tracked file replaced by a directory is deleted; the walk lists what is in it
+                    if kind == std.sys.FileKind.Dir { continue }
+                    seen.insert(t.path.clone())
+                    out.push(Entry { path: t.path.clone(), kind })
+                },
+                .None => if t.sparse {
+                    seen.insert(t.path.clone())
+                    out.push(sparse_entry(t))
+                },
+            }
+        }
+    }
+    // Turborepo also hashes the files below a symlinked directory (git lists only the link)
+    let links: Vec<str> = []
+    for e in out {
+        if e.kind == std.sys.FileKind.Symlink && e.index == "" { links.push(e.path.clone()) }
+    }
+    if !links.is_empty() {
+        let escaped: Vec<str> = []
+        for l in links {
+            let p = escape_glob(l)
+            escaped.push("$p/**")
+        }
+        for e in walk_globs(dir, escaped, [], std.path.join(dir, ".hemo"), true)? {
+            if e.path.contains("/") && !skipped(e.path, skip) && seen.insert(e.path.clone()) { out.push(e.clone()) }
+        }
+    }
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
+/// The tracked files under `dir` that a sparse checkout left out of the worktree, relative to
+/// `dir`, to be hashed from the index. Empty outside a git repository; the git index read is
+/// shared through `cache`.
+pub fn sparse_cached(dir: str, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs } fails { hemo.Error } {
+    let key = std.path.normalize(dir)
+    if cache.sparse_cache.lookup(key) is .Some(entries) { return entries.clone() }
+    let out: Vec<Entry> = []
+    if ensure_index(mut cache, dir)? {
+        let .Some(indexed) = cache.indexes.get_view(key) else { fail hemo.Error { message: "missing index for $dir" } }
+        for t in indexed {
+            if t.sparse && kind_on_disk(std.path.join(dir, t.path))?.is_none() { out.push(sparse_entry(t)) }
+        }
+    }
+    cache.sparse_cache.insert(key, out.clone())
+    out
+}
+
+/// Whether `dir` lies in a git repository.
+pub fn in_git_repo(dir: str) -> bool needs { std.sys.Fs } fails { hemo.Error } {
+    let cache = Cache.new()
+    ensure_index(mut cache, dir)?
+}
+
+/// One path of the git index, relative to the directory asked about.
+priv struct Tracked {
+    path: str,
+    mode: u32,
+    oid: str,
+    sparse: bool,
+}
+
+/// A file seen by the repository walk, relative to the root it started from.
+priv struct Walked {
+    rel: str,
+    kind: std.sys.FileKind,
+}
+
+/// Run-wide memo of the repository walk and parsed git indexes: a dry run lists many packages of
+/// the same repository, which would otherwise walk and parse the index once per package.
+pub struct Cache {
+    indexes: Map<str, Vec<Tracked>>,
+    no_repo: Set<str>,
+    repo_indexes: Map<str, Vec<Tracked>>,
+    sparse_cache: Map<str, Vec<Entry>>,
+    walks: Map<str, Vec<Walked>>,
+}
+
+pub fn Cache.new() -> Cache {
+    Cache { indexes: Map.new(), no_repo: Set.new(), repo_indexes: Map.new(), sparse_cache: Map.new(), walks: Map.new() }
+}
+
+/// The root walk of the repository, filled once per run and shared by every package listing.
+priv fn ensure_walk(mut cache: Cache, root: str) needs { std.sys.Fs, std.sys.Env } fails { hemo.Error } {
+    let key = std.path.normalize(root)
+    if cache.walks.lookup(key) is .Some(_) { return }
+    let in_git = ensure_index(mut cache, root)?
+    let opts = walk.Options.new([root.clone()])
+    opts.hidden = true
+    // git does not read .ignore/.rgignore
+    opts.ignore.no_ignore_dot = true
+    if !in_git {
+        opts.gitignore = walk.GitIgnorePolicy.Always
+        opts.ignore.no_ignore_parent = true
+    }
+    opts.global_ignore = global_ignore(std.sys.Env.var("HOME") ?? "", std.sys.Env.var("XDG_CONFIG_HOME") ?? "", std.sys.Env.var("GIT_CONFIG_GLOBAL"))
+    opts.ignore.no_ignore_global = opts.global_ignore.is_none()
+    let w = walk.Walk.new(opts)
+    let out: Vec<Walked> = []
+    loop {
+        let .Some(e) = w.next() else { break }
+        if e.kind == std.sys.FileKind.Dir { continue }
+        out.push(Walked { rel: e.rel.clone(), kind: e.kind })
+    }
+    let errors = w.all_errors()
+    if !errors.is_empty() {
+        fail hemo.Error { message: "cannot list the files in $root: ${errors[0]}" }
+    }
+    cache.walks.insert(key, out)
+}
+
+priv fn sparse_entry(t: Tracked) -> Entry {
+    let kind = if t.mode == git.index.MODE_GITLINK {
+        std.sys.FileKind.Other
+    } else if (t.mode & 0o170000u32) == 0o120000u32 {
+        std.sys.FileKind.Symlink
+    } else {
+        std.sys.FileKind.File
+    }
+    Entry { path: t.path.clone(), kind, index: "${t.mode} ${t.oid}" }
+}
+
+/// `entries` plus the package's `package.json` and `turbo.json` when they exist, even if git
+/// ignores them: Turborepo always hashes both. Sorted by path.
+pub fn with_config_files(dir: str, entries: Vec<Entry>) -> Vec<Entry> needs { std.sys.Fs } fails { hemo.Error } {
+    let out = entries.clone()
+    for name in ["package.json", "turbo.json", "hemo.toml", "workspace.blood", "package.blood"] {
+        let known = false
+        for e in out {
+            if e.path == name { known = true }
+        }
+        if known { continue }
+        let .Some(kind) = kind_on_disk(std.path.join(dir, name))? else { continue }
+        out.push(Entry { path: name.clone(), kind })
+    }
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
+/// Escapes glob metacharacters so a literal path can be used as an include glob.
+priv fn escape_glob(p: str) -> str {
+    let s = p.clone()
+    for c in ["\\", "*", "?", "[", "]", "{", "}"] {
+        s = s.replace(c, "\\$c")
+    }
+    s
+}
+
+/// True when `rel` lies in one of the `skip` directories.
+priv fn skipped(rel: str, skip: Vec<str>) -> bool {
+    for s in skip {
+        if rel == s || rel.starts_with("$s/") { return true }
+    }
+    false
+}
+
+/// The index entries under `dir` sorted, from `all` filtered by `prefix`.
+priv fn index_under(all: [Tracked], prefix: str) -> Vec<Tracked> {
+    let out: Vec<Tracked> = []
+    let lo = 0u64
+    let hi = all.len()
+    if prefix.len() > 0 {
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2
+            if all[mid].path.cmp(prefix) is .Less { lo = mid + 1 } else { hi = mid }
+        }
+    }
+    let i = lo
+    while i < all.len() {
+        let t = all[i]
+        if prefix.len() > 0 && !t.path.starts_with(prefix) { break }
+        i += 1
+        let path = if prefix.len() == 0 { t.path.clone() } else { t.path[prefix.len()..t.path.len()].clone() }
+        out.push(Tracked { path, mode: t.mode, oid: t.oid.clone(), sparse: t.sparse })
+    }
+    out
+}
+
+/// Fills the cached index entries under `dir`, those of checked-out submodules included;
+/// answers whether `dir` lies in a git repository.
+priv fn ensure_index(mut cache: Cache, dir: str) -> bool needs { std.sys.Fs } fails { hemo.Error } {
+    let key = std.path.normalize(dir)
+    if cache.indexes.lookup(key) is .Some(_) { return true }
+    if cache.no_repo.contains(key) { return false }
+    let options = git.index.Options.all_with_oids()
+    let repo = git.index.resolve(dir) catch {
+        std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read the git index for $dir: $path: $kind" },
+        e => if e == git.index.Error.NotARepo {
+            cache.no_repo.insert(key)
+            return false
+        } else {
+            fail hemo.Error { message: "cannot read the git index for $dir: $e" }
+        },
+    }
+    if !cache.repo_indexes.contains(repo.git_dir) {
+        let (_, ix) = git.index.open_with(repo.root, options) catch {
+            std.sys.IoError { kind, path } => fail hemo.Error { message: "cannot read the git index for $dir: $path: $kind" },
+            e => if e is .UnsupportedExtension {
+                fail hemo.Error { message: "cannot read the git index for $dir: sparse and split indexes are not supported; run `git sparse-checkout reapply --no-sparse-index` or `git update-index --no-split-index`" }
+            } else {
+                fail hemo.Error { message: "cannot read the git index for $dir: $e" }
+            },
+        }
+        let all: Vec<Tracked> = []
+        for l in ix.list("", options) {
+            let path = std.bytes.to_str(l.path(ix)) catch {
+                std.Malformed { .. } => fail hemo.Error { message: "cannot read the git index for $dir: a path is not valid UTF-8" },
+            }
+            let e = l.entry()
+            let sparse = e.skip_worktree()
+            let oid = ""
+            if sparse {
+                let .Some(at) = ix.find(path) else {
+                    fail hemo.Error { message: "cannot read the git index for $dir: no entry for $path" }
+                }
+                let .Some(id) = ix.entry_oid(at) else {
+                    fail hemo.Error { message: "cannot read the git index for $dir: no object id for $path" }
+                }
+                oid = "$id"
+            }
+            all.push(Tracked { path: path.clone(), mode: l.mode(), oid, sparse })
+        }
+        all.sort_by { a, b => a.path.cmp(b.path) }
+        cache.repo_indexes.insert(repo.git_dir.clone(), all)
+    }
+    let out = if cache.repo_indexes.get_view(repo.git_dir) is .Some(all) {
+        index_under(all.view_of(), repo.prefix)
+    } else {
+        []
+    }
+    let submodules: Vec<str> = []
+    for t in out {
+        if t.mode == git.index.MODE_GITLINK { submodules.push(t.path.clone()) }
+    }
+    for s in submodules {
+        let full = std.path.join(dir, s)
+        // not initialised: an empty directory, nothing a task could read
+        if kind_on_disk(std.path.join(full, ".git"))?.is_none() { continue }
+        if ensure_index(mut cache, full)? {
+            let fkey = std.path.normalize(full)
+            if cache.indexes.get_view(fkey) is .Some(sub) {
+                for t in sub {
+                    out.push(Tracked { path: "$s/${t.path}", mode: t.mode, oid: t.oid.clone(), sparse: t.sparse })
+                }
+            }
+        }
+    }
+    cache.indexes.insert(key, out)
+    true
+}
+
+/// What `path` is, without following a symlink; `.None` when it doesn't exist.
+priv fn kind_on_disk(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { hemo.Error } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound {
+            return .None
+        } else {
+            fail hemo.Error { message: "cannot read $path: $kind" }
+        },
+    }
+    .Some(st.kind)
+}
+
+/// The global ignore file as git picks it: `core.excludesFile` from `GIT_CONFIG_GLOBAL`, else
+/// from the XDG git config and `~/.gitconfig` (the later wins), else `git/ignore` in the XDG
+/// config directory. `.None` when the config says something this reader can't be sure about;
+/// then no global ignore applies, which only ever adds inputs.
+priv fn global_ignore(home: str, xdg_config_home: str, git_config_global: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    let xdg = if xdg_config_home != "" { xdg_config_home.clone() } else { std.path.join(home, ".config") }
+    let configs: Vec<str> = match git_config_global {
+        .Some(f) => [f.clone()],
+        .None => [std.path.join(xdg, "git/config"), std.path.join(home, ".gitconfig")],
+    }
+    let found = std.path.join(xdg, "git/ignore")
+    for config in configs {
+        let text = std.sys.Fs.read_text(config) catch {
+            std.sys.IoError { kind, .. } => if kind is .NotFound || config == "/dev/null" { "" } else { return .None },
+            std.Malformed { .. } => return .None,
+        }
+        for raw in text.lines() {
+            let line = std.text.trim(raw)
+            if line.starts_with("#") || line.starts_with(";") { continue }
+            let low = std.text.lower(line)
+            if low.starts_with("[include") { return .None }
+            if !low.contains("excludesfile") { continue }
+            // only the plain form `excludesFile = path`, quoted or not
+            let eq = std.text.split(line, "=")
+            if !low.starts_with("excludesfile") || eq.len() != 2 { return .None }
+            let v = std.text.trim(eq[1])
+            if v.len() >= 2 && v.starts_with("\"") && v.ends_with("\"") { v = v[1..v.len() - 1].clone() }
+            if v.contains("\"") || v.contains("\\") || v.contains("#") || v.contains(";") { return .None }
+            if v.starts_with("~/") { v = std.path.join(home, v[2..v.len()].clone()) }
+            if !std.path.is_abs(v) { return .None }
+            found = v.clone()
+        }
+    }
+    .Some(found)
+}

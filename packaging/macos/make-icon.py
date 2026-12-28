@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw the clot Compare app icon (1024x1024 PNG) with the Python stdlib only.
+"""Draw the hemo Compare app icon (1024x1024 PNG) with the Python stdlib only.
 
 Usage: python3 packaging/macos/make-icon.py [out.png]
 Default: packaging/macos/AppIcon.png. The .icns is generated at build time

@@ -3,12 +3,12 @@
 //
 //   node npm/scripts/stage.mjs --version 1.2.3 --dist DIR --out DIR [--allow-missing]
 //
-// DIR (--dist) holds clot-macos-arm64, clot-linux-x64, clot-linux-arm64 and
+// DIR (--dist) holds hemo-macos-arm64, hemo-linux-x64, hemo-linux-arm64 and
 // SHA256SUMS, as produced by .github/workflows/release.yml. Every binary is
 // checked against SHA256SUMS. --out receives:
-//   clot-run/                 the package users install (launcher, bin `clot`)
-//   clot-run-<os>-<cpu>/      one package per platform holding bin/clot
-// Publish the platform packages first, then clot-run.
+//   hemo/                 the package users install (launcher, bin `hemo`)
+//   hemo-<os>-<cpu>/      one package per platform holding bin/hemo
+// Publish the platform packages first, then hemo.
 import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -23,7 +23,7 @@ export const PLATFORMS = {
 };
 
 const here = dirname(fileURLToPath(import.meta.url));
-const template = resolve(here, "..", "clot-run");
+const template = resolve(here, "..", "hemo");
 const legal = ["LICENSE", "THIRD-PARTY-NOTICES.md"].map((f) => [f, resolve(here, "..", "..", f)]);
 const copyLegal = (dir) => { for (const [f, src] of legal) cpSync(src, join(dir, f)); };
 
@@ -62,9 +62,9 @@ const shared = { license: base.license, repository: base.repository, homepage: b
 const optionalDependencies = {};
 
 for (const [target, { os, cpu }] of Object.entries(PLATFORMS)) {
-  const asset = `clot-${target}`;
+  const asset = `hemo-${target}`;
   const src = join(dist, asset);
-  const name = `clot-run-${os}-${cpu}`;
+  const name = `hemo-${os}-${cpu}`;
   optionalDependencies[name] = version;
   if (!existsSync(src)) {
     if (values["allow-missing"]) continue;
@@ -77,24 +77,24 @@ for (const [target, { os, cpu }] of Object.entries(PLATFORMS)) {
 
   const dir = join(out, name);
   mkdirSync(join(dir, "bin"), { recursive: true });
-  cpSync(src, join(dir, "bin", "clot"));
-  chmodSync(join(dir, "bin", "clot"), 0o755);
+  cpSync(src, join(dir, "bin", "hemo"));
+  chmodSync(join(dir, "bin", "hemo"), 0o755);
   const pkg = {
     name,
     version,
-    description: `The clot binary for ${os} ${cpu}. Install clot-run instead.`,
+    description: `The hemo binary for ${os} ${cpu}. Install hemo instead.`,
     ...shared,
     os: [os],
     cpu: [cpu],
-    files: ["bin/clot", "LICENSE", "THIRD-PARTY-NOTICES.md"],
+    files: ["bin/hemo", "LICENSE", "THIRD-PARTY-NOTICES.md"],
     preferUnplugged: true,
   };
   writeFileSync(join(dir, "package.json"), JSON.stringify(pkg, null, 2) + "\n");
   copyLegal(dir);
-  writeFileSync(join(dir, "README.md"), `# ${name}\n\nThe \`clot\` binary for ${os} ${cpu}. Install [clot-run](https://www.npmjs.com/package/clot-run) instead; it picks this package for you.\n`);
+  writeFileSync(join(dir, "README.md"), `# ${name}\n\nThe \`hemo\` binary for ${os} ${cpu}. Install [hemo](https://www.npmjs.com/package/hemo) instead; it picks this package for you.\n`);
 }
 
-const mainDir = join(out, "clot-run");
+const mainDir = join(out, "hemo");
 cpSync(template, mainDir, { recursive: true });
 copyLegal(mainDir);
 writeFileSync(

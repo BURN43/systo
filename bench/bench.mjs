@@ -1,4 +1,4 @@
-// Benchmark harness: clot vs the pinned Turborepo on public monorepos.
+// Benchmark harness: hemo vs the pinned Turborepo on public monorepos.
 // Run through bench/run.sh. Prints progress to stderr and writes bench/RESULTS.md.
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -12,13 +12,13 @@ function opt(name, fallback) {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : fallback;
 }
-const DATA = opt("--data", path.join(os.homedir(), "Downloads", "clot-testdata"));
+const DATA = opt("--data", path.join(os.homedir(), "Downloads", "hemo-testdata"));
 const RUNS = Number(opt("--runs", "5"));
 const COLD_RUNS = Number(opt("--cold-runs", "3"));
 const REPOS = ["create-t3-turbo", "langfuse", "documenso", "ui", "monorepo-benchmarks", "next.js", "turborepo"];
 const WORK = path.join(ROOT, "bench", ".work");
 const OUT = path.join(ROOT, "bench", ".work", "results");
-const CLOT = path.join(ROOT, "out", "clot");
+const HEMO = path.join(ROOT, "out", "hemo");
 const TURBO = path.join(ROOT, "parity", "node_modules", ".bin", "turbo");
 const TURBO_NATIVE = path.join(
   ROOT,
@@ -171,7 +171,7 @@ function prepareRepo(name, repo, pnpmVer) {
   const notes = [];
   if (name === "turborepo") {
     // Upstream turbo.json uses managed setup (turbo.lock -> cargo metadata)
-    // and `tasks.*.command`, which clot rejects; nested package turbo.json
+    // and `tasks.*.command`, which hemo rejects; nested package turbo.json
     // also use it. Reduce the copy to a plain build graph for hashing.
     fs.writeFileSync(
       path.join(repo, "turbo.json"),
@@ -245,7 +245,7 @@ function fileSizeKB(file) {
 
 log("bench: collecting versions");
 const versions = {
-  clot: run(CLOT, ["--version"]).trim(),
+  hemo: run(HEMO, ["--version"]).trim(),
   turbo: run(TURBO, ["--version"]).trim(),
   blood: run("blood", ["--version"]).trim(),
   node: process.version,
@@ -277,7 +277,7 @@ for (const name of REPOS) {
   const r = { notes };
 
   // hashing / graph dry run on the real configured `build` task
-  for (const [runner, bin] of [["clot", CLOT], ["turbo", TURBO]]) {
+  for (const [runner, bin] of [["hemo", HEMO], ["turbo", TURBO]]) {
     r[`dry_${runner}`] = hyperfine(
       `${name}-dry-${runner}`, bin, dst, "run build --dry=json", { runs: RUNS, warmup: 1 },
     );
@@ -294,8 +294,8 @@ for (const name of REPOS) {
   r.packages = dirs.length;
   log(`bench:   ${dirs.length} workspace packages, __bench -> true`);
 
-  for (const [runner, bin] of [["clot", CLOT], ["turbo", TURBO]]) {
-    const cacheDir = runner === "clot" ? ".clot" : ".turbo";
+  for (const [runner, bin] of [["hemo", HEMO], ["turbo", TURBO]]) {
+    const cacheDir = runner === "hemo" ? ".hemo" : ".turbo";
     // prime cache once, verify a hit run succeeds
     fs.rmSync(path.join(dst, cacheDir), { recursive: true, force: true });
     run(bin, ["run", "__bench", "--output-logs=none"], { cwd: dst });
@@ -315,7 +315,7 @@ for (const name of REPOS) {
     // cold run: empty that runner's cache and both caches (prepare clears both)
     r[`cold_${runner}`] = hyperfine(
       `${name}-cold-${runner}`, bin, dst, "run __bench --output-logs=none",
-      { runs: COLD_RUNS, warmup: 0, prepare: "rm -rf .clot .turbo" },
+      { runs: COLD_RUNS, warmup: 0, prepare: "rm -rf .hemo .turbo" },
     );
   }
   results[name] = r;
@@ -328,17 +328,17 @@ fs.rmSync(installPrefix, { recursive: true, force: true });
 const releaseDir = path.join(WORK, "release");
 fs.rmSync(releaseDir, { recursive: true, force: true });
 fs.mkdirSync(releaseDir, { recursive: true });
-fs.copyFileSync(CLOT, path.join(releaseDir, "clot-macos-arm64"));
-fs.chmodSync(path.join(releaseDir, "clot-macos-arm64"), 0o755);
-const sha = run("shasum", ["-a", "256", path.join(releaseDir, "clot-macos-arm64")]).split(/\s+/)[0];
-fs.writeFileSync(path.join(releaseDir, "SHA256SUMS"), `${sha}  clot-macos-arm64\n`);
+fs.copyFileSync(HEMO, path.join(releaseDir, "hemo-macos-arm64"));
+fs.chmodSync(path.join(releaseDir, "hemo-macos-arm64"), 0o755);
+const sha = run("shasum", ["-a", "256", path.join(releaseDir, "hemo-macos-arm64")]).split(/\s+/)[0];
+fs.writeFileSync(path.join(releaseDir, "SHA256SUMS"), `${sha}  hemo-macos-arm64\n`);
 run("sh", [path.join(ROOT, "install.sh"), "--prefix", installPrefix], {
-  env: { ...process.env, CLOT_INSTALL_BASE_URL: "file://" + releaseDir },
+  env: { ...process.env, HEMO_INSTALL_BASE_URL: "file://" + releaseDir },
 });
 const sizes = {
-  clotBinaryKB: fileSizeKB(CLOT),
+  hemoBinaryKB: fileSizeKB(HEMO),
   turboNativeBinaryKB: fileSizeKB(TURBO_NATIVE),
-  clotInstallKB: dirSizeKB(installPrefix),
+  hemoInstallKB: dirSizeKB(installPrefix),
   turboInstallKB: dirSizeKB(path.join(ROOT, "parity", "node_modules", ".pnpm", "turbo@2.11.17")) +
     dirSizeKB(path.join(ROOT, "parity", "node_modules", ".pnpm", "@turbo+darwin-arm64@2.11.17")),
   installShBytes: fs.statSync(path.join(ROOT, "install.sh")).size,
@@ -355,7 +355,7 @@ const fmtRatio = (a, b) => {
   return `${(1 / x).toFixed(2)}x slower`;
 };
 
-let md = `# clot benchmark results
+let md = `# hemo benchmark results
 
 Generated by \`sh bench/run.sh\` on ${new Date().toISOString().slice(0, 10)}.
 
@@ -363,7 +363,7 @@ Generated by \`sh bench/run.sh\` on ${new Date().toISOString().slice(0, 10)}.
 
 | | |
 |---|---|
-| clot | ${versions.clot} (commit ${versions.commit}) |
+| hemo | ${versions.hemo} (commit ${versions.commit}) |
 | Turborepo | ${versions.turbo} |
 | Blood | ${versions.blood} |
 | Node | ${versions.node} |
@@ -375,13 +375,14 @@ Benchmarks use the prebuilt native Turbo binary only indirectly through the
 \`turbo\` npm entry point (\`parity/node_modules/.bin/turbo\`), i.e. what users
 run. All builds and timed runs use \`nice -n 19\`, one at a time. Times are
 hyperfine mean ± stddev over ${RUNS} runs (${COLD_RUNS} cold runs); lower is better.
-Speedup compares clot to Turbo on the same repo and metric; rows where clot is
+Speedup compares hemo to Turbo on the same repo and metric; rows where hemo is
 slower are kept and marked as losses.
 
 ## Method
 
-Public monorepos are cloned read-only in \`~/Downloads/clot-testdata\` (the
-script copies each into \`bench/.work\` and never edits the originals).
+Public monorepos are cloned read-only into one local data directory
+(default under \`~/Downloads\`, override with \`HEMO_BENCH_DATA\`); the script
+copies each into \`bench/.work\` and never edits the originals.
 Both tools run in the same copy with the same normalization:
 
 * \`packageManager\` fields are set to the installed pnpm (${versions.pnpm}) so
@@ -416,7 +417,7 @@ for (const [name, r] of Object.entries(results)) {
   }
   const rows = [];
   const row = (label, key, note = "") => {
-    const c = r[`${key}_clot`];
+    const c = r[`${key}_hemo`];
     const t = r[`${key}_turbo`];
     if (!c || !t) return;
     const winner = c.mean <= t.mean ? "" : " (loss)";
@@ -426,25 +427,25 @@ for (const [name, r] of Object.entries(results)) {
   row("cold run", "cold");
   row("fully cached run", "cached");
   row("one-file change", "changed");
-  md += `| Metric | clot | turbo ${versions.turbo} | clot vs turbo |\n|---|---|---|---|\n${rows.join("\n")}\n`;
+  md += `| Metric | hemo | turbo ${versions.turbo} | hemo vs turbo |\n|---|---|---|---|\n${rows.join("\n")}\n`;
 }
 
 md += `\n## Peak memory (MiB)\n`;
 for (const [name, r] of Object.entries(results)) {
   const parts = [];
-  if (r.dry_mem_clot && r.dry_mem_turbo) {
-    parts.push(`dry run: clot ${mib(r.dry_mem_clot)} vs turbo ${mib(r.dry_mem_turbo)}`);
+  if (r.dry_mem_hemo && r.dry_mem_turbo) {
+    parts.push(`dry run: hemo ${mib(r.dry_mem_hemo)} vs turbo ${mib(r.dry_mem_turbo)}`);
   }
-  if (r.cached_mem_clot && r.cached_mem_turbo) {
-    parts.push(`cached run: clot ${mib(r.cached_mem_clot)} vs turbo ${mib(r.cached_mem_turbo)}`);
+  if (r.cached_mem_hemo && r.cached_mem_turbo) {
+    parts.push(`cached run: hemo ${mib(r.cached_mem_hemo)} vs turbo ${mib(r.cached_mem_turbo)}`);
   }
   if (parts.length) md += `* **${name}**: ${parts.join("; ")}.\n`;
 }
 
 md += `\n## Binary and install size (KiB, disk usage)\n\n`;
-md += `| | clot | turbo |\n|---|---|---|\n`;
-md += `| Executable | ${sizes.clotBinaryKB} | ${sizes.turboNativeBinaryKB} (native binary; ${sizes.turboWrapperBytes} B node wrapper) |\n`;
-md += `| Install tree | ${sizes.clotInstallKB} (install.sh bin only) | ${sizes.turboInstallKB} (turbo + platform npm packages) |\n`;
+md += `| | hemo | turbo |\n|---|---|---|\n`;
+md += `| Executable | ${sizes.hemoBinaryKB} | ${sizes.turboNativeBinaryKB} (native binary; ${sizes.turboWrapperBytes} B node wrapper) |\n`;
+md += `| Install tree | ${sizes.hemoInstallKB} (install.sh bin only) | ${sizes.turboInstallKB} (turbo + platform npm packages) |\n`;
 md += `| Installer / wrapper | ${sizes.installShBytes} B install.sh | ${sizes.turboWrapperBytes} B .bin/turbo |\n`;
 
 md += `
@@ -465,9 +466,9 @@ fs.writeFileSync(path.join(ROOT, "bench", "RESULTS.md"), md);
 for (const [name, r] of Object.entries(results)) {
   const line = [];
   for (const [label, key] of [["dry", "dry"], ["cold", "cold"], ["cached", "cached"], ["change", "changed"]]) {
-    const c = r[`${key}_clot`], t = r[`${key}_turbo`];
+    const c = r[`${key}_hemo`], t = r[`${key}_turbo`];
     if (c && t) line.push(`${label} ${ms(c.mean)}/${ms(t.mean)}ms`);
   }
-  log(`bench: ${name}: ${line.join(" ") || "skipped"} (clot/turbo)`);
+  log(`bench: ${name}: ${line.join(" ") || "skipped"} (hemo/turbo)`);
 }
 log("bench: wrote bench/RESULTS.md");

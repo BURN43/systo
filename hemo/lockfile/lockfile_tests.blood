@@ -1,0 +1,249 @@
+namespace hemo.lockfile
+
+/// A pnpm v9 lockfile: `web` uses `next` (peer-suffixed, depends on `react` and on `scheduler`),
+/// an alias, a workspace link and a `file:` dependency; `ui` only links to `web`.
+priv const PNPM: str = "lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+
+importers:
+
+  .:
+    devDependencies:
+      typescript:
+        specifier: ^5.0.0
+        version: 5.4.0
+
+  apps/web:
+    dependencies:
+      next:
+        specifier: ^15.0.0
+        version: 15.5.4(react@19.1.4)
+      react:
+        specifier: ^19.0.0
+        version: 19.1.4
+      lib-ui:
+        specifier: workspace:*
+        version: link:../../packages/ui
+      local-thing:
+        specifier: file:../../vendor/local-thing
+        version: file:vendor/local-thing
+    devDependencies:
+      strip-cjs:
+        specifier: npm:strip-ansi@^6.0.1
+        version: strip-ansi@6.0.1
+
+  packages/ui:
+    dependencies:
+      web:
+        specifier: workspace:*
+        version: link:../../apps/web
+
+packages:
+
+  next@15.5.4:
+    resolution: {integrity: sha512-next}
+    peerDependencies:
+      react: '*'
+
+  react@19.1.4:
+    resolution: {integrity: sha512-react}
+
+  scheduler@0.26.0:
+    resolution: {integrity: sha512-scheduler}
+
+  strip-ansi@6.0.1:
+    resolution: {integrity: sha512-strip}
+
+  ansi-regex@5.0.1:
+    resolution: {integrity: sha512-ansi}
+
+  typescript@5.4.0:
+    resolution: {integrity: sha512-ts}
+
+  local-thing@file:vendor/local-thing:
+    resolution: {directory: vendor/local-thing, type: directory}
+
+snapshots:
+
+  next@15.5.4(react@19.1.4):
+    dependencies:
+      react: 19.1.4
+      scheduler: 0.26.0
+
+  react@19.1.4: {}
+
+  scheduler@0.26.0: {}
+
+  strip-ansi@6.0.1:
+    dependencies:
+      ansi-regex: 5.0.1
+
+  ansi-regex@5.0.1: {}
+
+  typescript@5.4.0: {}
+
+  local-thing@file:vendor/local-thing: {}
+"
+
+test "pnpm: a package's closure follows snapshots, keeps peer suffixes and aliases, skips links" {
+    let l = parse_pnpm(PNPM, "pnpm-lock.yaml")?
+    assert l.closure("apps/web") == ["ansi-regex@5.0.1", "local-thing@file:vendor/local-thing", "next@15.5.4(react@19.1.4)", "react@19.1.4", "scheduler@0.26.0", "strip-ansi@6.0.1"]
+    assert l.closure("packages/ui") == []
+    assert l.closure("") == ["typescript@5.4.0"]
+    // a package the lockfile doesn't know yet has no external dependencies
+    assert l.closure("apps/new") == []
+}
+
+test "pnpm 11+: the lockfile is the last document with lockfileVersion" {
+    let env_doc = "---
+lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    packageManagerDependencies:
+      pnpm:
+        specifier: 11.0.0
+        version: 11.0.0
+
+packages:
+
+  pnpm@11.0.0:
+    resolution: {integrity: sha512-pnpm}
+
+snapshots:
+
+  pnpm@11.0.0: {}
+
+---
+"
+    let l = parse_pnpm("$env_doc$PNPM", "pnpm-lock.yaml")?
+    assert l.closure("") == ["typescript@5.4.0"]
+    assert l.closure("apps/web").len() == 6
+}
+
+test "pnpm: whitespace edits change nothing, a version bump changes only its users" {
+    let base = parse_pnpm(PNPM, "pnpm-lock.yaml")?
+    let spaced = parse_pnpm("${PNPM.replace("importers:\n", "importers:   \n\n")}\n\n", "pnpm-lock.yaml")?
+    assert spaced.closure_hash("apps/web") == base.closure_hash("apps/web")
+    assert spaced.closure_hash("") == base.closure_hash("")
+    let bumped = parse_pnpm(PNPM.replace("ansi-regex: 5.0.1", "ansi-regex: 5.0.2").replace("ansi-regex@5.0.1", "ansi-regex@5.0.2"), "pnpm-lock.yaml")?
+    assert bumped.closure_hash("apps/web") != base.closure_hash("apps/web")
+    assert bumped.closure_hash("") == base.closure_hash("")
+    assert bumped.closure_hash("packages/ui") == base.closure_hash("packages/ui")
+    // a changed resolution misses although the version stayed (stricter than Turborepo)
+    let reresolved = parse_pnpm(PNPM.replace("sha512-scheduler", "sha512-other"), "pnpm-lock.yaml")?
+    assert reresolved.closure_hash("apps/web") != base.closure_hash("apps/web")
+    // a package with no external dependencies and an unknown one hash alike
+    assert base.closure_hash("packages/ui") == base.closure_hash("apps/new")
+}
+
+test "an unparseable lockfile is an error naming the file and position" {
+    let r = try parse_pnpm("${PNPM}  broken: [\n", "pnpm-lock.yaml")
+    assert r is .Err(hemo.Error { message }) && message.starts_with("pnpm-lock.yaml:") && message.contains("cannot parse the lockfile")
+    let r2 = try parse_pnpm("just: text\n", "pnpm-lock.yaml")
+    assert r2 is .Err(hemo.Error { message }) && message.contains("lockfileVersion")
+}
+
+/// npm v3: `web` uses `a` (hoisted) which needs `b@2` (nested under `a`) while the root has
+/// `b@1`; `web` links to the workspace package `ui`; an optional peer is missing.
+priv const NPM: str = "{
+  \"name\": \"root\",
+  \"lockfileVersion\": 3,
+  \"requires\": true,
+  \"packages\": {
+    \"\": { \"name\": \"root\", \"workspaces\": [\"apps/*\", \"packages/*\"], \"devDependencies\": { \"b\": \"^1.0.0\" } },
+    \"apps/web\": { \"name\": \"web\", \"dependencies\": { \"a\": \"^1.0.0\", \"ui\": \"*\" }, \"devDependencies\": { \"c\": \"^1.0.0\" } },
+    \"packages/ui\": { \"name\": \"ui\", \"dependencies\": { \"b\": \"^1.0.0\" } },
+    \"node_modules/web\": { \"resolved\": \"apps/web\", \"link\": true },
+    \"node_modules/ui\": { \"resolved\": \"packages/ui\", \"link\": true },
+    \"node_modules/a\": { \"version\": \"1.0.0\", \"integrity\": \"sha512-a\", \"dependencies\": { \"b\": \"^2.0.0\" }, \"peerDependencies\": { \"gone\": \"*\" }, \"peerDependenciesMeta\": { \"gone\": { \"optional\": true } } },
+    \"node_modules/a/node_modules/b\": { \"version\": \"2.0.0\", \"integrity\": \"sha512-b2\" },
+    \"node_modules/b\": { \"version\": \"1.0.0\", \"integrity\": \"sha512-b1\", \"dev\": true },
+    \"apps/web/node_modules/c\": { \"version\": \"1.0.0\", \"integrity\": \"sha512-c\", \"dev\": true, \"dependencies\": { \"b\": \"^1.0.0\" } }
+  }
+}
+"
+
+test "npm: closures resolve like node_modules lookups and stop at workspace links" {
+    let l = parse_npm(NPM, "package-lock.json")?
+    assert l.closure("apps/web") == ["apps/web/node_modules/c", "node_modules/a", "node_modules/a/node_modules/b", "node_modules/b"]
+    assert l.closure("packages/ui") == ["node_modules/b"]
+    assert l.closure("") == ["node_modules/b"]
+    let bumped = parse_npm(NPM.replace("\"version\": \"2.0.0\"", "\"version\": \"2.0.1\""), "package-lock.json")?
+    assert bumped.closure_hash("apps/web") != l.closure_hash("apps/web")
+    assert bumped.closure_hash("packages/ui") == l.closure_hash("packages/ui")
+    let spaced = parse_npm(NPM.replace(", \"", ",\n      \""), "package-lock.json")?
+    assert spaced.closure_hash("apps/web") == l.closure_hash("apps/web")
+    let r = try parse_npm("{ \"lockfileVersion\": 3, ", "package-lock.json")
+    assert r is .Err(hemo.Error { message }) && message.starts_with("package-lock.json:") && message.contains("cannot parse the lockfile")
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { hemo.Error } {
+    std.sys.Fs.write(path, std.bytes.of_str(text)) catch {
+        std.sys.IoError { kind, .. } => fail hemo.Error { message: "write $path: $kind" },
+    }
+}
+
+test "load: pnpm and npm are parsed, yarn and bun hashed whole, none is no lockfile" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("hemo-lock")?
+        let root = t.path()
+        let r = try {
+            put("$root/pnpm-lock.yaml", PNPM)?
+            let pnpm = load(root, .Pnpm)?
+            put("$root/yarn.lock", "a@^1:\n  version \"1.0.0\"\n")?
+            let yarn = load(root, .Yarn)?
+            put("$root/yarn.lock", "a@^1:\n  version \"1.0.0\"\n\n")?
+            let yarn_spaced = load(root, .Yarn)?
+            let bun = load(root, .Bun)?
+            let npm = load(root, .Npm)?
+            put("$root/package-lock.json", "{ \"lockfileVersion\": 1, \"dependencies\": {} }")?
+            let npm_v1 = load(root, .Npm)?
+            put("$root/npm-shrinkwrap.json", NPM)?
+            let shrink = load(root, .Npm)?
+            (pnpm, yarn, yarn_spaced, bun, npm, npm_v1, shrink)
+        }
+        t.close()?
+        let (pnpm, yarn, yarn_spaced, bun, npm, npm_v1, shrink) = r?
+        // npm prefers npm-shrinkwrap.json over package-lock.json
+        assert shrink.parsed && shrink.path == "npm-shrinkwrap.json"
+        assert pnpm.parsed && pnpm.path == "pnpm-lock.yaml" && pnpm.closure("") == ["typescript@5.4.0"]
+        assert !yarn.parsed && yarn.path == "yarn.lock" && yarn.whole != ""
+        // documented: any byte change of a yarn or bun lockfile misses every task
+        assert yarn.whole != yarn_spaced.whole
+        assert bun.path == "" && !bun.parsed && bun.whole == ""
+        assert npm.path == ""
+        // npm 6 lockfiles have no `packages` map: hashed whole
+        assert !npm_v1.parsed && npm_v1.path == "package-lock.json" && npm_v1.whole != ""
+    }
+}
+
+test "pnpm lockfiles before version 9 are hashed whole, never read with the v9 rules" {
+    let v6 = "lockfileVersion: '6.0'
+
+importers:
+
+  apps/web:
+    dependencies:
+      a:
+        specifier: ^1.0.0
+        version: 1.0.0
+
+packages:
+
+  /a@1.0.0:
+    resolution: {integrity: sha512-a}
+    dependencies:
+      b: 1.0.0
+
+  /b@1.0.0:
+    resolution: {integrity: sha512-b}
+"
+    let l = parse_pnpm(v6, "pnpm-lock.yaml")?
+    assert !l.parsed && l.path == "pnpm-lock.yaml" && l.whole != ""
+    let bumped = parse_pnpm(v6.replace("b: 1.0.0", "b: 1.0.1"), "pnpm-lock.yaml")?
+    assert bumped.whole != l.whole
+}

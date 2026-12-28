@@ -1,0 +1,182 @@
+namespace hemo.config
+
+/// In an array field of a package task definition: append to the inherited value instead of
+/// replacing it (Turborepo 2.x).
+pub const TURBO_EXTENDS: str = "$$TURBO_EXTENDS$$"
+
+/// A package's own `turbo.json` (`apps/web/turbo.json`), already parsed with `parse_package`.
+@derive(std.Show)
+pub struct PackageConfig {
+    /// package name from its package.json
+    pub name: str,
+    /// path for error messages
+    pub path: str,
+    pub turbo: TurboJson,
+}
+
+/// True for a task entry that only says `"extends": false`: the task is not defined for this
+/// package at all (Turborepo's exclusion).
+pub fn TaskDef.is_excluded(d: TaskDef) -> bool {
+    d.extends == .Some(false) && d == (TaskDef { extends: .Some(false) })
+}
+
+/// Merges the package `turbo.json` files into `root` like Turborepo 2.11: for every package
+/// with a file, each task it (or a file it extends) names gets a resolved `package#task`
+/// entry, so the graph looks it up like a root `package#task` definition. The chain is the root
+/// file, then the packages in `extends` (each after what it extends), then the package itself;
+/// a field set later replaces the earlier one, an array containing `$TURBO_EXTENDS$` appends to
+/// it, and `"extends": false` on a task starts over (alone, it removes the task from the
+/// package: the entry stays as an exclusion, see `TaskDef.is_excluded`). `$TURBO_EXTENDS$`
+/// markers are gone from the result.
+pub fn resolve(root: TurboJson, packages: Vec<PackageConfig>) -> TurboJson fails { hemo.Error } {
+    let out = root.clone()
+    let base: Map<str, TaskDef> = Map.new()
+    for k in root.tasks.keys_view() {
+        let d = root.tasks.get(k) ?? TaskDef {}
+        base.insert(k.clone(), strip_markers(d))
+    }
+    let tasks = base.clone()
+    let by_name: Map<str, u64> = Map.new()
+    for i in 0..packages.len() {
+        by_name.insert(packages[i].name.clone(), i)
+    }
+    for p in packages {
+        let chain = chain_of(p.name, packages, by_name)?
+        // task names the package files of the chain mention
+        let names: Vec<str> = []
+        for i in chain {
+            for k in packages[i].turbo.tasks.keys_view() {
+                if !names.contains(k) { names.push(k.clone()) }
+            }
+        }
+        for t in names {
+            let defs: Vec<TaskDef> = []
+            let reset = false
+            let j = chain.len()
+            while j > 0 && !reset {
+                j -= 1
+                if packages[chain[j]].turbo.tasks.lookup(t) is .Some(d) {
+                    if d.extends == .Some(false) { reset = true }
+                    if !d.is_excluded() { defs.push(d) }
+                }
+            }
+            if !reset {
+                let scoped = base.lookup("${p.name}#$t")
+                let d = if scoped is .Some(_) { scoped } else { base.lookup(t) }
+                if d is .Some(def) {
+                    if def.extends == .Some(false) { reset = true }
+                    if !def.is_excluded() { defs.push(def) }
+                }
+            }
+            let id = "${p.name}#$t"
+            if defs.is_empty() {
+                if reset { tasks.insert(id, TaskDef { extends: .Some(false) }) }
+                continue
+            }
+            let merged = TaskDef {}
+            let k = defs.len()
+            while k > 0 {
+                k -= 1
+                merged = merge(merged, defs[k])
+            }
+            merged.extends = .None
+            tasks.insert(id, merged)
+        }
+    }
+    out.tasks = tasks
+    out
+}
+
+/// Indices into `packages` of the package files that apply to `name`, least specific first,
+/// ending with `name` itself (the root file is not in it).
+priv fn chain_of(name: str, packages: Vec<PackageConfig>, by_name: Map<str, u64>) -> Vec<u64> fails { hemo.Error } {
+    let out: Vec<u64> = []
+    visit(name, [], packages, by_name, mut out)?
+    out
+}
+
+priv fn visit(name: str, path: Vec<str>, packages: Vec<PackageConfig>, by_name: Map<str, u64>, mut out: Vec<u64>) fails { hemo.Error } {
+    let .Some(i) = by_name.lookup(name) else {
+        let from = if path.is_empty() { name.clone() } else { path[path.len() - 1].clone() }
+        let at = match by_name.lookup(from) {
+            .Some(f) => "${packages[f].path}: ",
+            .None => "",
+        }
+        fail hemo.Error { message: "${at}cannot extend from `$name` without a package turbo.json" }
+    }
+    if path.contains(name) {
+        let cycle: Vec<str> = []
+        let on = false
+        for s in path {
+            if s == name { on = true }
+            if on { cycle.push(s.clone()) }
+        }
+        cycle.push(name.clone())
+        fail hemo.Error { message: "cyclic \"extends\" detected: ${std.text.join(cycle, " -> ")}" }
+    }
+    if out.contains(i) { return }
+    let next = path.clone()
+    next.push(name.clone())
+    for e in packages[i].turbo.extends.clone() ?? [] {
+        if e == hemo.workspace.ROOT_NAME { continue }
+        visit(e, next, packages, by_name, mut out)?
+    }
+    if !out.contains(i) { out.push(i) }
+}
+
+/// `over` layered on `base`.
+priv fn merge(b: TaskDef, o: TaskDef) -> TaskDef {
+    TaskDef {
+        depends_on: merge_list(b.depends_on, o.depends_on, false),
+        inputs: merge_list(b.inputs, o.inputs, false),
+        outputs: merge_list(b.outputs, o.outputs, false),
+        cache: if o.cache is .Some(_) { o.cache } else { b.cache },
+        env: merge_list(b.env, o.env, true),
+        pass_through_env: merge_list(b.pass_through_env, o.pass_through_env, true),
+        persistent: if o.persistent is .Some(_) { o.persistent } else { b.persistent },
+        interactive: if o.interactive is .Some(_) { o.interactive } else { b.interactive },
+        output_logs: if o.output_logs is .Some(_) { o.output_logs.clone() } else { b.output_logs.clone() },
+        extends: if o.extends is .Some(_) { o.extends } else { b.extends },
+    }
+}
+
+/// `over` replaces `base`, unless it holds `$TURBO_EXTENDS$`: then it is appended (env lists
+/// are sorted and deduplicated then, as Turborepo does).
+priv fn merge_list(base: Option<Vec<str>>, over: Option<Vec<str>>, env: bool) -> Option<Vec<str>> {
+    let .Some(o) = over else { return base.clone() }
+    if !o.contains(TURBO_EXTENDS) { return .Some(o.clone()) }
+    let out = base.clone() ?? []
+    for v in o {
+        if v != TURBO_EXTENDS { out.push(v.clone()) }
+    }
+    if env {
+        out.sort()
+        out.dedup()
+    }
+    .Some(out)
+}
+
+/// `d` with `$TURBO_EXTENDS$` removed from its lists (nothing to extend in the root file).
+priv fn strip_markers(d: TaskDef) -> TaskDef {
+    TaskDef {
+        depends_on: without_marker(d.depends_on),
+        inputs: without_marker(d.inputs),
+        outputs: without_marker(d.outputs),
+        cache: d.cache,
+        env: without_marker(d.env),
+        pass_through_env: without_marker(d.pass_through_env),
+        persistent: d.persistent,
+        interactive: d.interactive,
+        output_logs: d.output_logs.clone(),
+        extends: d.extends,
+    }
+}
+
+priv fn without_marker(l: Option<Vec<str>>) -> Option<Vec<str>> {
+    let .Some(v) = l else { return .None }
+    let out: Vec<str> = []
+    for s in v {
+        if s != TURBO_EXTENDS { out.push(s.clone()) }
+    }
+    .Some(out)
+}

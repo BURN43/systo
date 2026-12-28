@@ -1,0 +1,35 @@
+namespace hemo.jsonc
+
+priv fn jf_bases() -> Vec<str> { ["{ // c\n \"a\": [1,2,], /* x */ \"b\": \"//#clean\", }", "{\"a\":\"a\\\"//b\"}", "// only comment", "/* unterminated", "\"\\", "[1,2,3,]", ""] }
+
+priv fn jf_input(mut t: std.Tape) -> str {
+    let k = t.pick(4u64)
+    if k == 0u64 { return t.ascii(120u64) }
+    if k == 1u64 { return t.utf8(80u64) }
+    let base = jf_bases()[t.pick(jf_bases().len())].clone()
+    let op = t.pick(4u64)
+    if op == 0u64 && base.len() > 0u64 {
+        let at = t.pick(base.len() + 1u64)
+        return base[0..at].clone()
+    }
+    if op == 1u64 {
+        let at = t.pick(base.len() + 1u64)
+        let ins = t.ascii(6u64)
+        return "${base[0..at]}${ins}${base[at..base.len()]}"
+    }
+    if op == 2u64 && base.len() > 0u64 {
+        let at = t.pick(base.len())
+        let end = std.num.min(at + 1u64 + t.pick(5u64), base.len())
+        return "${base[0..at]}${base[end..base.len()]}"
+    }
+    base
+}
+
+test "fuzz jsonc.strip and position never trap" (seed: u64, mut t: std.Tape) {
+    let src = jf_input(mut t)
+    let out = strip(src) catch {
+        std.Malformed { .. } => src.clone(),
+    }
+    let _ = position(src, t.pick(src.len() + 2u64))
+    assert out.len() <= src.len()
+}

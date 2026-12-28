@@ -62,9 +62,9 @@ representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported through the repository's
-[security advisories](https://github.com/BURN43/clot/security/advisories/new)
+[security advisories](https://github.com/BURN43/hemo/security/advisories/new)
 (private) or by opening a
-[GitHub issue](https://github.com/BURN43/clot/issues) if the report is not
+[GitHub issue](https://github.com/BURN43/hemo/issues) if the report is not
 sensitive. All complaints will be reviewed and investigated promptly and
 fairly.
 

@@ -1,6 +1,6 @@
-# clot.toml (v2 config) and Blood workspaces
+# hemo.toml (v2 config) and Blood workspaces
 
-`clot.toml` is the plain, language-agnostic config for any repo (Python, Go,
+`hemo.toml` is the plain, language-agnostic config for any repo (Python, Go,
 Rust, JS/TS, Blood, mixed). It is TOML and maps onto the same internal task
 model as `turbo.json`: same graph, hashing, cache and executor.
 
@@ -8,20 +8,20 @@ model as `turbo.json`: same graph, hashing, cache and executor.
 
 - Only `turbo.json` at the repo root: the v1 Turborepo-compatible loader,
   unchanged (including package `turbo.json` files).
-- Only `clot.toml` at the repo root: the v2 loader. It may be combined with
+- Only `hemo.toml` at the repo root: the v2 loader. It may be combined with
   `workspace.blood` / `package.blood` and JS workspace packages (`package.json`
   workspaces or `pnpm-workspace.yaml`).
-- No `clot.toml` and no `turbo.json`, but `workspace.blood`: the v2 loader with
+- No `hemo.toml` and no `turbo.json`, but `workspace.blood`: the v2 loader with
   Blood workspace defaults (see below).
-- Both `turbo.json` and `clot.toml` in the same directory: **error**. clot
-  refuses to guess; keep one (remove `clot.toml` to use v1, remove `turbo.json`
+- Both `turbo.json` and `hemo.toml` in the same directory: **error**. hemo
+  refuses to guess; keep one (remove `hemo.toml` to use v1, remove `turbo.json`
   to use v2).
 
 ## Schema
 
 ```toml
 # all top-level keys are optional
-cache_dir = ".clot/cache"          # also cacheDir; --cache-dir wins
+cache_dir = ".hemo/cache"          # also cacheDir; --cache-dir wins
 env_mode = "strict"                # strict | loose; also envMode
 concurrency = 4                    # number (or string, as in turbo.json)
 global_env = ["NODE_ENV"]          # hashed; also globalEnv
@@ -69,7 +69,7 @@ dir = "services/core"
 
 ## Blood workspaces
 
-With `workspace.blood` present, clot reads its `members` globs (`"apps/*"`,
+With `workspace.blood` present, hemo reads its `members` globs (`"apps/*"`,
 `"pkg/**"`, plain directories) and parses each member's `package.blood`
 (`name`, and `entry` when present).
 
@@ -88,6 +88,6 @@ tasks above, and both share hashing, the local cache and the executor.
 
 Command tasks use the same hash as v1: task definition, input files, declared
 env values, dependency hashes, `global_dependencies` files, global env values
-and (for JS repos) the lockfile. `clot.toml`, `package.blood` and
+and (for JS repos) the lockfile. `hemo.toml`, `package.blood` and
 `workspace.blood` are always included in their package's inputs. Persistent
 tasks are not cached; nothing may depend on one.

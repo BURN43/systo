@@ -1,6 +1,6 @@
 # Notes for AI agents
 
-clot is a Turborepo-compatible monorepo task runner written in Blood. Read
+hemo is a Turborepo-compatible monorepo task runner written in Blood. Read
 [CONTRIBUTING.md](CONTRIBUTING.md) for the human guide and
 [docs/internal/design-spec.md](docs/internal/design-spec.md) for the design.
 
@@ -21,7 +21,7 @@ clot is a Turborepo-compatible monorepo task runner written in Blood. Read
 ## Commands
 
 - `blood check`, `blood test`, `blood lint`, `blood build`
-- Parity: `node parity/run.ts --runner clot --clot-bin out/clot --baseline`
+- Parity: `node parity/run.ts --runner hemo --hemo-bin out/hemo --baseline`
   (see [parity/README.md](parity/README.md) for all modes).
 - Full local check: `sh scripts/check-local.sh` on macOS, and
   `sh scripts/check-linux.sh` for a Linux check. Run heavy work with

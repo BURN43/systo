@@ -1,0 +1,38 @@
+namespace hemo.filter
+
+priv fn ff_bases() -> Vec<str> {
+    [
+        "web", "web...", "...web", "...^web", "!web", "./apps/*", "{apps/web}", "web{apps/web}",
+        "web[main...HEAD]", "web^[main..feature]", "web[]", "web[...]", "web[..]", "web[a...b]",
+        "name...[main]", "tag:ci", "...", "!", "...^", ".", "..", "../x", "/abs", "a{b{c}d}",
+        "*", "**", "a*b*c", "", "web[main...HEAD...x]", "web{a}",
+    ]
+}
+
+priv fn ff_input(mut t: std.Tape) -> str {
+    let k = t.pick(3u64)
+    if k == 0u64 { return t.ascii(60u64) }
+    if k == 1u64 { return t.utf8(40u64) }
+    let bases = ff_bases()
+    let base = bases[t.pick(bases.len())].clone()
+    let op = t.pick(3u64)
+    if op == 0u64 && base.len() > 0u64 {
+        let at = t.pick(base.len() + 1u64)
+        return base[0..at].clone()
+    }
+    if op == 1u64 {
+        let at = t.pick(base.len() + 1u64)
+        return "${base[0..at]}${t.ascii(4u64)}${base[at..base.len()]}"
+    }
+    base
+}
+
+test "fuzz --filter expressions and name globs never trap" (seed: u64, mut t: std.Tape) {
+    let s = ff_input(mut t)
+    let sel = parse(s) catch { hemo.Error { .. } => Selector { raw: "", exclude: false, include_dependencies: false, include_dependents: false, exclude_self: false, name_pattern: "", parent_dir: .None, match_dependencies: false, git_range: .None } }
+    let _ = name_matches(sel.name_pattern, ff_input(mut t))
+    let pat = ff_input(mut t)
+    let name = ff_input(mut t)
+    let _ = name_matches(pat, name)
+    assert s.len() >= 0u64
+}

@@ -1,4 +1,4 @@
-// The expected-failures list (parity/expected-failures.json): scenarios clot
+// The expected-failures list (parity/expected-failures.json): scenarios hemo
 // is known to fail while it is incomplete. A run with --expected-failures
 // passes only if exactly the listed scenarios fail, so a newly failing
 // scenario and a newly passing one both break CI. The list may only shrink.
