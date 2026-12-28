@@ -280,6 +280,7 @@ pub fn load(root: str, pm: systo.workspace.PackageManager) -> Lockfile needs { s
         },
         .Yarn => whole(root, ["yarn.lock"])?,
         .Bun => whole(root, ["bun.lock", "bun.lockb"])?,
+        .Blood => no_lockfile(),
     }
 }
 

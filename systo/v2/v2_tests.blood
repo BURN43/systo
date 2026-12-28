@@ -726,3 +726,29 @@ test "unknown task in a systo.toml workspace names systo.toml" {
         assert err.contains("available tasks: build")
     }
 }
+
+@timeout(ms: 120000)
+test "Blood workspace without package.json reports packageManager blood and warns once per run" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-pm")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n    entry: \"app.main\"\n}\n")
+        let r3 = try t_put("$root/app/main.blood", "pub fn main() -> u8 { 0 }\n")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["run", "build", "test", "check", "lint", "--dry=json"], root)
+        let out = stdout_text()
+        let err = stderr_text()
+        t.close()?
+        r?
+        r2?
+        r3?
+        let doc = std.json.Value.parse(out)?
+        assert code == 0
+        assert doc.get("packageManager")?.as_str() == .Some("blood")
+        assert !out.contains("\"packageManager\": \"npm\"")
+        assert doc.get("tasks")?.len() == 4
+        assert err.split("not a git repository").len() == 2
+    }
+}
