@@ -9,8 +9,8 @@ pub struct CompareJob {
 
 pub enum CompareJobKind {
     Clone { url: str, dest: str, env: Vec<str> }
-    Dry { repo: str, task: str, turbo_bin: str, clot_bin: str, t_cache: str, c_cache: str }
-    Real { repo: str, task: str, turbo_bin: str, clot_bin: str, t_cache: str, c_cache: str }
+    Dry { repo: str, task: str, turbo_bin: str, hemo_bin: str, t_cache: str, c_cache: str }
+    Real { repo: str, task: str, turbo_bin: str, hemo_bin: str, t_cache: str, c_cache: str }
 }
 
 pub struct BinPick {
@@ -24,6 +24,99 @@ pub struct RepoInfo {
     pub info: str
     pub error: str
     pub tasks: Vec<str>
+    pub packages: u64
+}
+
+/// A clipboard writer command and its arguments.
+pub struct ClipCmd {
+    pub program: str
+    pub args: Vec<str>
+}
+
+/// `--flag value` from argv; `.None` when the flag is absent or has no value.
+pub fn arg_value(args: Vec<str>, flag: str) -> Option<str> {
+    for i in 0..args.len() {
+        if args[i] == flag && i + 1u64 < args.len() { return .Some(args[i + 1u64].clone()) }
+    }
+    .None
+}
+
+/// Clipboard writers in preference order for this platform.
+pub fn clipboard_candidates() -> Vec<ClipCmd> {
+    let out = Vec.new<ClipCmd>()
+    if is_windows() {
+        out.push(ClipCmd { program: "clip", args: Vec.new<str>() })
+    } else if std.os.target() is .MacOs {
+        out.push(ClipCmd { program: "pbcopy", args: Vec.new<str>() })
+    } else {
+        out.push(ClipCmd { program: "wl-copy", args: Vec.new<str>() })
+        out.push(ClipCmd { program: "xclip", args: ["-selection", "clipboard"] })
+        out.push(ClipCmd { program: "xsel", args: ["--clipboard", "--input"] })
+    }
+    out
+}
+
+fn copy_with(cmd: std.sys.Command, text: str) -> bool needs { std.sys.Process } {
+    let spawned: std.Result<std.sys.IoChild, std.sys.IoError> = try { std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())? }
+    match spawned {
+        .Err(_) => false,
+        .Ok(child) => {
+            let bytes: [u8] = text
+            let wrote: bool = match (try { child.write_all(bytes)? }) {
+                .Ok(_) => true,
+                .Err(_) => false,
+            }
+            child.close_stdin()
+            let waited: Option<std.sys.Exit> = try { .Some(child.wait()?) } catch { std.sys.IoError { .. } => .None }
+            match waited {
+                .Some(st) => wrote && is_success(st),
+                .None => false,
+            }
+        },
+    }
+}
+
+/// Copies plain text to the system clipboard. Never traps; false means nothing was copied.
+pub fn copy_text(text: str) -> bool needs { std.sys.Process } {
+    for c in clipboard_candidates() {
+        let cmd = make_command(c.program.clone(), c.args.clone(), "")
+        if copy_with(cmd, text) { return true }
+    }
+    false
+}
+
+/// True when the user asked the system for reduced motion (macOS accessibility setting,
+/// or `HEMO_REDUCE_MOTION=1` anywhere). Checked once at startup.
+pub fn env_reduce_motion() -> bool needs { std.sys.Env } {
+    std.sys.Env.var("HEMO_REDUCE_MOTION") is .Some("1")
+}
+
+pub fn detect_reduce_motion() -> bool needs { std.sys.Process, std.sys.Env } {
+    if env_reduce_motion() { return true }
+    if !(std.os.target() is .MacOs) { return false }
+    let cmd = make_command("defaults", ["read", "com.apple.universalaccess", "reduceMotion"], "")
+    let r: Option<std.sys.Output> = try { .Some(std.sys.Process.run(cmd)?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.sys.Nonzero { .. } => .None,
+    }
+    match r {
+        .Some(o) => o.stdout.trim() == "1",
+        .None => false,
+    }
+}
+
+/// `turbo --version` (first line), or "" when it cannot be read.
+pub fn turbo_version_of(path: str) -> str needs { std.sys.Process } {
+    if path.is_empty() { return "" }
+    let cmd = make_command(path, ["--version"], "")
+    let r: Option<std.sys.Output> = try { .Some(std.sys.Process.run(cmd)?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.sys.Nonzero { .. } => .None,
+    }
+    match r {
+        .Some(o) => o.stdout.trim().clone(),
+        .None => "",
+    }
 }
 
 struct RunResult {
@@ -35,7 +128,7 @@ struct RunResult {
 }
 
 @derive(Copy, Eq)
-enum RunKind { Clone, RealTurbo, RealClot }
+enum RunKind { Clone, RealTurbo, RealHemo }
 
 fn is_windows() -> bool {
     std.os.target() is .Windows
@@ -53,6 +146,8 @@ fn read_opt_text(p: str) -> Option<str> needs { std.sys.Fs } {
 }
 
 fn write_opt(path: str, text: str) needs { std.sys.Fs } {
+    let parent: Option<str> = try { .Some(std.path.parent(path)?) } catch { std.NotFound { .. } => .None }
+    if parent is .Some(d) { mkdirs(d) }
     let r: Option<bool> = try {
         std.sys.write_text(path, text)?
         .Some(true)
@@ -116,7 +211,7 @@ pub fn temp_root() -> str needs { std.sys.Env } {
     let b = if a.is_empty() { std.sys.Env.var("TEMP") ?? "" } else { a }
     let c = if b.is_empty() { std.sys.Env.var("TMP") ?? "" } else { b }
     let d = if c.is_empty() { if is_windows() { "." } else { "/tmp" } } else { c }
-    std.path.join(std.path.temp_base_of_in(std.path.host_flavor(), d), "clot-compare")
+    std.path.join(std.path.temp_base_of_in(std.path.host_flavor(), d), "hemo-compare")
 }
 
 pub fn last_path_file() -> str needs { std.sys.Env } {
@@ -162,16 +257,19 @@ pub fn clone_env() -> Vec<str> needs { std.sys.Env } {
     out
 }
 
-fn count_pkgs(dir: str, mut names: Vec<str>) needs { std.sys.Fs } {
+/// Counts child packages under `dir` (all of them) and records up to six names for the info line.
+fn count_pkgs(dir: str, mut names: Vec<str>) -> u64 needs { std.sys.Fs } {
+    let total = 0u64
     let listed: Option<Vec<std.sys.DirEntry>> = try { .Some(std.sys.Fs.list(dir)?) } catch { std.sys.IoError { .. } => .None }
     if listed is .Some(entries) {
         for e in entries {
-            if names.len() >= 6u64 { break }
             if cmp_path_exists(std.path.join(std.path.join(dir, e.name), "package.json")) {
-                names.push(e.name.clone())
+                total += 1u64
+                if names.len() < 6u64 { names.push(e.name.clone()) }
             }
         }
     }
+    total
 }
 
 fn turbo_task_names(text: str) -> Vec<str> {
@@ -211,34 +309,33 @@ fn turbo_task_names(text: str) -> Vec<str> {
 pub fn inspect_repo(path: str) -> RepoInfo needs { std.sys.Fs } {
     let empty = Vec.new<str>()
     if path.is_empty() {
-        return RepoInfo { ok: false, name: "", info: "", error: "Enter a local folder path or a git URL, then press Open folder or Clone.", tasks: empty }
+        return RepoInfo { ok: false, name: "", info: "", error: "That is not a folder path.", tasks: empty, packages: 0u64 }
     }
     let turbo_text = read_opt_text(std.path.join(path, "turbo.json"))
     if turbo_text is .None {
-        return RepoInfo { ok: false, name: "", info: "", error: "No turbo.json found in that folder. Pick a Turborepo project (or a monorepo with turbo.json).", tasks: empty }
+        return RepoInfo { ok: false, name: "", info: "", error: "That folder isn’t a Turborepo workspace — no turbo.json was found.", tasks: empty, packages: 0u64 }
     }
     let pkg_text = read_opt_text(std.path.join(path, "package.json"))
     let workspace = pkg_text is .Some(p) && p.contains("\"workspaces\"")
     let pnpm = cmp_path_exists(std.path.join(path, "pnpm-workspace.yaml"))
     if !workspace && !pnpm {
-        return RepoInfo { ok: false, name: "", info: "", error: "No workspace found in that folder. Expected package.json \"workspaces\" or pnpm-workspace.yaml next to turbo.json.", tasks: empty }
+        return RepoInfo { ok: false, name: "", info: "", error: "That folder has a turbo.json but no workspace packages.", tasks: empty, packages: 0u64 }
     }
     let name = match pkg_text {
         .Some(p) => { let n = json_name(p); if n.is_empty() { base_name(path) } else { n } },
         .None => base_name(path),
     }
     let names = Vec.new<str>()
-    for dir in ["apps", "packages"] {
-        count_pkgs(std.path.join(path, dir), mut names)
-    }
-    let total = names.len() + 1u64
+    let children = count_pkgs(std.path.join(path, "apps"), mut names) + count_pkgs(std.path.join(path, "packages"), mut names)
+    let total = children + 1u64
     let tasks = match turbo_text {
         .Some(t) => turbo_task_names(t),
         .None => empty,
     }
     let list = if names.is_empty() { "" } else { " (${std.text.join(names, ", ")})" }
-    let info = "turbo.json · ${total} packages${list} · ${tasks.len()} tasks configured"
-    RepoInfo { ok: true, name, info, error: "", tasks }
+    let pkg_word = if total == 1u64 { "package" } else { "packages" }
+    let info = "turbo.json · ${total} ${pkg_word}${list} · ${tasks.len()} tasks configured"
+    RepoInfo { ok: true, name, info, error: "", tasks, packages: total }
 }
 
 fn json_name(pkg_text: str) -> str {
@@ -267,12 +364,12 @@ pub fn exe_dir() -> str needs { std.sys.Env } {
     d ?? ""
 }
 
-/// clot lookup order: next to the UI executable, then `$CLOT_BIN`, then `<repo>/out/clot`.
-pub fn clot_candidates(exe_dir: str, env_val: str, root: str) -> Vec<str> {
+/// hemo lookup order: next to the UI executable, then `$HEMO_BIN`, then `<repo>/out/hemo`.
+pub fn hemo_candidates(exe_dir: str, env_val: str, root: str) -> Vec<str> {
     let out = Vec.new<str>()
-    if !exe_dir.is_empty() { out.push(std.path.join(exe_dir, exe_name("clot"))) }
+    if !exe_dir.is_empty() { out.push(std.path.join(exe_dir, exe_name("hemo"))) }
     if !env_val.is_empty() { out.push(env_val.clone()) }
-    out.push(std.path.join(std.path.join(root, "out"), exe_name("clot")))
+    out.push(std.path.join(std.path.join(root, "out"), exe_name("hemo")))
     out
 }
 
@@ -306,21 +403,21 @@ pub fn find_turbo(root: str) -> BinPick needs { std.sys.Env, std.sys.Fs, std.sys
     BinPick { path: "", hint: "" }
 }
 
-/// Picks clot in `clot_candidates` order. The executable's own directory wins, so a shipped
-/// bundle with `clot` next to the UI works from any working directory.
-pub fn find_clot(exe_dir: str, root: str) -> BinPick needs { std.sys.Env, std.sys.Fs } {
-    let env = std.sys.Env.var("CLOT_BIN") ?? ""
-    let cands = clot_candidates(exe_dir, env, root)
+/// Picks hemo in `hemo_candidates` order. The executable's own directory wins, so a shipped
+/// bundle with `hemo` next to the UI works from any working directory.
+pub fn find_hemo(exe_dir: str, root: str) -> BinPick needs { std.sys.Env, std.sys.Fs } {
+    let env = std.sys.Env.var("HEMO_BIN") ?? ""
+    let cands = hemo_candidates(exe_dir, env, root)
     let env_ix: Option<u64> = if env.is_empty() { .None } else if exe_dir.is_empty() { .Some(0u64) } else { .Some(1u64) }
     for i in 0..cands.len() {
         let cand = cands[i].clone()
         if env_ix is .Some(ix) && i == ix {
             if cmp_path_exists(cand) || !cand.contains("/") && !cand.contains("\\") { return BinPick { path: cand, hint: "" } }
-            return BinPick { path: "", hint: "CLOT_BIN points to a file that does not exist: ${env}" }
+            return BinPick { path: "", hint: "HEMO_BIN points to a file that does not exist: ${env}" }
         }
         if cmp_path_exists(cand) { return BinPick { path: cand, hint: "" } }
     }
-    BinPick { path: "", hint: "clot binary not found next to this app, via CLOT_BIN, or at out/clot. Set CLOT_BIN to the clot executable." }
+    BinPick { path: "", hint: "hemo binary not found next to this app, via HEMO_BIN, or at out/hemo. Set HEMO_BIN to the hemo executable." }
 }
 
 /// The compared repo's own turbo (`<repo>/node_modules/.bin/turbo`), for explicit opt-in only.
@@ -366,7 +463,7 @@ fn notify_start(kind: RunKind, sink: std.sync.Sink<Msg>) {
     match kind {
         .Clone => {}
         .RealTurbo => cmp_notify(sink, Msg.RealStart { which: 0u8 })
-        .RealClot => cmp_notify(sink, Msg.RealStart { which: 1u8 })
+        .RealHemo => cmp_notify(sink, Msg.RealStart { which: 1u8 })
     }
 }
 
@@ -374,7 +471,7 @@ fn notify_output(kind: RunKind, sink: std.sync.Sink<Msg>, text: str) {
     match kind {
         .Clone => cmp_notify(sink, Msg.CloneOutput { text: text.clone() }),
         .RealTurbo => cmp_notify(sink, Msg.RealOutput { which: 0u8, text: text.clone() }),
-        .RealClot => cmp_notify(sink, Msg.RealOutput { which: 1u8, text: text.clone() }),
+        .RealHemo => cmp_notify(sink, Msg.RealOutput { which: 1u8, text: text.clone() }),
     }
 }
 
@@ -382,7 +479,7 @@ fn notify_done(kind: RunKind, sink: std.sync.Sink<Msg>, r: RunResult) {
     match kind {
         .Clone => cmp_notify(sink, Msg.CloneDone { ok: r.ok, exit_code: r.exit_code, ms: r.ms, output: r.output.clone(), stopped: r.stopped }),
         .RealTurbo => cmp_notify(sink, Msg.RealDone { which: 0u8, ok: r.ok, exit_code: r.exit_code, ms: r.ms, stopped: r.stopped }),
-        .RealClot => cmp_notify(sink, Msg.RealDone { which: 1u8, ok: r.ok, exit_code: r.exit_code, ms: r.ms, stopped: r.stopped }),
+        .RealHemo => cmp_notify(sink, Msg.RealDone { which: 1u8, ok: r.ok, exit_code: r.exit_code, ms: r.ms, stopped: r.stopped }),
     }
 }
 
@@ -534,31 +631,33 @@ fn apply_job(job: CompareJob, sink: std.sync.Sink<Msg>, stop_box: u64) needs { s
                 cmp_notify(sink, Msg.CloneDone { ok: false, exit_code: r.exit_code, ms: r.ms, output: err, stopped: false })
             }
         },
-        .Dry { repo, task, turbo_bin, clot_bin, t_cache, c_cache } => {
+        .Dry { repo, task, turbo_bin, hemo_bin, t_cache, c_cache } => {
             let repo = repo.clone()
             let task = task.clone()
             let turbo_bin = turbo_bin.clone()
-            let clot_bin = clot_bin.clone()
+            let hemo_bin = hemo_bin.clone()
             let turbo = capture(turbo_bin, ["run", task.clone(), "--dry=json"], repo, stop_box)
+            let turbo_plan_ok = turbo.ok && parse_dry(turbo.out).ok
+            cmp_notify(sink, Msg.DryStep { which: 0u8, ok: turbo_plan_ok, ms: turbo.ms })
             let stopped = stop_requested(stop_box)
-            let clot = if stopped {
+            let hemo = if stopped {
                 ToolRun { ok: false, exit_code: -1, ms: 0, out: "", err: "Stopped." }
             } else {
-                capture(clot_bin, ["run", task, "--dry=json", "--cache-dir=${c_cache}"], repo, stop_box)
+                capture(hemo_bin, ["run", task, "--dry=json", "--cache-dir=${c_cache}"], repo, stop_box)
             }
             let _ = t_cache
-            cmp_notify(sink, Msg.DryDone { turbo: turbo, clot: clot })
+            cmp_notify(sink, Msg.DryDone { turbo: turbo, hemo: hemo })
         },
-        .Real { repo, task, turbo_bin, clot_bin, t_cache, c_cache } => {
+        .Real { repo, task, turbo_bin, hemo_bin, t_cache, c_cache } => {
             let repo = repo.clone()
             let task = task.clone()
             let turbo_bin = turbo_bin.clone()
-            let clot_bin = clot_bin.clone()
+            let hemo_bin = hemo_bin.clone()
             let tr = pump(.RealTurbo, turbo_bin, ["run", task.clone(), "--cache-dir=${t_cache}"], repo, .None, sink, stop_box)
             let stopped = tr.stopped || stop_requested(stop_box)
             let aborted = stopped
             if !stopped {
-                let cr = pump(.RealClot, clot_bin, ["run", task.clone(), "--cache-dir=${c_cache}"], repo, .None, sink, stop_box)
+                let cr = pump(.RealHemo, hemo_bin, ["run", task.clone(), "--cache-dir=${c_cache}"], repo, .None, sink, stop_box)
                 aborted = cr.stopped
             }
             cmp_notify(sink, Msg.RealFinished { stopped: aborted })

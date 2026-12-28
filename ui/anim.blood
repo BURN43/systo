@@ -1,0 +1,144 @@
+/// The compare screen's animation budget: every duration, stagger and easing in one pure place
+/// so it is testable without a clock. Timing uses pkg/ui's `motion` springs; nothing else moves.
+namespace checkui
+
+/// State change empty → repo → running → result → error: fade + 8 pt rise, ease-out.
+pub const ANIM_STATE_MS: u64 = 220u64
+pub const ANIM_STATE_MS_REDUCED: u64 = 120u64
+pub const ANIM_STATE_RISE: f32 = 8.0
+/// Primary button press scale (120 ms) and hover color (150 ms); Compare ↔ Stop swap (150 ms).
+pub const ANIM_PRESS_MS: u64 = 120u64
+pub const ANIM_PRESS_SCALE: f32 = 0.97
+pub const ANIM_HOVER_MS: u64 = 150u64
+pub const ANIM_SWAP_MS: u64 = 150u64
+/// Running rows: indeterminate line period; a finished row fades its time in over 180 ms.
+pub const ANIM_LINE_PERIOD_NS: u64 = 1_400_000_000u64
+pub const ANIM_ROW_MS: u64 = 180u64
+/// Result: hero counts up 1.0× → final over 600 ms; bars grow from 0.02 with a 60 ms stagger
+/// and a 400 ms no-bounce spring; check items fade in 40 ms apart after the bars.
+pub const ANIM_COUNT_MS: u64 = 600u64
+pub const ANIM_BAR_MS: u64 = 400u64
+pub const ANIM_BAR_STAGGER_MS: u64 = 60u64
+pub const ANIM_CHECK_STAGGER_MS: u64 = 40u64
+pub const ANIM_BAR_START: f32 = 0.02
+pub const ANIM_FIRST_FRAME_MS: u64 = 16u64
+/// Details disclosure (200 ms) and notices / errors (180 ms + 4 pt rise).
+pub const ANIM_DETAILS_MS: u64 = 200u64
+pub const ANIM_NOTICE_MS: u64 = 180u64
+pub const ANIM_NOTICE_RISE: f32 = 4.0
+/// How long "Copied" stays on a copy button.
+pub const ANIM_COPIED_MS: u64 = 1500u64
+
+/// Steps: 1 = hero count-up + first bar, 2 = second bar, 3/4/5 = check items.
+pub const ANIM_RESULT_DONE: u8 = 5u8;
+
+/// Step scheduled right after DryDone lands.
+pub fn anim_first_step(reduce: bool) -> u8 {
+    if reduce { ANIM_RESULT_DONE } else { 0u8 }
+}
+
+/// Delay before `n + 1` starts, or 0 when `n` is the last step.
+pub fn anim_step_delay_ms(n: u8) -> u64 {
+    match n {
+        1u8 => ANIM_BAR_STAGGER_MS,
+        2u8 => ANIM_BAR_MS,
+        3u8 => ANIM_CHECK_STAGGER_MS,
+        4u8 => ANIM_CHECK_STAGGER_MS,
+        _ => 0u64,
+    }
+}
+
+pub fn anim_next_step(n: u8) -> u8 {
+    if n < ANIM_RESULT_DONE { n + 1u8 } else { ANIM_RESULT_DONE }
+}
+
+/// Total wall time from DryDone to the last check item being visible.
+pub fn anim_result_total_ms(reduce: bool) -> u64 {
+    if reduce { ANIM_STATE_MS_REDUCED } else {
+        ANIM_FIRST_FRAME_MS + ANIM_BAR_STAGGER_MS + ANIM_BAR_MS + ANIM_CHECK_STAGGER_MS + ANIM_CHECK_STAGGER_MS
+    }
+}
+
+/// A straight ease-out curve for the seeded mid-animation preview (real runs use `v.spring`).
+pub fn ease_out_cubic(t: f32) -> f32 {
+    if !(t > 0.0) { return 0.0 }
+    if t >= 1.0 { return 1.0 }
+    let inv = 1.0 - t
+    1.0 - inv * inv * inv
+}
+
+/// The hero's spring target: starts at 1.0× before the count begins, final under reduced motion.
+pub fn hero_target_mult(step: u8, final_mult: f32, reduce: bool) -> f32 {
+    if reduce { return final_mult }
+    if step == 0u8 { 1.0 } else { final_mult }
+}
+
+/// "1.0× faster" … "2.6× faster": the hero label at any point of the count-up.
+pub fn hero_label(shown: f32, faster: bool, about: bool) -> str {
+    if about { return "about the same" }
+    let v = if shown > 0.0 { shown } else { 1.0 }
+    let tenths = (v * 10.0 + 0.5).to_u64()
+    let word = if faster { "faster" } else { "slower" }
+    "${tenths / 10u64}.${tenths % 10u64}× ${word}"
+}
+
+/// Final multiplier of the faster tool over the slower one (1.0 when timings are missing).
+pub fn speed_mult(hemo_ms: u64, turbo_ms: u64) -> f32 {
+    if hemo_ms == 0u64 || turbo_ms == 0u64 { return 1.0 }
+    let big = if hemo_ms > turbo_ms { hemo_ms } else { turbo_ms }
+    let small = if hemo_ms > turbo_ms { turbo_ms } else { hemo_ms }
+    big.to_f32() / small.to_f32()
+}
+
+/// Bar spring target: 0.02 before its step, the scaled weight after.
+pub fn bar_target_weight(base_weight: f32, step: u8, phase: u8, reduce: bool) -> f32 {
+    if reduce { return base_weight }
+    if step >= phase { base_weight } else { ANIM_BAR_START }
+}
+
+/// Seed fractions for the deterministic mid-animation preview (hero count, bars, checks).
+pub fn preview_t(p: f32) -> f32 {
+    if !(p > 0.0) { 0.0 } else if p > 1.0 { 1.0 } else { p }
+}
+
+pub fn preview_hero(p: f32, final_mult: f32) -> f32 {
+    1.0 + (final_mult - 1.0) * ease_out_cubic(preview_t(p) / 0.7)
+}
+
+pub fn preview_bar(p: f32, base_weight: f32) -> f32 {
+    let t = (preview_t(p) - 0.12) / 0.55
+    ANIM_BAR_START + (base_weight - ANIM_BAR_START) * ease_out_cubic(t)
+}
+
+pub fn preview_check_opacity(p: f32, item: u64) -> f32 {
+    let start = 0.62 + item.to_f32() * 0.09
+    let t = (preview_t(p) - start) / 0.18
+    ease_out_cubic(t)
+}
+
+/// pkg/ui motion tokens built from the durations above (no parallel curve system).
+pub fn count_token() -> motion.Token {
+    motion.Token {
+        enter: motion.Spring { duration: ANIM_COUNT_MS.to_f32() / 1000.0, bounce: 0.0 },
+        exit: motion.Spring { duration: ANIM_STATE_MS.to_f32() / 1000.0, bounce: 0.0 },
+    }
+}
+
+pub fn bar_token() -> motion.Token {
+    motion.Token {
+        enter: motion.Spring { duration: ANIM_BAR_MS.to_f32() / 1000.0, bounce: 0.0 },
+        exit: motion.Spring { duration: ANIM_STATE_MS.to_f32() / 1000.0, bounce: 0.0 },
+    }
+}
+
+pub fn row_token() -> motion.Token {
+    motion.Token {
+        enter: motion.Spring { duration: ANIM_ROW_MS.to_f32() / 1000.0, bounce: 0.0 },
+        exit: motion.Spring { duration: ANIM_STATE_MS.to_f32() / 1000.0, bounce: 0.0 },
+    }
+}
+
+/// True only when the hero may use the red accent: plans match and hemo is clearly faster.
+pub fn hero_loud(identical: bool, hemo_ms: u64, turbo_ms: u64) -> bool {
+    identical && hemo_ms > 0u64 && turbo_ms > 0u64 && hemo_ms < turbo_ms && !about_same(hemo_ms, turbo_ms)
+}

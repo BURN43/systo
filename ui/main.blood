@@ -1,4 +1,4 @@
-/// clot public app: one screen that answers "How fast would clot be on my repo?".
+/// hemo public app: one screen that answers "How fast would hemo be on my repo?".
 /// Internal checks live in scripts/check-local.sh; the app only compares dry-run plans
 /// and asks explicitly before running repository scripts.
 namespace checkui
@@ -14,7 +14,7 @@ fn initial_state() -> AppState {
     AppState { compare: initial_compare(), inbox_box: 0u64, cjobs_box: 0u64, cstop_box: 0u64 }
 }
 
-fn drain_inbox(mut s: AppState) needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
+fn drain_inbox(mut s: AppState) needs { std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process } {
     let msgs: Vec<Msg> = std.hot.with_box_mut<std.sync.Channel<Msg>, Vec<Msg>>(s.inbox_box, |mut ch| {
         let out: Vec<Msg> = []
         loop {
@@ -30,70 +30,128 @@ fn drain_inbox(mut s: AppState) needs { std.sys.Clock, std.sys.Fs, std.sys.Env }
     }
 }
 
-fn blood_theme() -> ui.Theme {
-    ui.Theme {
-        bg: ui.Color.from_rgb(0x090909u32, 1.0),
-        surface: ui.Color.from_rgb(0x111112u32, 1.0),
-        border: ui.Color.from_rgb(0x232326u32, 1.0),
-        text: ui.Color.from_rgb(0xf4f1eeu32, 1.0),
-        muted: ui.Color.from_rgb(0x9c9894u32, 1.0),
-        subtle: ui.Color.from_rgb(0x5f5c59u32, 1.0),
-        accent: ui.Color.from_rgb(0xff1739u32, 1.0),
-    }
-}
-
-fn accent_soft() -> ui.Color { ui.Color.from_rgb(0xff4157u32, 1.0) }
-fn accent_deep() -> ui.Color { ui.Color.from_rgb(0x80031fu32, 1.0) }
-
-/// pass = off-white, fail = brand red, running = lighter red.
-fn status_styles(t: ui.Theme) -> (ui.Color, ui.Color, ui.Color) {
-    (t.text, t.accent, accent_soft())
-}
-
-priv fn blood_button(mut v: ui.View<Msg>, key: str, label: str, primary: bool, disabled: bool, msg: Msg) {
-    let t = blood_theme()
-    let fg = if primary { ui.Color.from_rgb(0xffffffu32, 1.0) } else { t.text }
-    let font = ui.Font.sized(12.5, ui.FACE_MEDIUM)
-    let st = v.style(ui.Style {
-        bg: .Some(if primary { t.accent } else { t.surface }),
-        hover_bg: .Some(if primary { accent_soft() } else { ui.Color.over_srgb(t.surface, t.text, 0.07) }),
-        pressed_bg: .Some(if primary { accent_deep() } else { ui.Color.over_srgb(t.surface, t.text, 0.14) }),
-        border_w: if primary { 0.0 } else { 1.0 },
-        border: .Some(t.border),
-        radius: 4.0,
-        pad: ui.Insets.xy(14.0, 8.0),
-        color: .Some(fg),
-        font,
-        opacity: if disabled { 0.35 } else { 1.0 },
-        animate: true,
-        transition: .Curve(motion.SNAP.enter),
-    })
-    if disabled {
-        let label_st = v.style(ui.Style { color: .Some(fg), font })
-        v.row(key, ui.Box { style: st, align: .Center }, |mut v| {
-            v.text("label", label, label_st)
-        })
-    } else {
-        v.button_styled(key, label, st, move msg.clone())
-    }
-}
-
 fn draw(s: AppState, mut v: ui.View<Msg>) {
     draw_compare(s.compare, mut v)
 }
 
-fn on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
+// ---- native desktop integration (never reached in tests or --demo without a Host) ----
+
+fn pick_folder() -> Option<str> needs { ui.desktop.Host } {
+    let r: std.Result<Option<Vec<str>>, ui.desktop.Error> = try {
+        ui.desktop.open_files(ui.desktop.OpenFileOptions {
+            can_choose_files: false,
+            can_choose_directories: true,
+            title: .Some("Choose a Turborepo folder"),
+            prompt: .Some("Choose"),
+        })?
+    }
+    match r {
+        .Ok(.Some(paths)) => if paths.len() > 0u64 { .Some(paths[0].clone()) } else { .None },
+        _ => .None,
+    }
+}
+
+fn clipboard_folder() -> Option<str> needs { ui.desktop.Host } {
+    let r: std.Result<Vec<str>, ui.desktop.Error> = try { ui.desktop.clipboard_read_files()? }
+    match r {
+        .Ok(paths) => if paths.len() > 0u64 { .Some(paths[0].clone()) } else { .None },
+        .Err(_) => .None,
+    }
+}
+
+fn reveal_repo(path: str) needs { ui.desktop.Host } {
+    if path.is_empty() { return }
+    let r: std.Result<(), ui.desktop.Error> = try { ui.desktop.reveal_file(path)? }
+    let _ = r
+}
+
+fn copy_feedback(mut s: AppState, ok: bool, what: str, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Clock, std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if ok {
+        let _ = apply_compare(mut s, .Copied { what: what.clone() })
+        let _ = cmds.after(std.time.millis(ANIM_COPIED_MS.to_i64()), Msg.CopiedClear)
+    } else {
+        let _ = apply_compare(mut s, .Note { text: "Couldn’t copy to the clipboard." })
+    }
+    cmds
+}
+
+fn press_start(mut s: AppState, mut cmds: ui.Cmds<Msg>) -> bool {
+    if s.compare.reduce_motion { return false }
+    s.compare.press_primary = true
+    let _ = cmds.after(std.time.millis(ANIM_PRESS_MS.to_i64()), Msg.PressEnd)
+    true
+}
+
+fn on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process, ui.desktop.Host } {
     match move msg {
         .Poll => {
             drain_inbox(mut s)
-            if !s.compare.busy.is_empty() { cmds.after(std.time.millis(50), Msg.Poll) }
-        }
+            if !s.compare.busy.is_empty() { let _ = cmds.after(std.time.millis(50), Msg.Poll) }
+        },
+        .ChooseFolder => {
+            let _ = press_start(mut s, mut cmds)
+            match pick_folder() {
+                .Some(p) => { let _ = apply_compare(mut s, .FolderChosen { path: p }) },
+                .None => {},
+            }
+        },
+        .PasteFolder => {
+            match clipboard_folder() {
+                .Some(p) => { let _ = apply_compare(mut s, .FolderChosen { path: p }) },
+                .None => { let _ = apply_compare(mut s, .Note { text: "No folder was found on the clipboard." }) },
+            }
+        },
+        .RevealRepo => { reveal_repo(s.compare.repo.clone()) },
+        .CloneGo => {
+            let _ = press_start(mut s, mut cmds)
+            let _ = apply_compare(mut s, Msg.CloneGo)
+            if !s.compare.busy.is_empty() { let _ = cmds.after(std.time.millis(50), Msg.Poll) }
+        },
+        .CompareDry => {
+            let _ = press_start(mut s, mut cmds)
+            let _ = apply_compare(mut s, Msg.CompareDry)
+            if !s.compare.busy.is_empty() { let _ = cmds.after(std.time.millis(50), Msg.Poll) }
+        },
+        .StopCompare => {
+            let _ = press_start(mut s, mut cmds)
+            let _ = apply_compare(mut s, Msg.StopCompare)
+            if !s.compare.busy.is_empty() { let _ = cmds.after(std.time.millis(50), Msg.Poll) }
+        },
+        .ConfirmReal => {
+            let _ = press_start(mut s, mut cmds)
+            let _ = apply_compare(mut s, Msg.ConfirmReal)
+            if !s.compare.busy.is_empty() { let _ = cmds.after(std.time.millis(50), Msg.Poll) }
+        },
+        .PressEnd => { s.compare.press_primary = false },
+        .AnimStep { n } => {
+            let _ = apply_compare(mut s, .AnimStep { n })
+            let delay = anim_step_delay_ms(n)
+            if delay > 0u64 { let _ = cmds.after(std.time.millis(delay.to_i64()), Msg.AnimStep { n: anim_next_step(n) }) }
+        },
+        .CopyInstall => {
+            let ok = copy_text(turbo_install_command())
+            return copy_feedback(mut s, ok, "install", move cmds)
+        },
+        .CopyResult => {
+            let summary = match s.compare.dry {
+                .Some(d) => result_summary(d.hemo_ms, d.turbo_ms, d.diff),
+                .None => "",
+            }
+            let ok = !summary.is_empty() && copy_text(summary)
+            return copy_feedback(mut s, ok, "result", move cmds)
+        },
         other => {
             let was_busy = !s.compare.busy.is_empty()
             let _ = apply_compare(mut s, move other)
             let now_busy = !s.compare.busy.is_empty()
-            if !was_busy && now_busy { cmds.after(std.time.millis(50), Msg.Poll) }
-        }
+            if !was_busy && now_busy { let _ = cmds.after(std.time.millis(50), Msg.Poll) }
+            // A dry-run result just landed from the worker: start its entrance animation.
+            if !was_busy && !now_busy && s.compare.anim_step == 0u8 {
+                let _ = cmds.after(std.time.millis(ANIM_FIRST_FRAME_MS.to_i64()), Msg.AnimStep { n: 1 })
+                // Safety net: the result always settles by the end of its animation budget.
+                let _ = cmds.after(std.time.millis(anim_result_total_ms(false).to_i64()), Msg.AnimStep { n: ANIM_RESULT_DONE })
+            }
+        },
     }
     move cmds
 }
@@ -104,16 +162,16 @@ fn path_exists(path: str) -> bool needs { std.sys.Fs } {
 
 fn find_root() -> str needs { std.sys.Fs, std.sys.FsSys } {
     let cwd: str = try { std.sys.cwd()? } catch { std.sys.IoError { .. } => "." }
-    if path_exists(std.path.join(cwd, "clot/package.blood")) { return cwd }
+    if path_exists(std.path.join(cwd, "hemo/package.blood")) { return cwd }
     let up = std.path.join(cwd, "..")
-    if path_exists(std.path.join(up, "clot/package.blood")) { return std.path.normalize(up) }
+    if path_exists(std.path.join(up, "hemo/package.blood")) { return std.path.normalize(up) }
     let up2 = std.path.join(up, "..")
-    if path_exists(std.path.join(up2, "clot/package.blood")) { return std.path.normalize(up2) }
+    if path_exists(std.path.join(up2, "hemo/package.blood")) { return std.path.normalize(up2) }
     cwd
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.FsSys, std.os.Libc, std.os.ExitCleanup, ui.WindowHost, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.sys.FsSys, std.os.Libc, std.os.ExitCleanup, ui.WindowHost, ui.desktop.Host.Live, std.tasks.PoolTasks } {
         let root = find_root()
         let inbox = std.sync.Channel.new<Msg>(1024u64)
         let inbox_sink = inbox.sink()
@@ -149,24 +207,41 @@ pub fn main() -> u8 {
         state.inbox_box = inbox_box
         state.cjobs_box = cjobs_box
         state.cstop_box = cstop_box
-        let app_dir = exe_dir()
-        let clot_pick = find_clot(app_dir, root)
-        state.compare.clot_bin = clot_pick.path
-        state.compare.clot_hint = clot_pick.hint
-        let turbo_pick = find_turbo(root)
-        state.compare.turbo_sys_bin = turbo_pick.path
-        state.compare.turbo_sys_hint = turbo_pick.hint
-        refresh_turbo(mut state.compare)
-        std.sys.Stdio.eprintln("clot-compare: exe-dir=${app_dir} clot=${if state.compare.clot_bin.is_empty() { "(not found)" } else { state.compare.clot_bin }} turbo=${if state.compare.turbo_bin.is_empty() { "(not found)" } else { state.compare.turbo_bin }}")
-        if read_opt_text(last_path_file()) is .Some(prev) {
-            if !prev.is_empty() {
-                state.compare.path = prev.clone()
-                if path_exists(prev) { open_repo(mut state) }
+
+        // `--demo <state>`: seeded data only, no binary lookup and no processes.
+        let args = std.os.args()
+        let demo = arg_value(args, "--demo")
+        if demo is .Some(name) {
+            let extra = demo_extra(name.clone())
+            state.compare = match extra {
+                .Some(c) => c,
+                .None => demo_compare(name),
             }
+            // Demo mode stays process-free; reduced motion is forced with HEMO_REDUCE_MOTION=1.
+            state.compare.reduce_motion = env_reduce_motion()
+            if state.compare.reduce_motion { state.compare.anim_step = 5u8 }
+        } else {
+            state.compare.root = root.clone()
+            state.compare.reduce_motion = detect_reduce_motion()
+            state.compare.home = std.sys.Env.var("HOME") ?? ""
+            if state.compare.home.is_empty() { state.compare.home = std.sys.Env.var("USERPROFILE") ?? "" }
+            let app_dir = exe_dir()
+            let hemo_pick = find_hemo(app_dir, root)
+            state.compare.hemo_bin = hemo_pick.path
+            state.compare.hemo_hint = hemo_pick.hint
+            let turbo_pick = find_turbo(root)
+            state.compare.turbo_sys_bin = turbo_pick.path
+            state.compare.turbo_sys_hint = turbo_pick.hint
+            refresh_turbo(mut state.compare)
+            if !state.compare.turbo_bin.is_empty() {
+                state.compare.turbo_version = turbo_version_of(state.compare.turbo_sys_bin.clone())
+            }
+            restore_last_path(mut state)
         }
+
         let rc = scope {
             let cworker = fork { compare_worker_run(cjobs, inbox_sink, cstop_box) }
-            let status = ui.run("clot", 1120.0, 760.0, move state,
+            let status = ui.run(APP_NAME, 880.0, 620.0, move state,
                 |s, mut v| draw(s, mut v),
                 |mut s, move msg, move cmds| on(mut s, move msg, move cmds))
             std.hot.with_box_mut<std.sync.Atomic<u32>, ()>(cstop_box, |mut a| a.store(1u32, .Release))

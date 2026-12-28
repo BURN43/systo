@@ -1,0 +1,8 @@
+# Product: hemo Compare
+
+- **User**: a developer with a Turborepo monorepo who wants to know whether switching task runs to hemo is worth it.
+- **Job**: pick a repo, choose a task, and see honestly how much faster (or slower) hemo plans it than Turborepo, without building or changing anything.
+- **Tone**: calm, precise, native. One clear next action per state, plain sentences, no debug output in the main flow.
+- **Look**: Blood’s dark tokens and brand red, one font family, tabular numbers, a 720 pt column in an 880×620 window; motion comes from `motion` and respects Reduce Motion.
+- **States**: empty, repo chosen, Turbo missing, running, result (faster / slower / about the same), mismatch, error. Raw output and consent for a real run live under Details only.
+- **Constraints**: dry run only unless the user confirms a real run; never run a repo’s own turbo without opt-in; no fake drag-and-drop; no persisted test paths; product name comes from `APP_NAME`.

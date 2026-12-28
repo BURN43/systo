@@ -1,18 +1,18 @@
 /// The single compare screen: state, message handling and native draw for
-/// "How fast would clot be on my repo?".
+/// "How fast would hemo be on my repo?".
 namespace checkui
 
 pub struct DryView {
     pub turbo_ok: bool
-    pub clot_ok: bool
+    pub hemo_ok: bool
     pub turbo_ms: u64
-    pub clot_ms: u64
+    pub hemo_ms: u64
     pub turbo_exit: i64
-    pub clot_exit: i64
+    pub hemo_exit: i64
     pub turbo_err: str
-    pub clot_err: str
+    pub hemo_err: str
     pub turbo_raw: str
-    pub clot_raw: str
+    pub hemo_raw: str
     pub diff: DryDiff
 }
 
@@ -22,38 +22,60 @@ pub struct CompareState {
     pub repo_name: str
     pub repo_info: str
     pub repo_error: str
+    pub home: str
+    pub repo_packages: u64
+    pub tasks: Vec<str>
     pub task: str
     pub busy: str
     pub note: str
     pub turbo_bin: str
-    pub clot_bin: str
+    pub hemo_bin: str
     pub turbo_hint: str
-    pub clot_hint: str
+    pub hemo_hint: str
     /// Turbo found at startup: `$TURBO_BIN`, `turbo` on PATH 2.x, or the parity dev path.
     pub turbo_sys_bin: str
     pub turbo_sys_hint: str
+    /// Display version from `turbo --version`.
+    pub turbo_version: str
     /// The open repo's own `node_modules/.bin/turbo`; run only after `turbo_consent_repo` matches.
     pub turbo_repo_bin: str
     pub turbo_consent_repo: str
+    /// Dev checkout root, used by "Check again" to look for the parity turbo.
+    pub root: str
     pub phase: str
     pub clone_output: str
     pub clone_error: str
     pub details_open: bool
     pub pending_compare: bool
     pub dry: Option<DryView>
+    /// Per-tool dry-run progress so each running row resolves with its own time.
+    pub turbo_done_ms: u64
+    pub turbo_done_ok: bool
+    pub hemo_done_ms: u64
+    pub hemo_done_ok: bool
     pub real_started: bool
     pub real_finished: bool
     pub stopped: bool
     pub real_note: str
     pub turbo_out: str
-    pub clot_out: str
+    pub hemo_out: str
     pub turbo_exit: i64
-    pub clot_exit: i64
+    pub hemo_exit: i64
     pub turbo_ms: u64
-    pub clot_ms: u64
+    pub hemo_ms: u64
     /// Repo and task the user confirmed for a real run; both empty means no consent.
     pub consent_repo: str
     pub consent_task: str
+    /// Which copy button just succeeded: "install", "result", or "".
+    pub copied: str
+    /// Host asks for reduced motion: fades only, final numbers, no rise or growth.
+    pub reduce_motion: bool
+    /// Result entrance steps 0..5 (count-up, bars, check items); 5 means settled.
+    pub anim_step: u8
+    /// Primary button press feedback: true for 120 ms after a primary click.
+    pub press_primary: bool
+    /// Seeded preview progress (0..1) for the mid-animation screenshot; 0 in the real app.
+    pub mid_progress: f32
 }
 
 pub fn initial_compare() -> CompareState {
@@ -63,42 +85,57 @@ pub fn initial_compare() -> CompareState {
         repo_name: "",
         repo_info: "",
         repo_error: "",
+        home: "",
+        repo_packages: 0u64,
+        tasks: Vec.new<str>(),
         task: "build",
         busy: "",
         note: "",
         turbo_bin: "",
-        clot_bin: "",
+        hemo_bin: "",
         turbo_hint: "",
-        clot_hint: "",
+        hemo_hint: "",
         turbo_sys_bin: "",
         turbo_sys_hint: "",
+        turbo_version: "",
         turbo_repo_bin: "",
         turbo_consent_repo: "",
+        root: "",
         phase: "",
         clone_output: "",
         clone_error: "",
         details_open: false,
         pending_compare: false,
         dry: .None,
+        turbo_done_ms: 0u64,
+        turbo_done_ok: false,
+        hemo_done_ms: 0u64,
+        hemo_done_ok: false,
         real_started: false,
         real_finished: false,
         stopped: false,
         real_note: "",
         turbo_out: "",
-        clot_out: "",
+        hemo_out: "",
         turbo_exit: 0,
-        clot_exit: 0,
-        turbo_ms: 0,
-        clot_ms: 0,
+        hemo_exit: 0,
+        turbo_ms: 0u64,
+        hemo_ms: 0u64,
         consent_repo: "",
         consent_task: "",
+        copied: "",
+        reduce_motion: false,
+        anim_step: 5u8,
+        press_primary: false,
+        mid_progress: 0.0,
     }
 }
 
-/// Shown whenever no usable turbo exists.
-pub fn turbo_missing() -> str {
-    "Turborepo not found. Install it with `npm i -g turbo`, then press Compare again."
-}
+/// The command the Turbo-missing notice offers to copy.
+pub fn turbo_install_command() -> str { "npm i -g turbo" }
+
+/// Calm inline notice shown when no usable turbo exists.
+pub fn turbo_missing() -> str { "Turborepo is needed for the comparison." }
 
 /// True only while the user confirmed a real run for the currently open repo and task.
 pub fn consent_valid(c: CompareState) -> bool {
@@ -111,10 +148,10 @@ pub fn reset_consent(mut c: CompareState) {
 }
 
 fn real_precheck(c: CompareState) -> str {
-    if c.repo.is_empty() { return "Paste a folder path or git URL, then press Compare first." }
-    if c.turbo_bin.is_empty() { return c.turbo_hint.clone() }
-    if c.clot_bin.is_empty() { return c.clot_hint.clone() }
-    if c.task.trim().is_empty() { return "Enter a task name, for example build." }
+    if c.repo.is_empty() { return "Choose a repository first." }
+    if c.turbo_bin.is_empty() { return "Turborepo is needed for the comparison." }
+    if c.hemo_bin.is_empty() { return "${APP_NAME}’s engine binary was not found." }
+    if c.task.trim().is_empty() { return "Pick a task first." }
     ""
 }
 
@@ -129,7 +166,7 @@ pub fn request_real(mut c: CompareState) -> bool {
     c.task = c.task.trim().clone()
     c.consent_repo = c.repo.clone()
     c.consent_task = c.task.clone()
-    c.note = "Confirm the warning under Details: Run anyway starts the repository's scripts, Cancel does not."
+    c.note = ""
     true
 }
 
@@ -164,10 +201,6 @@ pub fn refresh_turbo(mut c: CompareState) {
     }
 }
 
-fn is_url(text: str) -> bool {
-    text.starts_with("http://") || text.starts_with("https://") || text.starts_with("git@") || text.starts_with("ssh://") || text.starts_with("git://")
-}
-
 fn append_capped(mut target: str, text: str, max_len: u64) {
     target.push(text)
     if target.len() > max_len {
@@ -192,11 +225,14 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
     refresh_turbo(mut s.compare)
     let p = s.compare.path.trim().clone()
     s.compare.path = p.clone()
-    if is_url(p) {
+    s.compare.details_open = false
+    if looks_like_url(p) {
         s.compare.repo = ""
         s.compare.repo_name = ""
         s.compare.repo_info = ""
-        s.compare.repo_error = "That is a git URL. Press Compare to clone it into the temp folder and compare it."
+        s.compare.repo_packages = 0u64
+        s.compare.tasks = Vec.new<str>()
+        s.compare.repo_error = "A Git URL is cloned first — press Clone to fetch it."
         s.compare.note = ""
         return
     }
@@ -205,35 +241,56 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
         s.compare.repo = ""
         s.compare.repo_name = ""
         s.compare.repo_info = ""
+        s.compare.repo_packages = 0u64
+        s.compare.tasks = Vec.new<str>()
         s.compare.repo_error = info.error
-        s.compare.note = "Repository not opened."
+        s.compare.note = ""
         return
     }
     s.compare.repo = p.clone()
     s.compare.repo_name = info.name
     s.compare.repo_info = info.info
+    s.compare.repo_packages = info.packages
+    s.compare.tasks = info.tasks
+    s.compare.task = default_task(s.compare.tasks)
     s.compare.repo_error = ""
     s.compare.turbo_repo_bin = repo_turbo_bin(p)
     refresh_turbo(mut s.compare)
     s.compare.dry = .None
     s.compare.real_started = false
     s.compare.real_finished = false
+    s.compare.details_open = false
     s.compare.note = ""
     write_opt(last_path_file(), p)
 }
 
+/// Reopens the last repo only when it still exists; a stale remembered path is ignored.
+pub fn restore_last_path(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
+    if read_opt_text(last_path_file()) is .Some(prev) {
+        if !prev.is_empty() && path_exists(prev) {
+            s.compare.path = prev.clone()
+            open_repo(mut s)
+        }
+    }
+}
+
 fn clear_results(mut c: CompareState) {
+    c.anim_step = 5u8
     c.dry = .None
+    c.turbo_done_ms = 0u64
+    c.turbo_done_ok = false
+    c.hemo_done_ms = 0u64
+    c.hemo_done_ok = false
     c.real_started = false
     c.real_finished = false
     c.stopped = false
     c.real_note = ""
     c.turbo_out.clear()
-    c.clot_out.clear()
+    c.hemo_out.clear()
     c.turbo_exit = 0
-    c.clot_exit = 0
-    c.turbo_ms = 0
-    c.clot_ms = 0
+    c.hemo_exit = 0
+    c.turbo_ms = 0u64
+    c.hemo_ms = 0u64
 }
 
 fn reset_stop(s: AppState) {
@@ -247,89 +304,90 @@ fn send_compare_job(s: AppState, job: CompareJob) -> bool {
 fn start_clone(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     reset_consent(mut s.compare)
     let url = s.compare.path.trim().clone()
-    if url.is_empty() || !is_url(url) {
-        s.compare.repo_error = "That does not look like a git URL or a local folder path."
+    if url.is_empty() || !looks_like_url(url) {
+        s.compare.note = "That does not look like a Git URL."
         return false
     }
     let dest = clone_dest(url)
     s.compare.clone_output.clear()
     s.compare.clone_error = ""
+    s.compare.repo_error = ""
     s.compare.busy = "clone"
     s.compare.pending_compare = true
-    s.compare.phase = "Cloning into ${dest}…"
+    s.compare.phase = ""
     s.compare.note = ""
     reset_stop(s)
     let sent = send_compare_job(s, CompareJob { kind: .Clone { url, dest, env: clone_env() } })
     if !sent {
         s.compare.busy = ""
         s.compare.pending_compare = false
-        s.compare.note = "Background worker is not available."
+        s.compare.note = "The background worker is not available."
         return false
     }
     true
 }
 
-/// The single primary action: open a local folder or clone a URL, then dry-run compare.
+/// The primary action from the empty state: open a local folder or clone a URL, then dry-run compare.
 /// Never runs repository scripts.
 fn start_compare(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     reset_consent(mut s.compare)
-    s.compare.details_open = false
     if !s.compare.busy.is_empty() {
-        s.compare.note = "A compare is already running. Stop it first."
+        s.compare.note = "A comparison is already running. Stop it first."
         return false
     }
     let p = s.compare.path.trim().clone()
     s.compare.path = p.clone()
-    s.compare.repo_error = ""
     if p.is_empty() {
-        s.compare.repo_error = "Paste a local folder path or a git URL first."
+        s.compare.note = "Choose a folder first."
         return false
     }
-    if is_url(p) { return start_clone(mut s) }
-    open_repo(mut s)
+    if looks_like_url(p) { return start_clone(mut s) }
+    if s.compare.repo.is_empty() { open_repo(mut s) }
     if s.compare.repo.is_empty() { return false }
     start_dry(mut s)
 }
 
 fn start_dry(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if s.compare.repo.is_empty() {
-        s.compare.note = "Paste a folder path or git URL, then press Compare first."
+        s.compare.note = "Choose a folder first."
         return false
     }
     if s.compare.turbo_bin.is_empty() {
-        s.compare.note = s.compare.turbo_hint.clone()
+        s.compare.note = "Turborepo is needed for the comparison."
         return false
     }
-    if s.compare.clot_bin.is_empty() {
-        s.compare.note = s.compare.clot_hint.clone()
+    if s.compare.hemo_bin.is_empty() {
+        s.compare.note = "${APP_NAME}’s engine binary was not found."
         return false
     }
     let task = s.compare.task.trim().clone()
     if task.is_empty() {
-        s.compare.note = "Enter a task name, for example build."
+        s.compare.note = "Pick a task first."
         return false
     }
     s.compare.task = task.clone()
     clear_results(mut s.compare)
+    s.compare.details_open = false
+    s.compare.copied = ""
     s.compare.busy = "dry"
     s.compare.phase = "Comparing plans for task ${task}…"
     s.compare.note = ""
     reset_stop(s)
     let t_cache = fresh_dir("turbo-cache")
-    let c_cache = fresh_dir("clot-cache")
-    let sent = send_compare_job(s, CompareJob { kind: .Dry { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), clot_bin: s.compare.clot_bin.clone(), t_cache, c_cache } })
+    let c_cache = fresh_dir("hemo-cache")
+    let sent = send_compare_job(s, CompareJob { kind: .Dry { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), hemo_bin: s.compare.hemo_bin.clone(), t_cache, c_cache } })
     if !sent {
         s.compare.busy = ""
-        s.compare.note = "Background worker is not available."
+        s.compare.note = "The background worker is not available."
         return false
     }
     true
 }
 
-/// Launches turbo then clot for real. Refuses unless the user confirmed this repo and task.
+/// Launches turbo then hemo for real. Refuses unless the user confirmed this repo and task.
 fn start_real(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if !take_consent(mut s.compare) {
-        s.compare.note = "Run for real needs confirmation: press Run for real, then Run anyway."
+        s.compare.note = "A real run needs confirmation: press Run for real…, then Run anyway."
         return false
     }
     let err = real_precheck(s.compare)
@@ -340,18 +398,19 @@ fn start_real(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.
     let task = s.compare.task.trim().clone()
     s.compare.task = task.clone()
     clear_results(mut s.compare)
+    s.compare.details_open = true
     s.compare.real_started = true
     s.compare.busy = "real"
-    s.compare.phase = "Running for real: turbo then clot (task ${task})…"
-    s.compare.real_note = "Real run: dependencies must already be installed in the repo. Each tool gets its own temp cache dir, and running tasks can write into the repo."
+    s.compare.phase = ""
+    s.compare.real_note = "Dependencies must already be installed. Each tool gets its own temp cache dir, and tasks can write into the repo."
     reset_stop(s)
     let t_cache = fresh_dir("turbo-cache")
-    let c_cache = fresh_dir("clot-cache")
-    let sent = send_compare_job(s, CompareJob { kind: .Real { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), clot_bin: s.compare.clot_bin.clone(), t_cache, c_cache } })
+    let c_cache = fresh_dir("hemo-cache")
+    let sent = send_compare_job(s, CompareJob { kind: .Real { repo: s.compare.repo.clone(), task, turbo_bin: s.compare.turbo_bin.clone(), hemo_bin: s.compare.hemo_bin.clone(), t_cache, c_cache } })
     if !sent {
         s.compare.busy = ""
         s.compare.real_started = false
-        s.compare.note = "Background worker is not available."
+        s.compare.note = "The background worker is not available."
         return false
     }
     true
@@ -366,31 +425,64 @@ fn grant_repo_turbo(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Cl
     s.compare.turbo_consent_repo = s.compare.repo.clone()
     refresh_turbo(mut s.compare)
     if s.compare.turbo_bin.is_empty() {
-        s.compare.note = s.compare.turbo_hint.clone()
+        s.compare.note = "Turborepo is needed for the comparison."
         return
     }
     if s.compare.busy.is_empty() {
-        let _ = start_dry(mut s)
-    } else {
-        s.compare.note = "Using this repository's own turbo."
+        let _ = start_dry(mut s);
     }
 }
 
+fn pick_task(mut s: AppState, text: str) {
+    let next = text.trim().clone()
+    if next == s.compare.task { return }
+    reset_consent(mut s.compare)
+    s.compare.task = next
+    clear_results(mut s.compare)
+    s.compare.details_open = false
+    s.compare.note = ""
+}
+
+/// Rechecks the turbo binary and its version without restarting the app.
+fn recheck_turbo(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let pick = find_turbo(s.compare.root)
+    s.compare.turbo_sys_bin = pick.path.clone()
+    s.compare.turbo_sys_hint = pick.hint.clone()
+    refresh_turbo(mut s.compare)
+    s.compare.turbo_version = if s.compare.turbo_bin.is_empty() { "" } else { turbo_version_of(s.compare.turbo_sys_bin) }
+}
+
 /// Applies compare messages; returns true when the message belonged to the compare screen.
-pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
+pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process } {
     match move msg {
-        .RepoPath { text } => {
-            if text != s.compare.path { s.compare.repo_error = "" }
+        .UrlText { text } => {
+            // The URL stays editable in place (empty state and clone-error card); edits do not
+            // dismiss the card so a corrected URL can be retried or replaced with a folder.
             s.compare.path = text
+            s.compare.note = ""
         },
-        .TaskText { text } => {
-            if text != s.compare.task { reset_consent(mut s.compare) }
-            s.compare.task = text
+        .Note { text } => { s.compare.note = text },
+        .AnimStep { n } => {
+            if n > s.compare.anim_step { s.compare.anim_step = n }
         },
+        .PressEnd => { s.compare.press_primary = false },
+        .FolderChosen { path } => {
+            s.compare.path = path.trim().clone()
+            s.compare.repo_error = ""
+            open_repo(mut s)
+        },
+        .TaskText { text } => { pick_task(mut s, text) },
+        .TaskPick { task } => { if s.compare.busy.is_empty() { pick_task(mut s, task) } },
+        .CloneGo => { let _ = start_compare(mut s) },
         .CompareGo => { let _ = start_compare(mut s) },
+        .CompareDry => { let _ = start_dry(mut s) },
         .OpenRepo => { open_repo(mut s) },
         .ToggleDetails => { s.compare.details_open = !s.compare.details_open },
+        .SeeDifferences => { s.compare.details_open = true },
         .UseRepoTurbo => { grant_repo_turbo(mut s) },
+        .CheckTurbo => { recheck_turbo(mut s) },
+        .Copied { what } => { s.compare.copied = what },
+        .CopiedClear => { s.compare.copied = "" },
         .CompareReal => {
             s.compare.details_open = true
             let _ = request_real(mut s.compare)
@@ -402,10 +494,10 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
         },
         .StopCompare => {
             if s.compare.busy.is_empty() {
-                s.compare.note = "Nothing is running."
+                s.compare.note = ""
             } else {
                 std.hot.with_box_mut<std.sync.Atomic<u32>, ()>(s.cstop_box, |mut a| a.store(1u32, .Release))
-                s.compare.note = "Stopping the running process…"
+                s.compare.note = "Stopping…"
             }
         },
         .CloneOutput { text } => { append_capped(mut s.compare.clone_output, text, 20_000u64) },
@@ -420,55 +512,74 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
                 s.compare.path = output.clone()
                 s.compare.repo_error = ""
                 open_repo(mut s)
-                s.compare.note = "Cloned into temp folder in ${duration_label(ms)}. Repository ready."
                 if pending && !s.compare.repo.is_empty() { let _ = start_dry(mut s) }
             } else if stopped {
                 s.compare.note = "Clone stopped."
             } else {
-                s.compare.clone_error = output.clone()
-                s.compare.repo_error = output
-                s.compare.note = "Clone failed."
+                let raw = if s.compare.clone_output.trim().is_empty() { output.clone() } else { s.compare.clone_output.clone() }
+                s.compare.repo = ""
+                s.compare.repo_name = ""
+                s.compare.repo_packages = 0u64
+                s.compare.tasks = Vec.new<str>()
+                s.compare.task = "build"
+                s.compare.dry = .None
+                s.compare.clone_error = raw
+                s.compare.repo_error = "The repository could not be cloned."
+                s.compare.note = ""
             }
         },
-        .DryDone { turbo, clot } => {
+        .DryStep { which, ok, ms } => {
+            if which == 0u8 {
+                s.compare.turbo_done_ms = ms
+                s.compare.turbo_done_ok = ok
+            } else {
+                s.compare.hemo_done_ms = ms
+                s.compare.hemo_done_ok = ok
+            }
+        },
+        .DryDone { turbo, hemo } => {
             s.compare.busy = ""
             s.compare.phase = ""
             let ts = parse_dry(turbo.out)
-            let cs = parse_dry(clot.out)
-            let t_err = if !turbo.ok { tail_text(turbo.err, 600u64) } else if !ts.ok { ts.error.clone() } else { "" }
-            let c_err = if !clot.ok { tail_text(clot.err, 600u64) } else if !cs.ok { cs.error.clone() } else { "" }
+            let cs = parse_dry(hemo.out)
+            let t_err = if !turbo.ok { if turbo.err.trim().is_empty() { "Turborepo didn’t produce a plan." } else { turbo.err.clone() } } else if !ts.ok { ts.error.clone() } else { "" }
+            let c_err = if !hemo.ok { if hemo.err.trim().is_empty() { "${APP_NAME} didn’t produce a plan." } else { hemo.err.clone() } } else if !cs.ok { cs.error.clone() } else { "" }
             let diff = diff_dry(ts, cs)
             s.compare.dry = .Some(DryView {
                 turbo_ok: turbo.ok && ts.ok,
-                clot_ok: clot.ok && cs.ok,
+                hemo_ok: hemo.ok && cs.ok,
                 turbo_ms: turbo.ms,
-                clot_ms: clot.ms,
+                hemo_ms: hemo.ms,
                 turbo_exit: turbo.exit_code,
-                clot_exit: clot.exit_code,
+                hemo_exit: hemo.exit_code,
                 turbo_err: t_err,
-                clot_err: c_err,
+                hemo_err: c_err,
                 turbo_raw: raw_text(turbo.out, turbo.err),
-                clot_raw: raw_text(clot.out, clot.err),
+                hemo_raw: raw_text(hemo.out, hemo.err),
                 diff: diff.clone(),
             })
+            s.compare.turbo_done_ms = turbo.ms
+            s.compare.turbo_done_ok = turbo.ok && ts.ok
+            s.compare.hemo_done_ms = hemo.ms
+            s.compare.hemo_done_ok = hemo.ok && cs.ok
             s.compare.note = ""
+            s.compare.anim_step = anim_first_step(s.compare.reduce_motion)
+            s.compare.press_primary = false
         },
         .RealStart { which } => {
             if which == 0u8 {
                 s.compare.turbo_out.clear()
                 s.compare.turbo_exit = 0
-                s.compare.turbo_ms = 0
-                s.compare.phase = "Running turbo run ${s.compare.task}…"
+                s.compare.turbo_ms = 0u64
             } else {
-                s.compare.clot_out.clear()
-                s.compare.clot_exit = 0
-                s.compare.clot_ms = 0
-                s.compare.phase = "Running clot run ${s.compare.task}…"
+                s.compare.hemo_out.clear()
+                s.compare.hemo_exit = 0
+                s.compare.hemo_ms = 0u64
             }
         },
         .RealOutput { which, text } => {
             if which == 0u8 { append_capped(mut s.compare.turbo_out, text, 200_000u64) }
-            else { append_capped(mut s.compare.clot_out, text, 200_000u64) }
+            else { append_capped(mut s.compare.hemo_out, text, 200_000u64) }
         },
         .RealDone { which, ok, exit_code, ms, stopped } => {
             let _ = ok
@@ -477,8 +588,8 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
                 s.compare.turbo_exit = exit_code
                 s.compare.turbo_ms = ms
             } else {
-                s.compare.clot_exit = exit_code
-                s.compare.clot_ms = ms
+                s.compare.hemo_exit = exit_code
+                s.compare.hemo_ms = ms
             }
         },
         .RealFinished { stopped } => {
@@ -490,15 +601,475 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
                 s.compare.note = "Real run stopped."
             } else {
                 let t_ok = s.compare.turbo_exit == 0
-                let c_ok = s.compare.clot_exit == 0
+                let c_ok = s.compare.hemo_exit == 0
                 if t_ok && c_ok { s.compare.note = "Real run finished: both tools exited 0." }
-                else if t_ok != c_ok { s.compare.note = "Real run finished: exit codes differ." }
-                else { s.compare.note = "Real run finished: both tools failed." }
+                else if t_ok != c_ok { s.compare.note = "Real run finished: exit codes differ — see the outputs above." }
+                else { s.compare.note = "Real run finished: both tools failed — see the outputs above." }
             }
         },
+        .Poll => {},
         _ => { return false },
     }
     true
+}
+
+// ---------------------------------------------------------------------------
+// Derived labels (pure, testable)
+
+/// The quiet footer line: "Turborepo 2.11.17 · hemo 0.1.0" for whichever versions are known.
+pub fn footer_versions(c: CompareState) -> str {
+    let out = ""
+    if !c.turbo_version.is_empty() {
+        out.push("Turborepo ${c.turbo_version}")
+    }
+    if !c.hemo_bin.is_empty() {
+        if !out.is_empty() { out.push(" · ") }
+        out.push("${APP_NAME} ${APP_VERSION}")
+    }
+    out
+}
+
+/// Dev-only note when the engine binary is missing; never shown as an error.
+pub fn dev_note(c: CompareState) -> str {
+    if !c.hemo_bin.is_empty() { return "" }
+    "Development build: ${APP_NAME}’s engine binary wasn’t found. Set HEMO_BIN or build out/${APP_NAME}."
+}
+
+/// True when the error on screen is a failed clone.
+pub fn is_clone_error(c: CompareState) -> bool {
+    c.repo.is_empty() && !c.repo_error.is_empty() && looks_like_url(c.path) && c.busy.is_empty()
+}
+
+/// True when the dry run failed and the screen should show the calm error state.
+pub fn is_dry_error(c: CompareState) -> bool {
+    if c.repo.is_empty() || !c.busy.is_empty() || !c.repo_error.is_empty() { return false }
+    match c.dry { .Some(d) => !d.diff.valid, .None => false }
+}
+
+/// Human one-sentence title for the current error state.
+pub fn error_title(c: CompareState) -> str {
+    if is_clone_error(c) { return c.repo_error.clone() }
+    if !c.repo_error.is_empty() { return c.repo_error.clone() }
+    match c.dry {
+        .Some(d) => {
+            if !d.turbo_ok && !d.hemo_ok { return "The comparison didn’t finish." }
+            if !d.turbo_ok { return "Turborepo couldn’t plan task ${c.task}." }
+            if !d.hemo_ok { return "${APP_NAME} couldn’t plan task ${c.task}." }
+            "The comparison didn’t finish."
+        },
+        .None => "",
+    }
+}
+
+/// One short sentence naming the next step for the current error state.
+pub fn error_hint(c: CompareState) -> str {
+    if is_clone_error(c) {
+        return "Check the URL and your connection, then try again."
+    }
+    if !c.repo_error.is_empty() {
+        return "Choose a folder that contains a turbo.json and workspace packages."
+    }
+    "The raw output is under Details. Check the task name, then try again."
+}
+
+/// Primary next action for the error state: "clone", "choose", or "compare".
+pub fn error_action(c: CompareState) -> str {
+    if is_clone_error(c) { return "clone" }
+    if !c.repo_error.is_empty() { return "choose" }
+    "compare"
+}
+
+/// Raw text shown under Details for the current error state.
+pub fn error_raw(c: CompareState) -> str {
+    if is_clone_error(c) { return c.clone_error.clone() }
+    match c.dry {
+        .Some(d) => {
+            let out = ""
+            if !d.turbo_ok {
+                out.push("Turborepo (exit ${d.turbo_exit}):\n${d.turbo_raw}\n")
+            }
+            if !d.hemo_ok {
+                if !out.is_empty() { out.push("\n") }
+                out.push("${APP_NAME} (exit ${d.hemo_exit}):\n${d.hemo_raw}\n")
+            }
+            out
+        },
+        .None => "",
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Draw helpers
+
+fn tween(reduce: bool, tr: ui.Transition) -> ui.Transition {
+    if reduce { ui.Transition.Snap } else { tr }
+}
+
+fn blood_theme() -> ui.Theme { palette_theme() }
+
+/// The 4 pt spacing scale used by every gap and padding in the window.
+const S8: f32 = 8.0
+const S12: f32 = 12.0
+const S16: f32 = 16.0
+const S24: f32 = 24.0
+const S32: f32 = 32.0
+
+/// One button system: primary, secondary (both 40 pt high, radius 10, 16 pt side padding,
+/// medium weight) and text links (secondary text, primary on hover).
+enum BtnKind { Primary, Secondary, Link }
+
+fn btn_font(kind: BtnKind) -> ui.Font {
+    let _ = kind
+    ui.Font.sized(13.5, ui.FACE_MEDIUM)
+}
+
+fn blood_button(mut v: ui.View<Msg>, key: str, label: str, kind: BtnKind, disabled: bool, msg: Msg, reduce: bool, pressed: bool) {
+    let is_primary = kind is BtnKind.Primary
+    let is_link = kind is BtnKind.Link
+    // Disabled buttons are 40% opacity and never tint on hover or press.
+    let interactive = !disabled
+    let fg = if is_primary { accent_on() } else if is_link { text_secondary() } else { text_primary() }
+    let hover_fg = if is_link { text_primary() } else { fg }
+    let pressed_fg = if is_link { text_primary() } else { fg }
+    let bg = match kind {
+        BtnKind.Primary => accent_base(),
+        BtnKind.Secondary => inset(),
+        BtnKind.Link => raised(),
+    }
+    let hover_bg_c = match kind {
+        BtnKind.Primary => accent_hover(),
+        BtnKind.Secondary => inset(),
+        BtnKind.Link => raised(),
+    }
+    let pressed_bg_c = match kind {
+        BtnKind.Primary => accent_active(),
+        BtnKind.Secondary => ui.Color.over_srgb(inset(), text_primary(), 0.06),
+        BtnKind.Link => raised(),
+    }
+    let has_border = !is_link
+    let pad_inset = if is_link { ui.Insets.xy(8.0, 10.0) } else { ui.Insets.xy(16.0, 10.0) }
+    let st = v.style(ui.Style {
+        bg: .Some(bg),
+        hover_bg: if interactive { .Some(hover_bg_c) } else { .None },
+        pressed_bg: if interactive { .Some(pressed_bg_c) } else { .None },
+        border_w: if has_border { 1.0 } else { 0.0 },
+        border: .Some(if is_primary { accent_base() } else { border_control() }),
+        hover_border: if interactive && !is_primary && !is_link { .Some(border_hover()) } else { .None },
+        pressed_border: if interactive && !is_primary && !is_link { .Some(border_hover()) } else { .None },
+        radius: 10.0,
+        pad: pad_inset,
+        color: .Some(fg),
+        hover_color: if is_link { .Some(hover_fg) } else { .None },
+        pressed_color: if is_link { .Some(pressed_fg) } else { .None },
+        font: btn_font(kind),
+        opacity: if disabled { 0.4 } else { 1.0 },
+        scale: if pressed && interactive && !reduce { ANIM_PRESS_SCALE } else { 1.0 },
+        animate: interactive && !reduce,
+        transition: tween(reduce, .Curve(motion.Spring { duration: 0.12, bounce: 0.0 })),
+    })
+    if disabled {
+        let label_st = v.style(ui.Style { color: .Some(fg), font: btn_font(kind) })
+        v.row(key, ui.Box { style: st, align: .Center, w: .Hug }, |mut v| {
+            v.text("label", label, label_st)
+        })
+    } else {
+        v.button_styled(key, label, st, move msg.clone())
+    }
+}
+
+fn sans(size: f32, face: u8) -> ui.Font { ui.Font.sized(size, face) }
+
+fn tabular(size: f32, face: u8) -> ui.Font {
+    ui.Font { tabular_digits: true, ..ui.Font.sized(size, face) }
+}
+
+/// Enter/exit style: fade + rise, or a shorter fade only under reduced motion.
+fn anim_enter_style(mut v: ui.View<Msg>, reduce: bool, duration_ms: u64, rise: f32) -> ui.StyleId {
+    let dur = if reduce { if duration_ms > ANIM_STATE_MS_REDUCED { ANIM_STATE_MS_REDUCED } else { duration_ms } } else { duration_ms }
+    v.style(ui.Style {
+        fade_enter: true,
+        fade_exit: true,
+        enter_dy: if reduce { 0.0 } else { rise },
+        transition: .Curve(motion.Spring { duration: dur.to_f32() / 1000.0, bounce: 0.0 }),
+    })
+}
+
+fn paint_progress_line(mut c: ui.canvas.Ctx) {
+    let st = ui.canvas.StrokeStyle {
+        width: 2.0, ink: accent_base(), s1: 0.30,
+        caps: ui.CAP_ROUND,
+        drift: ui.canvas.Drift.Slide { period_ns: ANIM_LINE_PERIOD_NS },
+    }
+    c.line(ui.canvas.Pt.new(1.0, 1.0), ui.canvas.Pt.new(671.0, 1.0), st)
+}
+
+/// One calm running row: label line, then a full-width 2 pt track with the moving accent
+/// segment underneath. A finished row keeps the track slot and fades in its time on the right.
+fn draw_tool_row(mut v: ui.View<Msg>, key: str, label: str, done: bool, ok: bool, ms: u64, t: ui.Theme, reduce: bool) {
+    let label_st = v.style(ui.Style { font: sans(14.0, ui.FACE_MEDIUM), color: .Some(t.text) })
+    let state_st = v.style(ui.Style { font: sans(14.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let time_st = v.style(ui.Style { font: tabular(14.0, ui.FACE_MEDIUM), color: .Some(t.text) })
+    let ok_st = v.style(ui.Style { font: sans(13.0, ui.FACE_SEMIBOLD), color: .Some(success()) })
+    let warn_st = v.style(ui.Style { font: sans(14.0, ui.FACE_MEDIUM), color: .Some(warning()) })
+    let rail_st = v.style(ui.Style { bg: .Some(border_subtle()), corners: .Capsule })
+    // A finished row fades its time in over 180 ms (120 ms under reduced motion).
+    let fade_dur = if reduce { ANIM_STATE_MS_REDUCED } else { ANIM_ROW_MS }
+    let done_st = v.style(ui.Style {
+        fade_enter: true,
+        transition: .Curve(motion.Spring { duration: fade_dur.to_f32() / 1000.0, bounce: 0.0 }),
+    })
+    v.col(key, ui.Box { w: .Fill, gap: S8 }, |mut v| {
+        v.row("top", ui.Box { w: .Fill, h: .Fixed(24.0), align: .Center, gap: S8 }, |mut v| {
+            v.text("label", label, label_st)
+            if done {
+                v.row("resolved", ui.Box { w: .Hug, align: .Center, gap: S8, style: done_st }, |mut v| {
+                    v.text("state", "—", state_st)
+                })
+                v.space()
+                v.row("resolved-right", ui.Box { w: .Hug, align: .Center, gap: S8, style: done_st }, |mut v| {
+                    if ok { v.text("mark", "✓", ok_st) } else { v.text("mark", "stopped", warn_st) }
+                    v.row("time-box", ui.Box { w: .Fixed(68.0), justify: .End }, |mut v| {
+                        v.text("time", duration_label(ms), time_st)
+                    })
+                })
+            } else {
+                v.text("state", "— planning…", state_st)
+                v.space()
+                if reduce {
+                    v.text("planning", "Planning…", warn_st)
+                }
+            }
+        })
+        if done || reduce {
+            // Keep the track slot so resolving a row never shifts the layout.
+            v.spacer("track-slot", .Fill, .Fixed(2.0))
+        } else {
+            v.stack("track", ui.Box { w: .Fill, h: .Fixed(2.0) }, |mut v| {
+                v.rect("rail", ui.Box { w: .Fill, h: .Fixed(2.0), style: rail_st })
+                v.canvas("line", ui.Size { w: 672.0, h: 2.0 }, |mut c, _| { paint_progress_line(mut c) })
+            })
+        }
+    })
+}
+
+fn draw_repo_header(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
+    let reduce = c.reduce_motion
+    let name_st = v.style(ui.Style { font: sans(17.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let meta_st = v.style(ui.Style { font: sans(12.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let sep_st = v.style(ui.Style { font: sans(12.5, ui.FACE_REGULAR), color: .Some(t.subtle) })
+    let pkg_word = if c.repo_packages == 1u64 { "package" } else { "packages" }
+    v.row("repo-header", ui.Box { w: .Fill, gap: S12, align: .Center }, |mut v| {
+        v.col("repo-id", ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
+            v.text("repo-name", c.repo_name, name_st)
+            v.row("repo-meta", ui.Box { w: .Fill, gap: S8, align: .Center }, |mut v| {
+                v.text("repo-path", short_path(c.repo, c.home), meta_st)
+                if c.repo_packages > 0u64 {
+                    v.text("repo-sep", "·", sep_st)
+                    v.text("repo-packages", "${c.repo_packages} ${pkg_word}", meta_st)
+                }
+            })
+        })
+        blood_button(mut v, "repo-reveal", "Show in Finder", BtnKind.Secondary, false, Msg.RevealRepo, reduce, false)
+        blood_button(mut v, "repo-change", "Change…", BtnKind.Secondary, false, Msg.ChooseFolder, reduce, false)
+    })
+}
+
+fn draw_task_picker(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme, enabled: bool) {
+    let reduce = c.reduce_motion
+    let label_st = v.style(ui.Style { font: sans(12.0, ui.FACE_MEDIUM), color: .Some(t.muted) })
+    let empty_st = v.style(ui.Style { font: sans(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    if c.tasks.is_empty() {
+        v.col("task-picker", ui.Box { w: .Fill, gap: S8 }, |mut v| {
+            v.text("task-label", "Task", label_st)
+            v.text("task-empty", "No tasks were found in turbo.json.", empty_st)
+        })
+        return
+    }
+    let rows = task_rows(c.tasks, 712.0)
+    v.col("task-picker", ui.Box { w: .Fill, gap: S8 }, |mut v| {
+        v.text("task-label", "Task", label_st)
+        for r in 0..rows.len() {
+            v.row("task-row-${r}", ui.Box { w: .Fill, gap: S8, align: .Center }, |mut v| {
+                let indices = rows[r]
+                for k in 0..indices.len() {
+                    let idx = indices[k]
+                    let name = c.tasks[idx].clone()
+                    let active = name == c.task
+                    let fg = if active { text_primary() } else { text_secondary() }
+                    let bg = if active { selected() } else { inset() }
+                    let border = if active { accent_base() } else { border_control() }
+                    let font = ui.Font.sized(13.0, ui.FACE_MEDIUM)
+                    let st = v.style(ui.Style {
+                        bg: .Some(bg),
+                        hover_bg: if enabled { .Some(if active { ui.Color.over_srgb(selected(), accent_bright(), 0.10) } else { inset() }) } else { .None },
+                        pressed_bg: if enabled { .Some(if active { ui.Color.over_srgb(selected(), accent_bright(), 0.18) } else { ui.Color.over_srgb(inset(), text_primary(), 0.06) }) } else { .None },
+                        border_w: 1.0,
+                        border: .Some(border),
+                        hover_border: if enabled && !active { .Some(border_hover()) } else if enabled { .Some(accent_hover()) } else { .None },
+                        pressed_border: if enabled && !active { .Some(border_hover()) } else if enabled { .Some(accent_base()) } else { .None },
+                        radius: 8.0,
+                        pad: ui.Insets.xy(14.0, 7.0),
+                        color: .Some(fg),
+                        font,
+                        opacity: if enabled { 1.0 } else { 0.4 },
+                        animate: enabled && !reduce,
+                        transition: tween(reduce, .Curve(motion.Spring { duration: 0.15, bounce: 0.0 })),
+                    })
+                    let key = "task-chip-${idx}"
+                    if enabled {
+                        v.button_styled(key, name, st, Msg.TaskPick { task: name.clone() })
+                    } else {
+                        let label_st = v.style(ui.Style { color: .Some(fg), font })
+                        v.row(key, ui.Box { style: st, align: .Center, justify: .Center, w: .Hug }, |mut v| {
+                            v.text("label", name, label_st)
+                        })
+                    }
+                }
+            })
+        }
+    })
+}
+
+fn draw_bars(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
+    let reduce = c.reduce_motion
+    let max_ms = std.num.max<u64>(d.hemo_ms, d.turbo_ms)
+    if max_ms == 0u64 { return }
+    let max_f = max_ms.to_f32()
+    let base_t = std.num.max<f32>(d.turbo_ms.to_f32() / max_f, 0.05)
+    let base_c = std.num.max<f32>(d.hemo_ms.to_f32() / max_f, 0.05)
+    let step = c.anim_step
+    let mid = c.mid_progress
+    let (wt, wc) = if mid > 0.0 {
+        (preview_bar(mid, base_t), preview_bar(mid, base_c))
+    } else if reduce {
+        (base_t, base_c)
+    } else {
+        let a = v.spring("bar-turbo", bar_target_weight(base_t, step, 1u8, false), bar_token())
+        let b = v.spring("bar-hemo", bar_target_weight(base_c, step, 2u8, false), bar_token())
+        (a, b)
+    }
+    let label_t = v.style(ui.Style { font: sans(13.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let label_c = v.style(ui.Style { font: sans(13.5, ui.FACE_MEDIUM), color: .Some(t.text) })
+    let time_t = v.style(ui.Style { font: tabular(13.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let time_c = v.style(ui.Style { font: tabular(13.5, ui.FACE_MEDIUM), color: .Some(t.text) })
+    let track_st = v.style(ui.Style {
+        bg: .Some(border_subtle()),
+        corners: .Capsule,
+        clip_children: true,
+    })
+    let turbo_fill = v.style(ui.Style { bg: .Some(text_tertiary()), corners: .Capsule })
+    let hemo_fill = v.style(ui.Style { bg: .Some(accent_base()), corners: .Capsule })
+    let cols: [ui.GridTrack; 3] = [.Fixed { pt: 88.0 }, .Fr { n: 1.0 }, .Fixed { pt: 58.0 }]
+    v.col("bars", ui.Box { w: .Fill, gap: S12 }, |mut v| {
+        // Both bars share the same track columns, so their lengths compare directly.
+        v.grid("bar-turbo", ui.Box { w: .Fill, gap: S12, align: .Center }, cols, |mut v| {
+            v.text("bar-turbo-label", "Turborepo", label_t)
+            v.col("bar-turbo-track", ui.Box { w: .Fill, h: .Fixed(10.0), style: track_st }, |mut v| {
+                let w = wt
+                let rest = if 1.0 - w < 0.0005 { 0.0005 } else { 1.0 - w }
+                let gcols: [ui.GridTrack; 2] = [.Fr { n: w }, .Fr { n: rest }]
+                v.grid("g", ui.Box { w: .Fill, h: .Fixed(10.0) }, gcols, |mut v| {
+                    v.col("fill", ui.Box { w: .Fill, h: .Fixed(10.0), style: turbo_fill }, |mut _v| {})
+                    v.rect("rest", ui.Box { w: .Fill, h: .Fixed(10.0) })
+                })
+            })
+            v.row("bar-turbo-time-box", ui.Box { w: .Fill, justify: .End }, |mut v| {
+                v.text("bar-turbo-time", duration_label(d.turbo_ms), time_t)
+            })
+        })
+        v.grid("bar-hemo", ui.Box { w: .Fill, gap: S12, align: .Center }, cols, |mut v| {
+            v.text("bar-hemo-label", APP_NAME, label_c)
+            v.col("bar-hemo-track", ui.Box { w: .Fill, h: .Fixed(10.0), style: track_st }, |mut v| {
+                let w = wc
+                let rest = if 1.0 - w < 0.0005 { 0.0005 } else { 1.0 - w }
+                let gcols: [ui.GridTrack; 2] = [.Fr { n: w }, .Fr { n: rest }]
+                v.grid("g", ui.Box { w: .Fill, h: .Fixed(10.0) }, gcols, |mut v| {
+                    v.col("fill", ui.Box { w: .Fill, h: .Fixed(10.0), style: hemo_fill }, |mut _v| {})
+                    v.rect("rest", ui.Box { w: .Fill, h: .Fixed(10.0) })
+                })
+            })
+            v.row("bar-hemo-time-box", ui.Box { w: .Fill, justify: .End }, |mut v| {
+                v.text("bar-hemo-time", duration_label(d.hemo_ms), time_c)
+            })
+        })
+    })
+}
+
+fn draw_result(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
+    let reduce = c.reduce_motion
+    let panel_st = v.style(ui.Style {
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 12.0,
+        pad: ui.Insets.all(24.0),
+    })
+    let matched = d.diff.identical
+    let about = about_same(d.hemo_ms, d.turbo_ms)
+    let faster = d.hemo_ms < d.turbo_ms
+    // Red only for a matching plan where hemo is actually faster; slower, "about the same"
+    // and mismatching plans keep a neutral hero, and mismatches use a smaller size.
+    let loud = hero_loud(matched, d.hemo_ms, d.turbo_ms)
+    let hero_font = tabular(if matched { 52.0 } else { 32.0 }, ui.FACE_SEMIBOLD)
+    let hero_st = v.style(ui.Style { font: hero_font, color: .Some(if loud { accent_bright() } else { text_primary() }) })
+    let differ_st = v.style(ui.Style { font: sans(13.0, ui.FACE_MEDIUM), color: .Some(warning()) })
+    let sub_st = v.style(ui.Style { font: sans(13.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let check_st = v.style(ui.Style { font: sans(14.0, ui.FACE_REGULAR), color: .Some(t.text) })
+    let mark_st = v.style(ui.Style { font: sans(14.0, ui.FACE_SEMIBOLD), color: .Some(success()) })
+    let dot_st = v.style(ui.Style { font: sans(14.0, ui.FACE_REGULAR), color: .Some(t.subtle) })
+    let warn_st = v.style(ui.Style { font: sans(14.0, ui.FACE_MEDIUM), color: .Some(warning()) })
+    let final_mult = speed_mult(d.hemo_ms, d.turbo_ms)
+    let mid = c.mid_progress
+    let shown_mult = if about {
+        final_mult
+    } else if mid > 0.0 {
+        preview_hero(mid, final_mult)
+    } else if reduce {
+        final_mult
+    } else {
+        v.spring("hero-mult", hero_target_mult(c.anim_step, final_mult, false), count_token())
+    }
+    let verdict = hero_label(shown_mult, faster, about)
+    v.col("result", ui.Box { w: .Fill, gap: S16, style: panel_st }, |mut v| {
+        v.col("hero", ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
+            if !matched { v.text("diff-label", "Plans differ", differ_st) }
+            v.text("headline", verdict, hero_st)
+            v.text("result-sub", "${APP_NAME} vs Turborepo on task ${c.task}", sub_st)
+        })
+        draw_bars(c, d, mut v, t)
+        if d.diff.identical {
+            let parts: [str; 3] = ["Same ${d.diff.turbo_tasks} tasks", "same dependencies", "same inputs"]
+            v.row("checks-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
+                for i in 0..3u64 {
+                    let alpha = if mid > 0.0 {
+                        preview_check_opacity(mid, i)
+                    } else if reduce {
+                        1.0
+                    } else {
+                        v.spring("check-${i}", if c.anim_step >= 3u8 + i.to_u8() { 1.0 } else { 0.0 }, motion.SNAP)
+                    }
+                    let item_st = v.style(ui.Style { opacity: alpha })
+                    v.row("check-${i}", ui.Box { w: .Hug, gap: S8, align: .Center, style: item_st }, |mut v| {
+                        if i > 0u64 { v.text("check-dot-${i}", "·", dot_st) }
+                        v.text("check-mark-${i}", "✓", mark_st)
+                        v.text("checks-${i}", parts[i], check_st)
+                    })
+                }
+            })
+        } else {
+            v.row("checks-row", ui.Box { w: .Fill, gap: S12, align: .Center }, |mut v| {
+                v.text("checks", mismatch_line(d.diff), warn_st)
+                v.space()
+                blood_button(mut v, "see-differences", "See differences", BtnKind.Secondary, false, Msg.SeeDifferences, reduce, false)
+            })
+        }
+        v.row("result-actions", ui.Box { w: .Fill, gap: S8, align: .Center }, |mut v| {
+            blood_button(mut v, "compare-again", "Compare again", BtnKind.Primary, false, Msg.CompareDry, reduce, c.press_primary)
+            blood_button(mut v, "copy-result", if c.copied == "result" { "Copied" } else { "Copy result" }, BtnKind.Secondary, false, Msg.CopyResult, reduce, false)
+            blood_button(mut v, "details-toggle", "Details ›", BtnKind.Link, false, Msg.ToggleDetails, reduce, false)
+            v.space()
+            if !c.note.is_empty() {
+                v.text("note", c.note, sub_st)
+            }
+        })
+    })
 }
 
 fn output_lines_panel(mut v: ui.View<Msg>, key: str, title: str, exit_code: i64, ms: u64, has_result: bool, text: str, out_st: ui.StyleId, title_st: ui.StyleId, muted_st: ui.StyleId, fail_c: ui.Color, ok_c: ui.Color, faint_st: ui.StyleId, rule_st: ui.StyleId) {
@@ -544,169 +1115,392 @@ fn raw_output_panel(mut v: ui.View<Msg>, key: str, title: str, text: str, title_
     })
 }
 
-pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
-    let t = blood_theme()
-    let (ok_c, fail_c, _run_c) = status_styles(t)
-    let spring_soft = motion.Spring { duration: 0.36, bounce: 0.0 }
+fn draw_details(c: CompareState, d: DryView, mut v: ui.View<Msg>, t: ui.Theme) {
+    let reduce = c.reduce_motion
+    let warn_c = warning()
+    let fail_c = error()
+    let ok_c = success()
     let mono = ui.FACE_MONO
-    let root_st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(28.0) })
-    let brand_st = v.style(ui.Style { font: ui.Font.sized(32.0, ui.FACE_SEMIBOLD), color: .Some(t.accent) })
-    let subtitle_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(t.muted) })
-    let title_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
-    let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, mono), color: .Some(t.muted) })
-    let faint_st = v.style(ui.Style { font: ui.Font.sized(11.5, mono), color: .Some(t.subtle) })
-    let err_st = v.style(ui.Style { font: ui.Font.sized(12.0, mono), color: .Some(fail_c) })
-    let warn_st = v.style(ui.Style { font: ui.Font.sized(11.5, mono), color: .Some(accent_soft()) })
-    let rule_st = v.style(ui.Style { bg: .Some(t.border) })
     let panel_st = v.style(ui.Style {
-        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 6.0,
-        pad: ui.Insets.all(16.0), clip_children: true,
-        fade_enter: true, transition: .Curve(spring_soft),
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 12.0,
+        pad: ui.Insets.all(S24), clip_children: true,
     })
+    let inner_st = v.style(ui.Style {
+        bg: .Some(ground()), border: .Some(border_subtle()), border_w: 1.0, radius: 8.0,
+        pad: ui.Insets.all(12.0),
+    })
+    let title_st = v.style(ui.Style { font: sans(15.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let sub_st = v.style(ui.Style { font: sans(12.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let section_st = v.style(ui.Style { font: sans(12.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let line_st = v.style(ui.Style { font: sans(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let warn_st = v.style(ui.Style { font: sans(13.0, ui.FACE_MEDIUM), color: .Some(warn_c) })
+    let faint_st = v.style(ui.Style { font: sans(12.0, ui.FACE_REGULAR), color: .Some(t.muted) })
     let out_st = v.style(ui.Style { font: ui.Font.sized(11.5, mono), color: .Some(t.text) })
-    let big_st = v.style(ui.Style { font: ui.Font.sized(34.0, ui.FACE_TABULAR_MONO), color: .Some(t.text) })
-    let checks_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_MEDIUM), color: .Some(t.muted) })
-    let busy = !s.busy.is_empty()
+    let cmd_st = v.style(ui.Style { font: ui.Font.sized(12.5, mono), color: .Some(t.text) })
+    let muted_mono = v.style(ui.Style { font: ui.Font.sized(12.0, mono), color: .Some(t.muted) })
+    let rule_st = v.style(ui.Style { bg: .Some(border_subtle()) })
+    let run = c.busy == "real"
 
-    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root_st }, |mut v| {
-        v.text("brand", "clot", brand_st)
-        v.text("subtitle", "Compare clot with Turborepo on your repo", subtitle_st)
-        v.row("input-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
-            v.field("repo-path", "Local folder path or git URL", s.path, ui.FieldSpec { w: .Fill, h: .Fixed(36.0) }, |move text| Msg.RepoPath { text: move text })
-            blood_button(mut v, "compare-go", "Compare", true, busy, Msg.CompareGo)
-            blood_button(mut v, "compare-stop", "Stop", false, !busy, Msg.StopCompare)
-        })
-        v.row("task-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
-            v.text("task-label", "task", faint_st)
-            v.field("task", "build", s.task, ui.FieldSpec { w: .Fixed(140.0), h: .Fixed(28.0) }, |move text| Msg.TaskText { text: move text })
-        })
-        if !s.repo_error.is_empty() {
-            v.text("repo-error", s.repo_error, err_st)
-        }
-        v.col("result", ui.Box { w: .Fill, gap: 8.0, style: panel_st }, |mut v| {
-            if busy {
-                v.row("busy-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
-                    v.text("busy", s.phase, title_st)
-                    v.space()
-                    v.text("busy-hint", if s.busy == "real" { "Running the repository's scripts." } else { "Dry run only: no repository script is executed." }, faint_st)
-                })
-                if s.busy == "clone" {
-                    let lines = s.clone_output.lines()
-                    let total = lines.len()
-                    let start = if total > 8u64 { total - 8u64 } else { 0u64 }
-                    v.scroll("clone-scroll", ui.Box { h: .Fixed(130.0), gap: 2.0 }, |mut v| {
-                        if total == 0u64 { v.text("empty", "Waiting for git clone output…", faint_st) }
-                        for k in start..total {
-                            v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", lines[k], out_st) })
-                        }
-                    })
-                } else if s.busy == "dry" {
-                    v.text("busy-detail", "Both tools are only planning: turbo and clot run with --dry=json and nothing is executed.", muted_st)
-                } else {
-                    v.text("busy-detail", "turbo then clot run the repository's scripts; output appears under Details.", muted_st)
-                }
-            } else if s.dry is .Some(d) {
-                if d.diff.valid {
-                    v.text("headline", speed_headline(d.clot_ms, d.turbo_ms), big_st)
-                    v.text("checks", checks_line(d.diff), checks_st)
-                    if !d.diff.identical {
-                        v.text("verdict", "The two plans differ — open Details for the differing task ids, raw output and a real run.", warn_st)
-                    }
-                } else {
-                    if !d.turbo_ok {
-                        let msg = if d.turbo_err.is_empty() { "Turborepo dry run failed (exit ${d.turbo_exit})." } else { "Turborepo failed: ${d.turbo_err}" }
-                        v.text("turbo-error", msg, err_st)
-                    }
-                    if !d.clot_ok {
-                        let msg = if d.clot_err.is_empty() { "clot dry run failed (exit ${d.clot_exit})." } else { "clot failed: ${d.clot_err}" }
-                        v.text("clot-error", msg, err_st)
-                    }
-                    v.text("verdict", "Comparison not available — open Details for the raw output.", warn_st)
-                }
-            } else if !s.repo.is_empty() {
-                v.text("ready", "${s.repo_name} is ready.", title_st)
-                if !s.turbo_bin.is_empty() && !s.clot_bin.is_empty() {
-                    v.text("ready-hint", "Press Compare to run the dry-run comparison for task ${s.task}.", muted_st)
-                }
-            } else {
-                v.text("empty", "Paste a folder path or git URL above, then press Compare.", muted_st)
-            }
-            if !s.note.is_empty() { v.text("note", s.note, muted_st) }
-        })
-        if s.turbo_bin.is_empty() && !s.turbo_hint.is_empty() {
-            v.text("turbo-hint", s.turbo_hint, warn_st)
-            if repo_turbo_offer(s) {
-                blood_button(mut v, "use-repo-turbo", "Use this repository's own turbo (runs code from the repository)", false, busy, Msg.UseRepoTurbo)
-            }
-        }
-        if s.clot_bin.is_empty() && !s.clot_hint.is_empty() {
-            v.text("clot-hint", s.clot_hint, warn_st)
-        }
-        v.row("details-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
-            blood_button(mut v, "details-toggle", if s.details_open { "Hide details" } else { "Details" }, false, false, Msg.ToggleDetails)
+    v.col("details", ui.Box { w: .Fill, h: .Fill, gap: S12, style: panel_st }, |mut v| {
+        v.row("details-head", ui.Box { w: .Fill, align: .Center, gap: S12 }, |mut v| {
+            v.text("details-title", if run { "Run for real" } else { "Details" }, title_st)
+            v.text("details-sub", "${c.repo_name} · task ${c.task}", sub_st)
             v.space()
-            v.text("bins", "turbo: ${if s.turbo_bin.is_empty() { "—" } else { s.turbo_bin }} · clot: ${if s.clot_bin.is_empty() { "—" } else { s.clot_bin }}", faint_st)
+            blood_button(mut v, "details-toggle", "‹ Back", BtnKind.Link, false, Msg.ToggleDetails, reduce, false)
         })
-        if s.details_open {
-            v.col("details", ui.Box { h: .Fill, w: .Fill, gap: 8.0, style: panel_st }, |mut v| {
-                if !s.repo.is_empty() {
-                    v.row("details-repo-row", ui.Box { gap: 10.0, align: .Center }, |mut v| {
-                        v.text("details-repo-name", s.repo_name, title_st)
-                        v.text("details-repo-info", s.repo_info, muted_st)
-                        v.space()
-                        v.text("details-repo-path", s.repo, faint_st)
-                    })
+        if !c.real_started {
+            v.col("details-diff", ui.Box { w: .Fill, gap: 2.0 }, |mut v| {
+                let summary = format_diff(d.diff)
+                let lines = summary.lines()
+                for k in 0..lines.len() {
+                    let line = lines[k]
+                    let st = if line.contains("differ") || line.contains("Only in") { warn_st } else { line_st }
+                    v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("diff-line", line, st) })
                 }
-                if s.dry is .Some(d) {
-                    let summary = format_diff(d.diff)
-                    let lines = summary.lines()
-                    for k in 0..lines.len() {
-                        let line = lines[k]
-                        let line_st = if line.contains("differ") || line.contains("Only in") { warn_st } else { muted_st }
-                        v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("diff-line", line, line_st) })
-                    }
-                    v.rect("details-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
-                    v.row("raw-cols", ui.Box { h: .Fixed(130.0), w: .Fill, gap: 16.0, align: .Start }, |mut v| {
-                        raw_output_panel(mut v, "raw-turbo", "Turborepo dry-run output", d.turbo_raw, title_st, out_st, faint_st)
-                        v.rect("raw-sep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
-                        raw_output_panel(mut v, "raw-clot", "clot dry-run output", d.clot_raw, title_st, out_st, faint_st)
-                    })
-                    v.rect("details-rule-2", ui.Box { h: .Fixed(1.0), style: rule_st })
-                }
-                if consent_valid(s) {
-                    v.row("consent-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
-                        v.text("consent-title", "Confirm real run · task ${s.task}", title_st)
-                        v.space()
-                        v.text("consent-hint", "Nothing runs until you press Run anyway.", faint_st)
-                    })
-                    v.text("consent-warning", "This runs the repository's own build scripts on your machine with your user permissions. Only continue for repositories you trust.", err_st)
-                    v.text("consent-repo", "Repository: ${s.repo}", out_st)
-                    v.text("consent-cmd-1", "  turbo run ${s.task} --cache-dir=<temp>/turbo-cache-…", out_st)
-                    v.text("consent-cmd-2", "  clot run ${s.task} --cache-dir=<temp>/clot-cache-…", out_st)
-                    v.row("consent-actions", ui.Box { gap: 8.0, align: .Center }, |mut v| {
-                        blood_button(mut v, "consent-run", "Run anyway", false, false, Msg.ConfirmReal)
-                        blood_button(mut v, "consent-cancel", "Cancel", false, false, Msg.CancelReal)
-                    })
-                } else {
-                    v.row("real-row", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
-                        blood_button(mut v, "compare-real", "Run for real", false, busy || s.repo.is_empty() || s.turbo_bin.is_empty() || s.clot_bin.is_empty(), Msg.CompareReal)
-                        v.text("real-help", "Runs turbo then clot on the repository's own scripts; asks for confirmation first.", faint_st)
-                    })
-                }
-                if s.real_started {
-                    v.row("real-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
-                        v.text("real-title", "Run for real · task ${s.task}", title_st)
-                        if s.stopped { v.text("stopped", "stopped by user", warn_st) }
-                        v.space()
-                        v.text("real-note", s.real_note, faint_st)
-                    })
-                    v.row("real-cols", ui.Box { h: .Fill, w: .Fill, gap: 18.0, align: .Start }, |mut v| {
-                        output_lines_panel(mut v, "real-turbo", "Turborepo", s.turbo_exit, s.turbo_ms, s.turbo_ms > 0u64 || s.real_finished, s.turbo_out, out_st, title_st, muted_st, fail_c, ok_c, faint_st, rule_st)
-                        v.rect("vsep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
-                        output_lines_panel(mut v, "real-clot", "clot", s.clot_exit, s.clot_ms, s.clot_ms > 0u64 || s.real_finished, s.clot_out, out_st, title_st, muted_st, fail_c, ok_c, faint_st, rule_st)
-                    })
-                }
+            })
+            v.rect("details-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
+            let raw_h: f32 = if consent_valid(c) { 84.0 } else { 112.0 }
+            v.row("raw-cols", ui.Box { h: .Fixed(raw_h), w: .Fill, gap: S12, align: .Start, style: inner_st }, |mut v| {
+                raw_output_panel(mut v, "raw-turbo", "Turborepo dry-run output", d.turbo_raw, section_st, out_st, faint_st)
+                v.rect("raw-sep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
+                raw_output_panel(mut v, "raw-hemo", "${APP_NAME} dry-run output", d.hemo_raw, section_st, out_st, faint_st)
+            })
+            v.rect("details-rule-2", ui.Box { h: .Fixed(1.0), style: rule_st })
+        }
+        if consent_valid(c) && !c.real_started {
+            v.col("consent", ui.Box {
+                w: .Fill, gap: 8.0, style: v.style(ui.Style {
+                    bg: .Some(ui.Color.over_srgb(raised(), warn_c, 0.08)),
+                    border: .Some(ui.Color.over_srgb(raised(), warn_c, 0.42)),
+                    border_w: 1.0, radius: 8.0, pad: ui.Insets.all(S16),
+                }),
+            }, |mut v| {
+                v.row("consent-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, |mut v| {
+                    v.text("consent-title", "Confirm real run · task ${c.task}", section_st)
+                    v.space()
+                    v.text("consent-hint", "Nothing runs until you press Run anyway.", faint_st)
+                })
+                v.text("consent-warning", "This runs the repository’s own build scripts on your machine with your user permissions. Only continue for repositories you trust.", warn_st)
+                v.text("consent-repo", "Repository: ${short_path(c.repo, c.home)}", line_st)
+                v.text("consent-cmd-1", "  turbo run ${c.task} --cache-dir=<temp>/turbo-cache-…", cmd_st)
+                v.text("consent-cmd-2", "  ${APP_NAME} run ${c.task} --cache-dir=<temp>/${APP_NAME}-cache-…", cmd_st)
+                v.row("consent-actions", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+                    blood_button(mut v, "consent-run", "Run anyway", BtnKind.Primary, false, Msg.ConfirmReal, reduce, c.press_primary)
+                    blood_button(mut v, "consent-cancel", "Cancel", BtnKind.Secondary, false, Msg.CancelReal, reduce, false)
+                })
+            })
+        } else if !c.real_started {
+            v.row("real-row", ui.Box { w: .Fill, align: .Center, gap: S12 }, |mut v| {
+                let has_result = c.dry is .Some(_)
+                blood_button(mut v, "compare-real", "Run for real…", BtnKind.Secondary, run || !has_result || c.repo.is_empty() || c.turbo_bin.is_empty() || c.hemo_bin.is_empty(), Msg.CompareReal, reduce, false)
+                v.text("real-help", "Runs turbo then ${APP_NAME} on the repository’s own scripts; asks for confirmation first.", faint_st)
+            })
+            if !c.note.is_empty() { v.text("details-note", c.note, sub_st) }
+        }
+        if c.real_started {
+            v.row("real-head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }, |mut v| {
+                v.text("real-title", "turbo then ${APP_NAME} · task ${c.task}", section_st)
+                if c.stopped { v.text("stopped", "stopped", warn_st) }
+                v.space()
+                v.text("real-note", if c.note.is_empty() { c.real_note.clone() } else { c.note.clone() }, faint_st)
+            })
+            v.row("real-cols", ui.Box { h: .Fill, w: .Fill, gap: 16.0, align: .Start, style: inner_st }, |mut v| {
+                output_lines_panel(mut v, "real-turbo", "Turborepo", c.turbo_exit, c.turbo_ms, c.turbo_ms > 0u64 || c.real_finished, c.turbo_out, out_st, section_st, muted_mono, fail_c, ok_c, faint_st, rule_st)
+                v.rect("vsep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
+                output_lines_panel(mut v, "real-hemo", APP_NAME, c.hemo_exit, c.hemo_ms, c.hemo_ms > 0u64 || c.real_finished, c.hemo_out, out_st, section_st, muted_mono, fail_c, ok_c, faint_st, rule_st)
             })
         }
     })
+}
+
+fn draw_turbo_notice(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
+    let reduce = c.reduce_motion
+    let amber = warning()
+    let notice_st = v.style(ui.Style {
+        bg: .Some(ui.Color.over_srgb(raised(), amber, 0.08)),
+        border: .Some(ui.Color.over_srgb(raised(), amber, 0.42)),
+        border_w: 1.0, radius: 12.0, pad: ui.Insets.all(S24),
+        fade_enter: true, fade_exit: true,
+        enter_dy: if reduce { 0.0 } else { ANIM_NOTICE_RISE },
+        transition: .Curve(motion.Spring { duration: (if reduce { ANIM_STATE_MS_REDUCED } else { ANIM_NOTICE_MS }).to_f32() / 1000.0, bounce: 0.0 }),
+    })
+    let title_st = v.style(ui.Style { font: sans(14.0, ui.FACE_MEDIUM), color: .Some(amber) })
+    let cmd_box_st = v.style(ui.Style {
+        bg: .Some(ground()),
+        border: .Some(border_control()), border_w: 1.0, radius: 7.0,
+        pad: ui.Insets.xy(12.0, 8.0),
+    })
+    let cmd_st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MONO), color: .Some(t.text) })
+    let sub_st = v.style(ui.Style { font: sans(12.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    v.col("turbo-notice", ui.Box { w: .Fill, gap: S12, style: notice_st }, |mut v| {
+        v.text("turbo-hint", "Turborepo is needed for the comparison.", title_st)
+        v.row("turbo-fix", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
+            v.row("turbo-cmd", ui.Box { w: .Hug, style: cmd_box_st }, |mut v| {
+                v.text("turbo-cmd-text", turbo_install_command(), cmd_st)
+            })
+            blood_button(mut v, "copy-install", if c.copied == "install" { "Copied" } else { "Copy" }, BtnKind.Secondary, false, Msg.CopyInstall, reduce, false)
+            blood_button(mut v, "check-again", "Check again", BtnKind.Secondary, false, Msg.CheckTurbo, reduce, false)
+        })
+        if repo_turbo_offer(c) {
+            v.row("repo-turbo-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
+                v.text("repo-turbo-label", "No system Turbo?", sub_st)
+                blood_button(mut v, "use-repo-turbo", "Use this repository’s own turbo (runs code from the repository)", BtnKind.Link, false, Msg.UseRepoTurbo, reduce, false)
+            })
+        }
+    })
+}
+
+fn draw_error_card(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme, compact: bool) {
+    let reduce = c.reduce_motion
+    let title_st = v.style(ui.Style { font: sans(19.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let hint_st = v.style(ui.Style { font: sans(14.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let card_st = v.style(ui.Style {
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 12.0,
+        pad: ui.Insets.all(S24),
+        fade_enter: true, fade_exit: true,
+        enter_dy: if reduce { 0.0 } else { ANIM_NOTICE_RISE },
+        transition: .Curve(motion.Spring { duration: (if reduce { ANIM_STATE_MS_REDUCED } else { ANIM_NOTICE_MS }).to_f32() / 1000.0, bounce: 0.0 }),
+    })
+    let action = error_action(c)
+    let raw = error_raw(c)
+    let _ = compact
+    v.col("error-card", ui.Box { w: .Fill, max_w: 720.0, gap: S16, style: card_st }, |mut v| {
+        v.text("error-title", error_title(c), title_st)
+        v.text("error-hint", error_hint(c), hint_st)
+        if action == "clone" {
+            // Keep the URL editable so a typo can be fixed and retried right here.
+            let url_empty = c.path.is_empty()
+            let url_st = v.style(ui.Style {
+                bg: .Some(inset()), border: .Some(border_control()), border_w: 1.0,
+                radius: 8.0,
+                color: .Some(if url_empty { text_tertiary() } else { text_primary() }),
+            })
+            v.field("error-url", if url_empty { "https://github.com/org/repo" } else { "" }, c.path, ui.FieldSpec { w: .Fill, h: .Fixed(40.0), font: .Some(sans(14.0, ui.FACE_REGULAR)), style: url_st }, |move text| Msg.UrlText { text: move text })
+        }
+        v.row("error-actions", ui.Box { w: .Fill, gap: S8, align: .Center }, |mut v| {
+            if action == "clone" {
+                blood_button(mut v, "error-primary", "Try again", BtnKind.Primary, false, Msg.CloneGo, reduce, c.press_primary)
+                blood_button(mut v, "error-choose", "Choose another folder…", BtnKind.Secondary, false, Msg.ChooseFolder, reduce, false)
+            } else if action == "choose" {
+                blood_button(mut v, "error-primary", "Choose another folder…", BtnKind.Primary, false, Msg.ChooseFolder, reduce, c.press_primary)
+            } else {
+                blood_button(mut v, "error-primary", "Compare again", BtnKind.Primary, false, Msg.CompareDry, reduce, c.press_primary)
+            }
+            if !raw.is_empty() {
+                blood_button(mut v, "details-toggle", if c.details_open { "Hide details" } else { "Details ›" }, BtnKind.Link, false, Msg.ToggleDetails, reduce, false)
+            }
+            v.space()
+            if !c.note.is_empty() { v.text("note", c.note, hint_st) }
+        })
+        if c.details_open && !raw.is_empty() {
+            let mono_st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MONO), color: .Some(t.text) })
+            v.col("details", ui.Box {
+                w: .Fill, gap: 4.0, style: v.style(ui.Style {
+                    fade_enter: true, fade_exit: true,
+                    transition: .Curve(motion.Spring { duration: (if reduce { ANIM_STATE_MS_REDUCED } else { ANIM_DETAILS_MS }).to_f32() / 1000.0, bounce: 0.0 }),
+                    bg: .Some(ground()), border: .Some(border_subtle()), border_w: 1.0,
+                    radius: 8.0, pad: ui.Insets.all(12.0), clip_children: true,
+                }),
+            }, |mut v| {
+                v.text("raw-title", "Raw output", hint_st)
+                let lines = raw.lines()
+                let total = lines.len()
+                let start = if total > 8u64 { total - 8u64 } else { 0u64 }
+                v.scroll("raw-scroll", ui.Box { w: .Fill, h: .Fixed(110.0), gap: 1.0 }, |mut v| {
+                    if total == 0u64 { v.text("empty", "No output.", hint_st) }
+                    for k in start..total {
+                        v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", lines[k], mono_st) })
+                    }
+                })
+            })
+        }
+    })
+}
+
+fn draw_empty(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
+    let reduce = c.reduce_motion
+    let card_st = v.style(ui.Style {
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 14.0,
+        pad: ui.Insets.all(S24),
+    })
+    let title_st = v.style(ui.Style { font: sans(25.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let desc_st = v.style(ui.Style { font: ui.Font { line_height: 21.0, ..sans(14.0, ui.FACE_REGULAR) }, color: .Some(t.muted) })
+    let alt_st = v.style(ui.Style { font: sans(12.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let empty = c.path.is_empty()
+    // The field's built-in empty label is the placeholder: tertiary while empty, primary once typed.
+    let field_st = v.style(ui.Style {
+        bg: .Some(inset()), border: .Some(border_control()), border_w: 1.0,
+        radius: 8.0,
+        color: .Some(if empty { text_tertiary() } else { text_primary() }),
+    })
+    v.col("empty-card", ui.Box { w: .Fill, max_w: 560.0, gap: S24, style: card_st }, |mut v| {
+        v.col("empty-copy", ui.Box { w: .Fill, gap: S8 }, |mut v| {
+            v.text("empty-title", "How fast would ${APP_NAME} be on your repo?", title_st)
+            v.text("empty-desc", "Compares a dry run of Turborepo and ${APP_NAME} on your repository. Nothing is built or changed.", desc_st)
+        })
+        v.row("empty-action", ui.Box { w: .Fill }, |mut v| {
+            blood_button(mut v, "choose-folder", "Choose folder…", BtnKind.Primary, false, Msg.ChooseFolder, reduce, c.press_primary)
+        })
+        v.col("empty-alt", ui.Box { w: .Fill, gap: S8 }, |mut v| {
+            v.text("paste-hint", "or paste a folder (⌘V) or a Git URL", alt_st)
+            v.row("url-row", ui.Box { w: .Fill, gap: S8, align: .Center }, |mut v| {
+                v.field("url-field", if empty { "https://github.com/org/repo" } else { "" }, c.path, ui.FieldSpec { w: .Fill, h: .Fixed(40.0), font: .Some(sans(14.0, ui.FACE_REGULAR)), style: field_st }, |move text| Msg.UrlText { text: move text })
+                if looks_like_url(c.path) {
+                    blood_button(mut v, "clone-go", "Clone", BtnKind.Primary, false, Msg.CloneGo, reduce, c.press_primary)
+                }
+            })
+        })
+    })
+}
+
+fn draw_clone_running(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
+    let reduce = c.reduce_motion
+    let card_st = v.style(ui.Style {
+        bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 14.0,
+        pad: ui.Insets.all(S24),
+    })
+    let title_st = v.style(ui.Style { font: sans(19.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let sub_st = v.style(ui.Style { font: sans(13.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    v.col("clone-card", ui.Box { w: .Fill, max_w: 560.0, gap: 16.0, style: card_st }, |mut v| {
+        v.col("clone-copy", ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
+            v.text("clone-title", "Cloning the repository…", title_st)
+            v.text("clone-url", c.path, sub_st)
+        })
+        if !reduce {
+            v.canvas("clone-line", ui.Size { w: 120.0, h: 2.0 }, |mut c, _| { paint_progress_line(mut c) })
+        }
+        v.text("clone-desc", "Shallow clone into a temp folder. Nothing is built or changed.", sub_st)
+        v.row("clone-actions", ui.Box { w: .Fill, align: .Center, gap: S12 }, |mut v| {
+            blood_button(mut v, "compare-stop", "Stop", BtnKind.Secondary, false, Msg.StopCompare, reduce, c.press_primary)
+            v.space()
+            if !c.note.is_empty() { v.text("note", c.note, sub_st) }
+        })
+    })
+}
+
+fn draw_footer(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
+    let versions = footer_versions(c)
+    let note = dev_note(c)
+    let ver_st = v.style(ui.Style { font: sans(11.5, ui.FACE_REGULAR), color: .Some(t.subtle) })
+    let dev_st = v.style(ui.Style { font: sans(11.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+    if versions.is_empty() && note.is_empty() { return }
+    v.col("footer", ui.Box { w: .Fill, gap: 4.0, align: .Center }, |mut v| {
+        if !versions.is_empty() { v.text("versions", versions, ver_st) }
+        if !note.is_empty() { v.text("dev-note", note, dev_st) }
+    })
+}
+
+pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
+    let t = blood_theme()
+    let reduce = s.reduce_motion
+    let busy = !s.busy.is_empty()
+    let root_st = v.style(ui.Style { bg: .Some(t.bg) })
+    let brand_st = v.style(ui.Style {
+        font: ui.Font { letter_spacing: 0.2, ..sans(20.0, ui.FACE_SEMIBOLD) },
+        color: .Some(accent_bright()),
+    })
+    let meta_st = v.style(ui.Style { font: sans(13.0, ui.FACE_REGULAR), color: .Some(t.muted) })
+    let doc_st = v.style(ui.Style { font: sans(12.5, ui.FACE_REGULAR), color: .Some(t.muted) })
+
+    v.col("root", ui.Box { h: .Fill, w: .Fill, style: root_st, pad: ui.Insets.all(S24) }, |mut v| {
+        v.row("center", ui.Box { w: .Fill, h: .Fill, justify: .Center }, |mut v| {
+            v.col("column", ui.Box { w: .Fill, max_w: 720.0, h: .Fill, gap: S16 }, |mut v| {
+                v.row("header", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center }, |mut v| {
+                    v.text("brand", APP_NAME, brand_st)
+                    v.space()
+                    v.text("tagline", "Turborepo, measured honestly", doc_st)
+                })
+                v.col("body", ui.Box { w: .Fill, h: .Fill }, |mut v| {
+                    let st = anim_enter_style(mut v, reduce, ANIM_STATE_MS, ANIM_STATE_RISE)
+                    if s.busy == "clone" {
+                        v.col("stage-cloning", ui.Box { w: .Fill, h: .Fill, gap: S16, style: st }, |mut v| {
+                            draw_clone_running(s, mut v, t)
+                        })
+                    } else if !s.repo.is_empty() && busy && s.busy == "dry" {
+                        v.col("stage-running", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: st }, |mut v| {
+                            draw_repo_header(s, mut v, t)
+                            draw_task_picker(s, mut v, t, false)
+                            let run_st = v.style(ui.Style {
+                                bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 12.0,
+                                pad: ui.Insets.all(S24),
+                            })
+                            let rule_st = v.style(ui.Style { bg: .Some(border_subtle()) })
+                            v.col("running", ui.Box { w: .Fill, gap: S12, style: run_st }, |mut v| {
+                                draw_tool_row(mut v, "row-turbo", "Turborepo", s.turbo_done_ms > 0u64, s.turbo_done_ok, s.turbo_done_ms, t, reduce)
+                                v.rect("run-rule", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
+                                draw_tool_row(mut v, "row-hemo", APP_NAME, s.hemo_done_ms > 0u64, s.hemo_done_ok, s.hemo_done_ms, t, reduce)
+                            })
+                            v.row("run-actions", ui.Box { w: .Fill, align: .Center, gap: 12.0 }, |mut v| {
+                                blood_button(mut v, "compare-stop", "Stop", BtnKind.Secondary, false, Msg.StopCompare, reduce, s.press_primary)
+                                v.text("run-hint", "Dry run only — nothing is built or changed.", doc_st)
+                                v.space()
+                                if !s.note.is_empty() { v.text("note", s.note, meta_st) }
+                            })
+                        })
+                    } else if !s.repo.is_empty() && s.busy == "real" {
+                        v.col("stage-realrun", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: st }, |mut v| {
+                            draw_repo_header(s, mut v, t)
+                            if s.dry is .Some(d) {
+                                draw_details(s, d, mut v, t)
+                            }
+                        })
+                    } else if !s.repo.is_empty() && s.dry is .Some(d) {
+                        if !is_dry_error(s) {
+                            if s.details_open {
+                                v.col("stage-details", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: st }, |mut v| {
+                                    draw_repo_header(s, mut v, t)
+                                    draw_details(s, d, mut v, t)
+                                })
+                            } else {
+                                v.col("stage-result", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: st }, |mut v| {
+                                    draw_repo_header(s, mut v, t)
+                                    draw_task_picker(s, mut v, t, true)
+                                    draw_result(s, d, mut v, t)
+                                })
+                            }
+                        } else {
+                            v.col("stage-error", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: st }, |mut v| {
+                                draw_repo_header(s, mut v, t)
+                                v.col("error-wrap", ui.Box { w: .Fill, gap: S16 }, |mut v| {
+                                    draw_error_card(s, mut v, t, false)
+                                })
+                            })
+                        }
+                    } else if !s.repo.is_empty() {
+                        v.col("stage-repo", ui.Box { w: .Fill, h: .Fill, gap: S16, style: st }, |mut v| {
+                            draw_repo_header(s, mut v, t)
+                            draw_task_picker(s, mut v, t, true)
+                            if s.turbo_bin.is_empty() {
+                                draw_turbo_notice(s, mut v, t)
+                            } else {
+                                v.row("repo-actions", ui.Box { w: .Fill, align: .Center, gap: 12.0 }, |mut v| {
+                                    blood_button(mut v, "compare-go", "Compare", BtnKind.Primary, s.hemo_bin.is_empty(), Msg.CompareDry, reduce, s.press_primary)
+                                    v.text("compare-hint", "Dry run only — nothing is built or changed.", doc_st)
+                                    v.space()
+                                    if !s.note.is_empty() { v.text("note", s.note, meta_st) }
+                                })
+                            }
+                        })
+                    } else if !s.repo_error.is_empty() {
+                        v.col("stage-error", ui.Box { w: .Fill, h: .Fill, gap: S16, style: st }, |mut v| {
+                            draw_error_card(s, mut v, t, true)
+                        })
+                    } else {
+                        v.col("stage-empty", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center, style: st }, |mut v| {
+                            draw_empty(s, mut v, t)
+                        })
+                    }
+                })
+                draw_footer(s, mut v, t)
+            })
+        })
+    })
+
+    // Keyboard shortcuts: paste a folder copied in Finder, or clone a typed URL with Enter.
+    if s.repo.is_empty() && !busy && s.repo_error.is_empty() {
+        v.key(ui.KeyIn.Char { ch: 'v' }, ui.Mods { cmd: true }, Msg.PasteFolder)
+        if looks_like_url(s.path) {
+            v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.CloneGo)
+        }
+    }
 }

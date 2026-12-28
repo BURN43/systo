@@ -10,7 +10,7 @@ priv fn turbo_json() -> str {
 """
 }
 
-priv fn clot_json() -> str {
+priv fn hemo_json() -> str {
     """
 {"turboVersion":"2.11.17","packages":["web","ui","docs"],"tasks":[
  {"taskId":"ui#build","inputs":["ui/u.ts"],"dependencies":[]},
@@ -51,16 +51,16 @@ test "parse_dry reports bad JSON and missing tasks without trapping" {
 
 test "diff_dry treats reordered tasks with equal sets as identical" {
     let t = parse_dry(turbo_json())
-    let c = parse_dry(clot_json())
+    let c = parse_dry(hemo_json())
     let d = diff_dry(t, c)
     assert d.valid
     assert d.identical
     assert d.tasks_equal && d.deps_equal && d.inputs_equal
     assert d.matched == 3u64
-    assert d.turbo_tasks == 3u64 && d.clot_tasks == 3u64
-    assert d.only_turbo.is_empty() && d.only_clot.is_empty()
+    assert d.turbo_tasks == 3u64 && d.hemo_tasks == 3u64
+    assert d.only_turbo.is_empty() && d.only_hemo.is_empty()
     let text = format_diff(d)
-    assert text.contains("Tasks: turbo 3, clot 3 (3 matched)")
+    assert text.contains("Tasks: turbo 3, hemo 3 (3 matched)")
     assert text.contains("Dependencies: equal on all 3 matched tasks")
     assert text.contains("Inputs: equal on all 3 matched tasks")
     assert text.contains("Result: dry-run plans match.")
@@ -74,28 +74,28 @@ test "diff_dry reports task, dependency and input differences with counts" {
  {"taskId":"c#test","inputs":["c.ts"],"dependencies":["b#build"]}
 ]}
 """)
-    let clot = parse_dry("""
+    let hemo = parse_dry("""
 {"tasks":[
  {"taskId":"a#build","inputs":["a.ts"],"dependencies":[]},
  {"taskId":"b#build","inputs":["b.ts"],"dependencies":[]},
  {"taskId":"d#lint","inputs":["d.ts"],"dependencies":[]}
 ]}
 """)
-    let d = diff_dry(turbo, clot)
+    let d = diff_dry(turbo, hemo)
     assert d.valid
     assert !d.identical
     assert !d.tasks_equal && !d.deps_equal && !d.inputs_equal
     assert d.matched == 2u64
     assert d.only_turbo.len() == 1u64 && d.only_turbo[0] == "c#test"
-    assert d.only_clot.len() == 1u64 && d.only_clot[0] == "d#lint"
+    assert d.only_hemo.len() == 1u64 && d.only_hemo[0] == "d#lint"
     assert d.dep_diffs.len() == 1u64 && d.dep_diffs[0] == "a#build"
     assert d.input_diffs.len() == 1u64 && d.input_diffs[0] == "b#build"
     let text = format_diff(d)
-    assert text.contains("Tasks: turbo 3, clot 3 (2 matched)")
+    assert text.contains("Tasks: turbo 3, hemo 3 (2 matched)")
     assert text.contains("Dependencies: 1 differ · a#build")
     assert text.contains("Inputs: 1 differ · b#build")
     assert text.contains("Only in turbo: 1 · c#test")
-    assert text.contains("Only in clot: 1 · d#lint")
+    assert text.contains("Only in hemo: 1 · d#lint")
     assert !text.contains("dry-run plans match")
 }
 
@@ -105,8 +105,8 @@ test "format_diff caps the listed task ids at three" {
  {"taskId":"a#build"},{"taskId":"b#build"},{"taskId":"c#build"},{"taskId":"d#build"},{"taskId":"e#build"}
 ]}
 """)
-    let clot = parse_dry("{\"tasks\":[]}")
-    let d = diff_dry(turbo, clot)
+    let hemo = parse_dry("{\"tasks\":[]}")
+    let d = diff_dry(turbo, hemo)
     assert d.only_turbo.len() == 5u64
     let text = format_diff(d)
     assert text.contains("Only in turbo: 5 · a#build, b#build, c#build")
@@ -117,12 +117,12 @@ test "parse_dry reads turbo 2.x inputs as an object map of paths" {
     let turbo = parse_dry("""
 {"tasks":[{"taskId":"a#build","inputs":{"src/a.ts":"hash1","package.json":"hash2"},"dependencies":[]}]}
 """)
-    let clot = parse_dry("""
+    let hemo = parse_dry("""
 {"tasks":[{"taskId":"a#build","inputs":["package.json","src/a.ts"],"dependencies":[]}]}
 """)
     assert turbo.ok
     assert turbo.tasks[0].inputs.len() == 2u64
-    let d = diff_dry(turbo, clot)
+    let d = diff_dry(turbo, hemo)
     assert d.valid
     assert d.identical
     assert d.inputs_equal
@@ -174,42 +174,112 @@ test "duration_label formats ms, seconds and minutes" {
 
 test "speed headline and plan checks summarise the comparison" {
     assert speed_label(800u64, 2100u64) == "2.6× faster"
-    assert speed_label(2100u64, 2100u64) == "1.0× faster"
+    assert speed_label(2100u64, 2100u64) == "about the same"
     assert speed_label(2100u64, 800u64) == "2.6× slower"
     assert speed_label(0u64, 800u64) == ""
-    assert speed_headline(800u64, 2100u64) == "clot 800ms · Turborepo 2.1s · 2.6× faster"
-    assert speed_headline(0u64, 0u64) == "clot 0ms · Turborepo 0ms"
+    assert speed_headline(800u64, 2100u64) == "hemo 800ms · Turborepo 2.1s · 2.6× faster"
+    assert speed_headline(0u64, 0u64) == "hemo 0ms · Turborepo 0ms"
     let t = parse_dry(turbo_json())
-    let c = parse_dry(clot_json())
+    let c = parse_dry(hemo_json())
     let d = diff_dry(t, c)
-    assert checks_line(d) == "Same 3 tasks ✓ · dependencies ✓ · inputs ✓"
+    assert checks_line(d) == "Same 3 tasks · same dependencies · same inputs"
     let bad = diff_dry(t, parse_dry("{\"tasks\":[{\"taskId\":\"web#build\",\"inputs\":[\"web/a.ts\"],\"dependencies\":[]}]}"))
-    assert checks_line(bad) == "Tasks differ ✗ (Turborepo 3, clot 1) · dependencies ✗ (1 differ) · inputs ✗ (1 differ)"
+    assert checks_line(bad) == "Task list differs (Turborepo 3, hemo 1) · inputs differ on 1 task · dependencies differ on 1 task."
     let failed = diff_dry(t, parse_dry("not json"))
-    assert checks_line(failed) == "Comparison not available ✗"
+    assert checks_line(failed) == "Comparison not available"
+    assert result_summary(800u64, 2100u64, d) == "hemo 800ms · Turborepo 2.1s · 2.6× faster · Same 3 tasks · same dependencies · same inputs"
 }
 
-test "lookup order puts clot next to the app, then CLOT_BIN, then out/clot" {
-    let exe = if is_windows() { "clot.exe" } else { "clot" }
-    let c = clot_candidates("/app/Contents/MacOS", "/opt/clot", "/repo")
+test "speed verdict is honest within five percent" {
+    // Exactly 5% apart is still "about the same"; just past it is a real difference.
+    assert about_same(1000u64, 1050u64)
+    assert about_same(1050u64, 1000u64)
+    assert !about_same(1000u64, 1051u64)
+    assert !about_same(1000u64, 949u64)
+    assert speed_label(1000u64, 1050u64) == "about the same"
+    assert speed_label(1050u64, 1000u64) == "about the same"
+    assert speed_label(1000u64, 1051u64) == "1.1× faster"
+    assert speed_label(1051u64, 1000u64) == "1.1× slower"
+    assert speed_label(1020u64, 900u64) == "1.1× slower"
+    assert speed_label(810u64, 2140u64) == "2.6× faster"
+    assert !about_same(0u64, 500u64)
+}
+
+test "URL detection accepts git URL shapes only" {
+    assert looks_like_url("https://github.com/acme/mono")
+    assert looks_like_url("http://example.com/x.git")
+    assert looks_like_url("git@github.com:acme/mono.git")
+    assert looks_like_url("ssh://git@example.com/x")
+    assert looks_like_url("git://example.com/x")
+    assert looks_like_url("  https://github.com/acme/mono  ")
+    assert !looks_like_url("/Users/alex/code/mono")
+    assert !looks_like_url("C:\\work\\mono")
+    assert !looks_like_url("github.com/acme/mono")
+    assert !looks_like_url("")
+    assert !looks_like_url("ftp://example.com/x")
+}
+
+test "default task prefers build, then the first configured task" {
+    assert default_task(["lint", "build", "test"]) == "build"
+    assert default_task(["lint", "test"]) == "lint"
+    assert default_task(Vec.new<str>()) == "build"
+}
+
+test "short_path shortens under home and collapses long paths" {
+    assert short_path("/Users/alex/code/app", "/Users/alex") == "~/code/app"
+    assert short_path("/Users/alex", "/Users/alex/") == "~"
+    assert short_path("/opt/src/app", "/Users/alex") == "…/src/app"
+    assert short_path("/app", "") == "/app"
+    assert short_path("", "/Users/alex") == ""
+}
+
+test "mismatch line names what differs" {
+    let t = parse_dry(turbo_json())
+    let c = parse_dry(hemo_json())
+    assert mismatch_line(diff_dry(t, c)).is_empty()
+    let input_only = parse_dry("""
+{"tasks":[
+ {"taskId":"web#build","inputs":["web/a.ts"],"dependencies":["ui#build"]},
+ {"taskId":"ui#build","inputs":["ui/u.ts"],"dependencies":[]},
+ {"taskId":"web#lint","inputs":["web/a.ts"],"dependencies":[]}
+]}
+""")
+    assert mismatch_line(diff_dry(t, input_only)) == "Inputs differ on 1 task."
+    let failed = diff_dry(t, parse_dry("not json"))
+    assert mismatch_line(failed).is_empty()
+    assert checks_line(failed) == "Comparison not available"
+}
+
+test "argument parsing and clipboard candidates are platform-neutral" {
+    let args: Vec<str> = ["--demo", "empty", "--frames", "30"]
+    assert arg_value(args.clone(), "--demo") is .Some("empty")
+    assert arg_value(args.clone(), "--frames") is .Some("30")
+    assert arg_value(args.clone(), "--missing") is .None
+    assert arg_value(["--demo"], "--demo") is .None
+    assert clipboard_candidates().len() >= 1u64
+}
+
+test "lookup order puts hemo next to the app, then HEMO_BIN, then out/hemo" {
+    let exe = if is_windows() { "hemo.exe" } else { "hemo" }
+    let c = hemo_candidates("/app/Contents/MacOS", "/opt/hemo", "/repo")
     assert c.len() == 3u64
     assert c[0] == std.path.join("/app/Contents/MacOS", exe)
-    assert c[1] == "/opt/clot"
+    assert c[1] == "/opt/hemo"
     assert c[2] == std.path.join("/repo/out", exe)
-    let no_exe = clot_candidates("", "/opt/clot", "/repo")
+    let no_exe = hemo_candidates("", "/opt/hemo", "/repo")
     assert no_exe.len() == 2u64
-    assert no_exe[0] == "/opt/clot"
+    assert no_exe[0] == "/opt/hemo"
     assert no_exe[1] == std.path.join("/repo/out", exe)
-    let no_env = clot_candidates("", "", "/repo")
+    let no_env = hemo_candidates("", "", "/repo")
     assert no_env.len() == 1u64
     assert no_env[0] == std.path.join("/repo/out", exe)
 }
 
-test "find_clot prefers the binary next to the app executable" {
+test "find_hemo prefers the binary next to the app executable" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
-        let t = std.test.TempDir.with_prefix("clot-lookup")?
+        let t = std.test.TempDir.with_prefix("hemo-lookup")?
         let dir = t.path()
-        let exe = exe_name("clot")
+        let exe = exe_name("hemo")
         let wrote: Option<bool> = try {
             std.sys.write_text(std.path.join(dir, exe), "#!/bin/sh\nexit 0\n")?
             .Some(true)
@@ -217,8 +287,8 @@ test "find_clot prefers the binary next to the app executable" {
             std.sys.IoError { .. } => .None,
         }
         assert wrote is .Some(true)
-        // No repo and no out/clot near the fake app dir: the executable's own directory wins.
-        let pick = find_clot(dir, "/nonexistent-repo-root")
+        // No repo and no out/hemo near the fake app dir: the executable's own directory wins.
+        let pick = find_hemo(dir, "/nonexistent-repo-root")
         assert pick.path == std.path.join(dir, exe)
         assert pick.hint.is_empty()
         t.close()?
@@ -282,9 +352,9 @@ test "run for real needs explicit consent for the current repo and task" {
     state.compare.repo = "/tmp/demo"
     state.compare.task = "build"
     state.compare.turbo_bin = "/repo/parity/node_modules/.bin/turbo"
-    state.compare.clot_bin = "/repo/out/clot"
+    state.compare.hemo_bin = "/repo/out/hemo"
     assert !consent_valid(state.compare)
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
         // A fresh state (also after reopening the last path) has no consent: the launch refuses.
         assert !start_real(mut state)
         assert !state.compare.real_started
@@ -298,12 +368,12 @@ test "run for real needs explicit consent for the current repo and task" {
 }
 
 test "consent resets on repo or task change and clone never triggers a run" {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
         let state = initial_state()
         state.compare.repo = "/tmp/demo"
         state.compare.task = "build"
         state.compare.turbo_bin = "/tmp/turbo"
-        state.compare.clot_bin = "/tmp/clot"
+        state.compare.hemo_bin = "/tmp/hemo"
         assert request_real(mut state.compare)
         assert consent_valid(state.compare)
         // Changing the task resets consent; changing it back does not restore it.
@@ -319,7 +389,7 @@ test "consent resets on repo or task change and clone never triggers a run" {
         // Opening a different repo resets consent.
         assert request_real(mut state.compare)
         assert consent_valid(state.compare)
-        state.compare.path = "/tmp/clot-no-such-repo-for-tests"
+        state.compare.path = "/tmp/hemo-no-such-repo-for-tests"
         let _ = apply_compare(mut state, .OpenRepo)
         assert !consent_valid(state.compare)
         assert state.compare.consent_repo.is_empty()
@@ -329,7 +399,7 @@ test "consent resets on repo or task change and clone never triggers a run" {
         state.compare.turbo_bin = "/tmp/turbo"
         assert request_real(mut state.compare)
         assert consent_valid(state.compare)
-        let _ = apply_compare(mut state, .CloneDone { ok: true, exit_code: 0, ms: 10u64, output: "/tmp/clot-no-such-repo-for-tests", stopped: false })
+        let _ = apply_compare(mut state, .CloneDone { ok: true, exit_code: 0, ms: 10u64, output: "/tmp/hemo-no-such-repo-for-tests", stopped: false })
         assert !consent_valid(state.compare)
         assert state.compare.consent_repo.is_empty()
         assert !state.compare.real_started
@@ -345,88 +415,630 @@ test "consent resets on repo or task change and clone never triggers a run" {
     }
 }
 
-test "single-screen app draws title, one input, Compare, task and calm result" {
+
+test "empty state is a calm card with folder picker, URL row and no errors" {
     let state = initial_state()
-    state.compare.repo = "/tmp/demo"
-    state.compare.repo_name = "demo"
-    state.compare.repo_info = "turbo.json · 3 packages · 2 tasks configured"
-    state.compare.task = "build"
-    state.compare.turbo_bin = "/repo/parity/node_modules/.bin/turbo"
-    state.compare.clot_bin = "/repo/out/clot"
-    let t = parse_dry(turbo_json())
-    let c = parse_dry(clot_json())
-    let d = diff_dry(t, c)
-    state.compare.dry = .Some(DryView {
-        turbo_ok: true, clot_ok: true, turbo_ms: 2100u64, clot_ms: 800u64,
-        turbo_exit: 0, clot_exit: 0, turbo_err: "", clot_err: "",
-        turbo_raw: "{\"tasks\":[]}", clot_raw: "{\"tasks\":[]}", diff: d,
-    })
+    state.compare = demo_compare("empty")
     let root = ui.key("root")
-    let scene = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
+    let body = root.child("center").child("column").child("body").child("stage-empty")
+    let card = body.child("empty-card")
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
-    assert scene.rect_of(root) is .Some(_)
-    assert scene.rect_of(root.child("brand")) is .Some(_)
-    assert scene.rect_of(root.child("subtitle")) is .Some(_)
-    assert scene.rect_of(root.child("input-row").child("repo-path")) is .Some(_)
-    assert scene.rect_of(root.child("input-row").child("compare-go")) is .Some(_)
-    assert scene.rect_of(root.child("input-row").child("compare-stop")) is .Some(_)
-    assert scene.rect_of(root.child("task-row").child("task")) is .Some(_)
-    assert scene.rect_of(root.child("result").child("headline")) is .Some(_)
-    assert scene.rect_of(root.child("result").child("checks")) is .Some(_)
-    assert scene.rect_of(root.child("details-row").child("details-toggle")) is .Some(_)
-    // No Checks screen, no navigation switch, no chips.
-    assert scene.rect_of(root.child("topbar")) is .None
-    assert scene.rect_of(root.child("nav-checks")) is .None
-    assert scene.rect_of(root.child("task-row").child("task-chip-0")) is .None
-    // Details starts collapsed: raw output and the real-run entry are hidden.
-    assert scene.rect_of(root.child("details")) is .None
-    assert scene.rect_of(root.child("consent-warning")) is .None
+    assert scene.rect_of(card.child("empty-copy").child("empty-title")) is .Some(_)
+    assert scene.rect_of(card.child("empty-copy").child("empty-desc")) is .Some(_)
+    assert scene.rect_of(card.child("empty-action").child("choose-folder")) is .Some(_)
+    assert scene.rect_of(card.child("empty-alt").child("url-row").child("url-field")) is .Some(_)
+    // Clone is hidden until the text looks like a URL; there is no permanent Stop bar.
+    assert scene.rect_of(card.child("empty-alt").child("url-row").child("clone-go")) is .None
+    assert scene.rect_of(root.child("compare-stop")) is .None
+    assert scene.rect_of(body.child("error-card")) is .None
+    assert scene.rect_of(root.child("center").child("column").child("footer").child("versions")) is .Some(_)
 
-    // Opening Details reveals the diff text, raw output and the collapsed real-run entry.
-    state.compare.details_open = true
-    let scene2 = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
+    let with_url = initial_state()
+    with_url.compare = demo_compare("empty")
+    with_url.compare.path = "https://github.com/acme/monorepo"
+    let scene2 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene2.step_with(with_url, mut shell, ui.OutlineText {}, draw)
+    assert scene2.rect_of(card.child("empty-alt").child("url-row").child("clone-go")) is .Some(_)
+}
+
+test "repo state shows header, task picker and one Compare button" {
+    let state = initial_state()
+    state.compare = demo_compare("repo")
+    let root = ui.key("root")
+    let body = root.child("center").child("column").child("body").child("stage-repo")
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let header = body.child("repo-header")
+    assert scene.rect_of(header.child("repo-id").child("repo-name")) is .Some(_)
+    assert scene.rect_of(header.child("repo-id").child("repo-meta").child("repo-path")) is .Some(_)
+    assert scene.rect_of(header.child("repo-id").child("repo-meta").child("repo-packages")) is .Some(_)
+    assert scene.rect_of(header.child("repo-reveal")) is .Some(_)
+    assert scene.rect_of(header.child("repo-change")) is .Some(_)
+    let picker = body.child("task-picker")
+    assert scene.rect_of(picker.child("task-label")) is .Some(_)
+    assert scene.rect_of(picker.child("task-row-0").child("task-chip-0")) is .Some(_)
+    assert scene.rect_of(picker.child("task-row-0").child("task-chip-4")) is .Some(_)
+    assert scene.rect_of(picker.child("task-row-1")) is .None
+    assert scene.rect_of(body.child("repo-actions").child("compare-go")) is .Some(_)
+    assert scene.rect_of(body.child("turbo-notice")) is .None
+    assert scene.rect_of(body.child("result")) is .None
+    assert scene.rect_of(body.child("running")) is .None
+}
+
+test "turbo missing is an amber inline notice with command, Copy and Check again" {
+    let state = initial_state()
+    state.compare = demo_compare("turbo-missing")
+    let root = ui.key("root")
+    let body = root.child("center").child("column").child("body").child("stage-repo")
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let notice = body.child("turbo-notice")
+    assert scene.rect_of(notice.child("turbo-hint")) is .Some(_)
+    assert scene.rect_of(notice.child("turbo-fix").child("turbo-cmd").child("turbo-cmd-text")) is .Some(_)
+    assert scene.rect_of(notice.child("turbo-fix").child("copy-install")) is .Some(_)
+    assert scene.rect_of(notice.child("turbo-fix").child("check-again")) is .Some(_)
+    // Compare is replaced by the notice, and there is no red error state.
+    assert scene.rect_of(body.child("repo-actions")) is .None
+    assert scene.rect_of(body.child("error-card")) is .None
+    // Footer only names what is known: APP_NAME's version without a Turbo version.
+    assert scene.rect_of(root.child("center").child("column").child("footer").child("versions")) is .Some(_)
+    assert footer_versions(state.compare) == "hemo 0.1.0"
+    assert state.compare.turbo_hint == turbo_missing()
+}
+
+test "dev build without the engine shows a neutral footer note, never a red error" {
+    let state = initial_state()
+    state.compare = demo_compare("repo")
+    state.compare.hemo_bin = ""
+    state.compare.hemo_hint = "hemo binary not found"
+    let root = ui.key("root")
+    let body = root.child("center").child("column").child("body").child("stage-repo")
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let footer = root.child("center").child("column").child("footer")
+    assert scene.rect_of(footer.child("dev-note")) is .Some(_)
+    assert scene.rect_of(body.child("error-card")) is .None
+    assert dev_note(state.compare).contains("HEMO_BIN")
+    assert footer_versions(state.compare) == "Turborepo 2.11.17"
+}
+
+test "running state swaps Compare for Stop in place and shows two calm rows" {
+    let state = initial_state()
+    state.compare = demo_compare("running")
+    let root = ui.key("root")
+    let body = root.child("center").child("column").child("body").child("stage-running")
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let running = body.child("running")
+    assert scene.rect_of(running.child("row-turbo")) is .Some(_)
+    assert scene.rect_of(running.child("row-hemo")) is .Some(_)
+    assert scene.rect_of(body.child("run-actions").child("compare-stop")) is .Some(_)
+    assert scene.rect_of(body.child("repo-actions")) is .None
+    assert scene.rect_of(body.child("result")) is .None
+    // A resolved first row shows its own time while the second is still planning.
+    let partial = initial_state()
+    partial.compare = demo_compare("running")
+    partial.compare.turbo_done_ms = 2140u64
+    partial.compare.turbo_done_ok = true
+    let scene2 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene2.step_with(partial, mut shell, ui.OutlineText {}, draw)
+    assert scene2.rect_of(running.child("row-turbo").child("top").child("resolved-right").child("time-box").child("time")) is .Some(_)
+    assert scene2.rect_of(running.child("row-turbo").child("track")) is .None
+    assert scene2.rect_of(running.child("row-hemo").child("top").child("resolved")) is .None
+    assert scene2.rect_of(running.child("row-hemo").child("track")) is .Some(_)
+}
+
+test "faster result shows the hero number, scaled bars, checks and actions" {
+    let state = initial_state()
+    state.compare = demo_compare("result-faster")
+    let root = ui.key("root")
+    let body = root.child("center").child("column").child("body").child("stage-result")
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let result = body.child("result")
+    assert scene.rect_of(result.child("hero").child("headline")) is .Some(_)
+    assert scene.rect_of(result.child("bars").child("bar-turbo")) is .Some(_)
+    assert scene.rect_of(result.child("bars").child("bar-hemo")) is .Some(_)
+    assert scene.rect_of(result.child("checks-row").child("check-0").child("checks-0")) is .Some(_)
+    assert scene.rect_of(result.child("checks-row").child("check-0").child("check-mark-0")) is .Some(_)
+    assert scene.rect_of(result.child("checks-row").child("check-2").child("check-mark-2")) is .Some(_)
+    assert scene.rect_of(result.child("checks-row").child("see-differences")) is .None
+    let actions = result.child("result-actions")
+    assert scene.rect_of(actions.child("compare-again")) is .Some(_)
+    assert scene.rect_of(actions.child("copy-result")) is .Some(_)
+    assert scene.rect_of(actions.child("details-toggle")) is .Some(_)
+    // Details is collapsed; the real-run entry and raw outputs are not on screen.
+    assert scene.rect_of(body.child("details")) is .None
+    assert scene.rect_of(body.child("repo-header")) is .Some(_)
+    assert scene.rect_of(body.child("task-picker")) is .Some(_)
+    assert speed_label(810u64, 2140u64) == "2.6× faster"
+    assert footer_versions(state.compare) == "Turborepo 2.11.17 · hemo 0.1.0"
+}
+
+test "slower and about-the-same results are worded honestly" {
+    let slower_state = initial_state()
+    slower_state.compare = demo_compare("result-slower")
+    match slower_state.compare.dry {
+        .Some(d) => {
+            assert speed_label(d.hemo_ms, d.turbo_ms) == "1.2× slower"
+            assert !hero_loud(d.diff.identical, d.hemo_ms, d.turbo_ms)
+        },
+        .None => assert false,
+    }
+    let root = ui.key("root")
+    let body = root.child("center").child("column").child("body").child("stage-result")
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(slower_state, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(body.child("result").child("hero").child("headline")) is .Some(_)
+    assert scene.rect_of(body.child("result").child("checks-row").child("check-0").child("check-mark-0")) is .Some(_)
+}
+
+test "mismatch result names the difference and opens Details from See differences" {
+    let state = initial_state()
+    state.compare = demo_compare("mismatch")
+    let root = ui.key("root")
+    let body = root.child("center").child("column").child("body").child("stage-result")
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let result = body.child("result")
+    assert scene.rect_of(result.child("checks-row").child("checks")) is .Some(_)
+    assert scene.rect_of(result.child("checks-row").child("see-differences")) is .Some(_)
+    assert scene.rect_of(result.child("checks-row").child("check-mark")) is .None
+    match state.compare.dry {
+        .Some(d) => assert mismatch_line(d.diff) == "Inputs differ on 1 task · dependencies differ on 1 task.",
+        .None => assert false,
+    }
+
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let _ = apply_compare(mut state, .SeeDifferences)
+    }
+    assert state.compare.details_open
+    let scene2 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
     let _ = scene2.step_with(state, mut shell, ui.OutlineText {}, draw)
-    assert scene2.rect_of(root.child("details")) is .Some(_)
-    assert scene2.rect_of(root.child("details").child("real-row").child("compare-real")) is .Some(_)
-    assert scene2.rect_of(root.child("details").child("raw-cols").child("raw-turbo")) is .Some(_)
-    assert scene2.rect_of(root.child("details").child("raw-cols").child("raw-clot")) is .Some(_)
-    // The consent panel only appears after pressing Run for real.
-    assert scene2.rect_of(root.child("details").child("consent-warning")) is .None
+    let details_body = root.child("center").child("column").child("body").child("stage-details")
+    assert scene2.rect_of(details_body.child("details")) is .Some(_)
+    assert scene2.rect_of(details_body.child("result")) is .None
+}
+
+test "details disclose differences, raw outputs and the confirmed real-run flow" {
+    let state = initial_state()
+    state.compare = demo_compare("result-faster")
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let _ = apply_compare(mut state, .ToggleDetails)
+    }
+    let root = ui.key("root")
+    let body = root.child("center").child("column").child("body").child("stage-details")
+    let details = body.child("details")
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(details.child("details-head").child("details-title")) is .Some(_)
+    assert scene.rect_of(details.child("details-diff")) is .Some(_)
+    assert scene.rect_of(details.child("raw-cols").child("raw-turbo")) is .Some(_)
+    assert scene.rect_of(details.child("raw-cols").child("raw-hemo")) is .Some(_)
+    assert scene.rect_of(details.child("real-row").child("compare-real")) is .Some(_)
+    // Consent panel is hidden until Run for real is pressed.
+    assert scene.rect_of(details.child("consent")) is .None
+
     assert request_real(mut state.compare)
-    let scene3 = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
-    let _ = scene3.step_with(state, mut shell, ui.OutlineText {}, draw)
-    assert scene3.rect_of(root.child("details").child("consent-warning")) is .Some(_)
-    assert scene3.rect_of(root.child("details").child("consent-repo")) is .Some(_)
-    assert scene3.rect_of(root.child("details").child("consent-cmd-1")) is .Some(_)
-    assert scene3.rect_of(root.child("details").child("consent-cmd-2")) is .Some(_)
-    assert scene3.rect_of(root.child("details").child("consent-actions").child("consent-run")) is .Some(_)
-    assert scene3.rect_of(root.child("details").child("consent-actions").child("consent-cancel")) is .Some(_)
+    let scene2 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene2.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let consent = details.child("consent")
+    assert scene2.rect_of(consent.child("consent-warning")) is .Some(_)
+    assert scene2.rect_of(consent.child("consent-repo")) is .Some(_)
+    assert scene2.rect_of(consent.child("consent-cmd-1")) is .Some(_)
+    assert scene2.rect_of(consent.child("consent-cmd-2")) is .Some(_)
+    assert scene2.rect_of(consent.child("consent-actions").child("consent-run")) is .Some(_)
+    assert scene2.rect_of(consent.child("consent-actions").child("consent-cancel")) is .Some(_)
 
     // Real-run output stays under Details.
-    state.compare.details_open = true
-    reset_consent(mut state.compare)
-    state.compare.dry = .None
     state.compare.real_started = true
+    state.compare.busy = "real"
     state.compare.turbo_out = "turbo output\n"
-    state.compare.clot_out = "clot output\n"
+    state.compare.hemo_out = "hemo output\n"
     state.compare.turbo_exit = 0
-    state.compare.clot_exit = 1
+    state.compare.hemo_exit = 1
     state.compare.turbo_ms = 800u64
-    state.compare.clot_ms = 400u64
-    let scene4 = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
-    let _ = scene4.step_with(state, mut shell, ui.OutlineText {}, draw)
-    assert scene4.rect_of(root.child("details").child("real-head")) is .Some(_)
-    assert scene4.rect_of(root.child("details").child("real-cols").child("real-turbo")) is .Some(_)
-    assert scene4.rect_of(root.child("details").child("real-cols").child("real-clot")) is .Some(_)
+    state.compare.hemo_ms = 400u64
+    let scene3 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene3.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let real_details = root.child("center").child("column").child("body").child("stage-realrun").child("details")
+    assert scene3.rect_of(real_details.child("real-head")) is .Some(_)
+    assert scene3.rect_of(real_details.child("real-cols").child("real-turbo")) is .Some(_)
+    assert scene3.rect_of(real_details.child("real-cols").child("real-hemo")) is .Some(_)
+    assert scene3.rect_of(real_details.child("raw-cols")) is .None
+}
 
-    // Missing turbo shows the install hint and the explicit repo-local offer.
-    let missing = initial_state()
-    missing.compare.repo = "/tmp/demo"
-    missing.compare.turbo_repo_bin = "/tmp/demo/node_modules/.bin/turbo"
-    missing.compare.turbo_hint = turbo_missing()
-    let scene5 = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
-    let _ = scene5.step_with(missing, mut shell, ui.OutlineText {}, draw)
-    assert scene5.rect_of(root.child("turbo-hint")) is .Some(_)
-    assert scene5.rect_of(root.child("use-repo-turbo")) is .Some(_)
+test "error state shows one human sentence, a next action and raw output only under Details" {
+    let state = initial_state()
+    state.compare = demo_compare("error")
+    let root = ui.key("root")
+    let body = root.child("center").child("column").child("body").child("stage-error")
+    let card = body.child("error-card")
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(card.child("error-title")) is .Some(_)
+    assert scene.rect_of(card.child("error-hint")) is .Some(_)
+    assert scene.rect_of(card.child("error-actions").child("error-primary")) is .Some(_)
+    assert scene.rect_of(card.child("error-actions").child("error-choose")) is .Some(_)
+    assert scene.rect_of(card.child("error-url")) is .Some(_)
+    assert scene.rect_of(card.child("details")) is .None
+    assert error_title(state.compare) == "The repository could not be cloned."
+    assert error_action(state.compare) == "clone"
+    assert error_raw(state.compare).contains("fatal: repository")
+
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let _ = apply_compare(mut state, .ToggleDetails)
+    }
+    let scene2 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene2.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene2.rect_of(card.child("details").child("raw-scroll")) is .Some(_)
+}
+
+test "a folder that is not a Turborepo workspace gets a calm error with Choose another folder" {
+    let state = initial_state()
+    state.compare.path = "/tmp/some-notes-folder"
+    state.compare.repo_error = "That folder isn’t a Turborepo workspace — no turbo.json was found."
+    let root = ui.key("root")
+    let body = root.child("center").child("column").child("body").child("stage-error")
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(body.child("error-card").child("error-actions").child("error-primary")) is .Some(_)
+    assert error_action(state.compare) == "choose"
+    // No raw output means no Details toggle.
+    assert scene.rect_of(body.child("error-card").child("error-actions").child("details-toggle")) is .None
+}
+
+test "dry-run failure reads as a human error with Compare again and raw output under Details" {
+    let t = parse_dry(turbo_json())
+    let failed = DryView {
+        turbo_ok: true, hemo_ok: false, turbo_ms: 1200u64, hemo_ms: 300u64,
+        turbo_exit: 0, hemo_exit: 1, turbo_err: "", hemo_err: "Unknown task",
+        turbo_raw: "{\"tasks\":[]}", hemo_raw: "Unknown task", diff: diff_dry(t, parse_dry("")),
+    }
+    let c = demo_compare("repo")
+    c.dry = .Some(failed)
+    assert is_dry_error(c)
+    assert error_title(c) == "hemo couldn’t plan task build."
+    assert error_action(c) == "compare"
+    assert error_hint(c).contains("Details")
+    assert error_raw(c).contains("hemo (exit 1):")
+    let root = ui.key("root")
+    let body = root.child("center").child("column").child("body").child("stage-error")
+    let state = initial_state()
+    state.compare = c
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(body.child("error-wrap").child("error-card")) is .Some(_)
+    assert scene.rect_of(body.child("result")) is .None
+}
+
+test "demo seeds all required states with realistic data and no process setup" {
+    let names: [str; 8] = ["empty", "repo", "turbo-missing", "running", "result-faster", "result-slower", "mismatch", "error"]
+    for name in names {
+        let c = demo_compare(name)
+        if name == "running" { assert c.busy == "dry" }
+        if name == "result-faster" {
+            match c.dry {
+                .Some(d) => {
+                    assert speed_label(d.hemo_ms, d.turbo_ms) == "2.6× faster"
+                    assert d.diff.identical
+                },
+                .None => assert false,
+            }
+        }
+        if name == "result-slower" {
+            match c.dry {
+                .Some(d) => assert speed_label(d.hemo_ms, d.turbo_ms) == "1.2× slower",
+                .None => assert false,
+            }
+        }
+        if name == "mismatch" {
+            match c.dry {
+                .Some(d) => assert !d.diff.identical && d.diff.valid,
+                .None => assert false,
+            }
+        }
+        if name == "turbo-missing" { assert c.turbo_bin.is_empty() }
+        if name == "error" { assert !c.repo_error.is_empty() }
+    }
+    assert demo_compare("result-faster").repo_packages == 14u64
+    assert demo_compare("empty").dry is .None
+    match demo_extra("result-details") {
+        .Some(c) => assert c.details_open,
+        .None => assert false,
+    }
+    match demo_extra("consent") {
+        .Some(c) => assert c.consent_repo == DEMO_REPO_PATH,
+        .None => assert false,
+    }
+}
+
+test "task picker changes reset results and consent, and are ignored while busy" {
+    let state = initial_state()
+    state.compare = demo_compare("result-faster")
+    assert request_real(mut state.compare)
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let _ = apply_compare(mut state, .TaskPick { task: "lint" })
+        let busy_state = initial_state()
+        busy_state.compare = demo_compare("running")
+        let _ = apply_compare(mut busy_state, .TaskPick { task: "lint" })
+        assert busy_state.compare.task == "build"
+    }
+    assert state.compare.task == "lint"
+    assert state.compare.dry is .None
+    assert state.compare.details_open == false
+    assert !consent_valid(state.compare)
+}
+
+test "opening a repo reads tasks and packages, remembers it under TMPDIR, and stale paths are ignored" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("hemo-ui-flow")?
+        let base = t.path()
+        let repo = std.path.join(base, "acme-mono")
+        let patch = try { std.sys.EnvPatch.new().set("TMPDIR", base.clone())? } catch { std.Malformed { .. } => std.sys.EnvPatch.new() }
+        provide { std.sys.Env.Overlay(move patch) } {
+            let made: Option<bool> = try {
+                std.sys.Fs.create_dir(repo.clone())?
+                std.sys.Fs.create_dir(std.path.join(repo.clone(), "apps"))?
+                std.sys.Fs.create_dir(std.path.join(repo.clone(), "apps/web"))?
+                std.sys.Fs.create_dir(std.path.join(repo.clone(), "packages"))?
+                std.sys.Fs.create_dir(std.path.join(repo.clone(), "packages/ui"))?
+                let turbo: [u8] = "{\"tasks\":{\"build\":{},\"lint\":{},\"test\":{}}}"
+                let pkg: [u8] = "{\"name\":\"acme-mono\",\"workspaces\":[\"apps/*\",\"packages/*\"]}"
+                std.sys.Fs.write_atomic(std.path.join(repo.clone(), "turbo.json"), turbo)?
+                std.sys.Fs.write_atomic(std.path.join(repo.clone(), "package.json"), pkg)?
+                let web: [u8] = "{\"name\":\"web\"}"
+                let ui: [u8] = "{\"name\":\"ui\"}"
+                std.sys.Fs.write_atomic(std.path.join(std.path.join(repo.clone(), "apps/web"), "package.json"), web)?
+                std.sys.Fs.write_atomic(std.path.join(std.path.join(repo.clone(), "packages/ui"), "package.json"), ui)?
+                .Some(true)
+            } catch {
+                std.sys.IoError { .. } => .None,
+            }
+            assert made is .Some(true)
+
+            let state = initial_state()
+            let _ = apply_compare(mut state, .FolderChosen { path: repo.clone() })
+            assert state.compare.repo == repo
+            assert state.compare.repo_name == "acme-mono"
+            assert state.compare.repo_packages == 3u64
+            assert state.compare.tasks.len() == 3u64 && state.compare.tasks[0] == "build" && state.compare.tasks[2] == "test"
+            assert state.compare.task == "build"
+            // The remembered path lives under the test TMPDIR, never the real user temp file.
+            let file = last_path_file()
+            assert file.starts_with(base.clone())
+            assert read_opt_text(file.clone()) is .Some(prev) && prev == repo
+
+            // A remembered path that no longer exists is ignored instead of opened.
+            let stale: [u8] = "/nonexistent/hemo-ui-stale-repo"
+            let wrote_stale: Option<bool> = try {
+                std.sys.Fs.write_atomic(file, stale)?
+                .Some(true)
+            } catch { std.sys.IoError { .. } => .None }
+            assert wrote_stale is .Some(true)
+            let fresh = initial_state()
+            restore_last_path(mut fresh)
+            assert fresh.compare.repo.is_empty()
+            assert fresh.compare.path.is_empty()
+        }
+        t.close()?
+    }
+}
+
+test "non-Turborepo folder is rejected with a human sentence and opens no repo" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("hemo-ui-plain")?
+        let base = t.path()
+        let plain = std.path.join(base, "notes")
+        let info = inspect_repo(plain.clone())
+        assert !info.ok
+        assert info.error.contains("turbo.json")
+        assert info.tasks.is_empty()
+        t.close()?
+    }
+}
+
+test "blood-theme palette meets Blood's contrast limits" {
+    assert ui.tokens.contrast_ratio(HEX_TEXT_PRIMARY, HEX_RAISED) >= 7.0
+    assert ui.tokens.contrast_ratio(HEX_TEXT_PRIMARY, HEX_GROUND) >= 7.0
+    assert ui.tokens.contrast_ratio(HEX_TEXT_SECONDARY, HEX_RAISED) >= 4.3
+    assert ui.tokens.contrast_ratio(HEX_TEXT_SECONDARY, HEX_INSET) >= 4.3
+    assert ui.tokens.contrast_ratio(HEX_TEXT_TERTIARY, HEX_RAISED) >= 4.3
+    assert ui.tokens.contrast_ratio(HEX_ACCENT_ON, HEX_ACCENT_BASE) >= 3.5
+    assert ui.tokens.contrast_ratio(HEX_ACCENT_ON, HEX_ACCENT_HOVER) >= 3.5
+    // Pressed primary lifts accent.active slightly so black text keeps 3.5.
+    let pressed_red: u32 = 0xc52e42u32
+    assert ui.tokens.contrast_ratio(HEX_ACCENT_ON, pressed_red) >= 3.5
+    assert ui.tokens.contrast_ratio(HEX_ACCENT_BRIGHT, HEX_RAISED) >= 4.3
+    assert ui.tokens.contrast_ratio(HEX_WARNING, HEX_RAISED) >= 4.3
+    assert ui.tokens.contrast_ratio(HEX_SUCCESS, HEX_RAISED) >= 4.3
+}
+
+test "animation timing values match the brief" {
+    assert ANIM_STATE_MS == 220u64 && ANIM_STATE_MS_REDUCED == 120u64 && ANIM_STATE_RISE == 8.0
+    assert ANIM_PRESS_MS == 120u64 && ANIM_PRESS_SCALE == 0.97 && ANIM_HOVER_MS == 150u64 && ANIM_SWAP_MS == 150u64
+    assert ANIM_ROW_MS == 180u64 && ANIM_LINE_PERIOD_NS == 1_400_000_000u64
+    assert ANIM_COUNT_MS == 600u64 && ANIM_BAR_MS == 400u64 && ANIM_BAR_STAGGER_MS == 60u64
+    assert ANIM_CHECK_STAGGER_MS == 40u64 && ANIM_BAR_START == 0.02
+    assert ANIM_DETAILS_MS == 200u64 && ANIM_NOTICE_MS == 180u64 && ANIM_NOTICE_RISE == 4.0 && ANIM_COPIED_MS == 1500u64
+    assert anim_first_step(false) == 0u8 && anim_first_step(true) == 5u8
+    assert anim_step_delay_ms(0u8) == 0u64
+    assert anim_step_delay_ms(1u8) == 60u64
+    assert anim_step_delay_ms(2u8) == 400u64
+    assert anim_step_delay_ms(3u8) == 40u64
+    assert anim_step_delay_ms(4u8) == 40u64
+    assert anim_step_delay_ms(5u8) == 0u64
+    assert anim_next_step(1u8) == 2u8 && anim_next_step(5u8) == 5u8
+    assert anim_result_total_ms(false) == 16u64 + 60u64 + 400u64 + 40u64 + 40u64
+    assert anim_result_total_ms(true) == 120u64
+}
+
+test "result animation state machine retargets and skips under reduced motion" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let state = initial_state()
+        state.compare = demo_compare("repo")
+        let done = Msg.DryDone {
+            turbo: ToolRun { ok: true, exit_code: 0, ms: 2140u64, out: turbo_json(), err: "" },
+            hemo: ToolRun { ok: true, exit_code: 0, ms: 810u64, out: hemo_json(), err: "" },
+        }
+        let _ = apply_compare(mut state, move done)
+        assert state.compare.anim_step == 0u8
+        let _ = apply_compare(mut state, .AnimStep { n: 1u8 })
+        assert state.compare.anim_step == 1u8
+        let _ = apply_compare(mut state, .AnimStep { n: 3u8 })
+        assert state.compare.anim_step == 3u8
+        // A late, lower step never restarts or moves the animation backwards.
+        let _ = apply_compare(mut state, .AnimStep { n: 2u8 })
+        assert state.compare.anim_step == 3u8
+        let _ = apply_compare(mut state, .AnimStep { n: 5u8 })
+        assert state.compare.anim_step == 5u8
+
+        // Reduced motion: the result lands settled; no count-up steps are scheduled.
+        let calm = initial_state()
+        calm.compare = demo_compare("repo")
+        calm.compare.reduce_motion = true
+        let done2 = Msg.DryDone {
+            turbo: ToolRun { ok: true, exit_code: 0, ms: 2140u64, out: turbo_json(), err: "" },
+            hemo: ToolRun { ok: true, exit_code: 0, ms: 810u64, out: hemo_json(), err: "" },
+        }
+        let _ = apply_compare(mut calm, move done2)
+        assert calm.compare.anim_step == 5u8
+        assert hero_label(hero_target_mult(calm.compare.anim_step, 2.64, true), true, false) == "2.6× faster"
+
+        // Press feedback clears on PressEnd; changing task resets any running animation.
+        calm.compare.press_primary = true
+        let _ = apply_compare(mut calm, .PressEnd)
+        assert !calm.compare.press_primary
+        let _ = apply_compare(mut state, .TaskPick { task: "lint" })
+        assert state.compare.anim_step == 5u8 && state.compare.dry is .None
+    }
+}
+
+test "count-up, bar growth and stagger helpers are pure" {
+    assert ease_out_cubic(0.0) == 0.0 && ease_out_cubic(1.0) == 1.0
+    assert ease_out_cubic(0.5) > 0.5 && ease_out_cubic(0.2) < ease_out_cubic(0.4)
+    // Hero starts at 1.0×, reaches the final multiplier, and holds it under reduced motion.
+    assert hero_target_mult(0u8, 2.64, false) == 1.0
+    assert hero_target_mult(1u8, 2.64, false) == 2.64
+    assert hero_target_mult(0u8, 2.64, true) == 2.64
+    assert hero_label(1.0, true, false) == "1.0× faster"
+    assert hero_label(2.64, true, false) == "2.6× faster"
+    assert hero_label(2.64, false, false) == "2.6× slower"
+    assert hero_label(1.0, true, true) == "about the same"
+    assert hero_label(speed_mult(810u64, 2140u64), true, false) == speed_label(810u64, 2140u64)
+    assert hero_label(speed_mult(1020u64, 900u64), false, false) == speed_label(1020u64, 900u64)
+    // Bars start at 0.02 (never zero) and only grow once their step arrives.
+    assert bar_target_weight(0.8, 0u8, 1u8, false) == 0.02
+    assert bar_target_weight(0.8, 1u8, 1u8, false) == 0.8
+    assert bar_target_weight(0.38, 1u8, 2u8, false) == 0.02
+    assert bar_target_weight(0.38, 2u8, 2u8, false) == 0.38
+    assert bar_target_weight(0.8, 0u8, 1u8, true) == 0.8
+    // Deterministic mid-animation preview values stay inside their bounds.
+    assert preview_hero(0.0, 2.64) == 1.0
+    assert preview_hero(1.0, 2.64) == 2.64
+    assert preview_hero(0.45, 2.64) > 1.0 && preview_hero(0.45, 2.64) < 2.64
+    assert preview_bar(0.0, 0.8) == 0.02
+    assert preview_bar(1.0, 0.8) == 0.8
+    assert preview_bar(0.45, 0.8) > 0.02 && preview_bar(0.45, 0.8) < 0.8
+    assert preview_check_opacity(0.45, 2u64) == 0.0
+    assert preview_check_opacity(1.0, 2u64) == 1.0
+}
+
+test "reduced motion swaps the progress line for static Planning text and settles the hero" {
+    let calm = initial_state()
+    calm.compare = demo_compare("running")
+    calm.compare.reduce_motion = true
+    let root = ui.key("root")
+    let running = root.child("center").child("column").child("body").child("stage-running").child("running")
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene.step_with(calm, mut shell, ui.OutlineText {}, draw)
+    assert scene.rect_of(running.child("row-turbo").child("top").child("planning")) is .Some(_)
+    assert scene.rect_of(running.child("row-turbo").child("track")) is .None
+
+    let normal = initial_state()
+    normal.compare = demo_compare("running")
+    let scene2 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene2.step_with(normal, mut shell, ui.OutlineText {}, draw)
+    assert scene2.rect_of(running.child("row-turbo").child("track").child("line")) is .Some(_)
+    assert scene2.rect_of(running.child("row-turbo").child("top").child("planning")) is .None
+
+    let mid = initial_state()
+    mid.compare = demo_compare("result-faster-mid")
+    assert mid.compare.mid_progress > 0.0 && mid.compare.mid_progress < 1.0
+    let scene3 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene3.step_with(mid, mut shell, ui.OutlineText {}, draw)
+    let result = root.child("center").child("column").child("body").child("stage-result").child("result")
+    assert scene3.rect_of(result.child("hero").child("headline")) is .Some(_)
+    assert scene3.rect_of(result.child("bars").child("bar-hemo")) is .Some(_)
+}
+
+test "task chips sit in one left-aligned row until it is really full" {
+    let five: Vec<str> = ["build", "lint", "test", "typecheck", "dev"]
+    let rows = task_rows(five, 712.0)
+    assert rows.len() == 1u64
+    assert rows[0].len() == 5u64 && rows[0][0] == 0u64 && rows[0][4] == 4u64
+    let many: Vec<str> = ["build-all-packages", "lint-everything", "test-unit", "test-integration", "typecheck", "bundle-web", "bundle-native", "docs", "format", "clean"]
+    let wrapped = task_rows(many, 712.0)
+    assert wrapped.len() > 1u64
+    // Every task appears exactly once, in original order, and no row is empty.
+    let seen = 0u64
+    for r in 0..wrapped.len() {
+        assert !wrapped[r].is_empty()
+        for ix in wrapped[r] {
+            assert ix == seen
+            seen += 1u64
+        }
+    }
+    assert seen == many.len()
+    assert task_rows(Vec.new<str>(), 712.0).is_empty()
+    assert task_chip_width("build") == 30.0 + 5.0 * 7.8
+}
+
+test "hero is red only for a matching, clearly faster plan" {
+    assert hero_loud(true, 810u64, 2140u64)
+    assert !hero_loud(false, 810u64, 2140u64)
+    assert !hero_loud(true, 1000u64, 820u64)
+    assert !hero_loud(true, 1000u64, 1020u64)
+    assert !hero_loud(true, 1000u64, 1050u64)
+    assert !hero_loud(true, 0u64, 800u64)
+}
+
+test "clone error keeps the URL editable and offers Choose another folder" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let state = initial_state()
+        state.compare = demo_compare("error")
+        let _ = apply_compare(mut state, .UrlText { text: "https://github.com/acme/fixed-repo" })
+        // Editing the URL keeps the error card (and its Try again / Choose buttons) on screen.
+        assert state.compare.repo_error == "The repository could not be cloned."
+        assert state.compare.path == "https://github.com/acme/fixed-repo"
+        assert is_clone_error(state.compare)
+        assert error_action(state.compare) == "clone"
+        let root = ui.key("root")
+        let card = root.child("center").child("column").child("body").child("stage-error").child("error-card")
+        let shell = ui.FakeShell {}
+        let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+        let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+        assert scene.rect_of(card.child("error-url")) is .Some(_)
+        assert scene.rect_of(card.child("error-actions").child("error-primary")) is .Some(_)
+        assert scene.rect_of(card.child("error-actions").child("error-choose")) is .Some(_)
+        // The title is not repeated in the sentence: the label above carries "Plans differ".
+        match demo_compare("mismatch").dry {
+            .Some(d) => assert !mismatch_line(d.diff).contains("Plans differ"),
+            .None => assert false,
+        }
+    }
 }
