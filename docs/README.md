@@ -2,7 +2,7 @@
 
 User-facing documentation:
 
-- [installing.md](installing.md) — install script, Homebrew, npm package,
+- [installing.md](installing.md) — install script, Homebrew, npm (coming soon),
   releases, platforms and the macOS Compare app
 - [configuration.md](configuration.md) — `systo.toml` (v2) and native Blood
   workspaces

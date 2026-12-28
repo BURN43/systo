@@ -72,9 +72,8 @@ brew tap BURN43/tap
 brew install systo
 ```
 
-That needs a tap repository named `BURN43/homebrew-tap` with the rendered
-file at `Formula/systo.rb`. **The tap repo does not exist yet**; creating it
-and pushing the formula are the owner's steps. After the first push:
+That needs the tap repository `BURN43/homebrew-tap` with the rendered
+`Formula/systo.rb`. After pushing the formula:
 
 ```sh
 brew update
@@ -140,7 +139,7 @@ for public repositories, so the repository has to be public first.
       DMG + `SHA256SUMS`, the four npm packages are on npm under the `beta`
       dist-tag, and
       `curl -fsSL https://raw.githubusercontent.com/BURN43/systo/main/install.sh | sh`
-      plus `npm install -D systo@beta` work on a clean machine.
+      works on a clean machine.
 - [ ] **(owner)** Create `BURN43/homebrew-tap`, add the rendered
       `Formula/systo.rb` (`sh packaging/homebrew/render.sh vX.Y.Z > Formula/systo.rb`),
       push, and check `brew install BURN43/tap/systo`.

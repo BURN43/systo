@@ -10,7 +10,7 @@ Same `turbo.json`. Same commands. No Node.js, no daemon.
 
 [![CI](https://github.com/BURN43/systo/actions/workflows/ci.yml/badge.svg)](https://github.com/BURN43/systo/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/BURN43/systo?include_prereleases)](https://github.com/BURN43/systo/releases)
-[![npm](https://img.shields.io/npm/v/systo/beta.svg)](https://www.npmjs.com/package/systo)
+![npm: coming soon](https://img.shields.io/badge/npm-coming%20soon-lightgrey)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 ![systo Compare measuring react-router: today's build 7.8 s, systo first run 6.7 s, cached 23 ms](docs/images/systo-hero.gif)
@@ -25,7 +25,7 @@ cd your-turborepo
 systo run build          # instead of: turbo run build
 ```
 
-Or with npm: `npm install --save-dev systo@beta`; with Homebrew: `brew install BURN43/tap/systo`. macOS arm64 and Linux
+Or with Homebrew: `brew install BURN43/tap/systo` (npm: coming soon). macOS arm64 and Linux
 (x64, arm64); Windows via WSL. This is a **beta**.
 
 No `turbo.json` yet? `systo init` suggests one for a plain pnpm/npm/yarn/bun

@@ -1,8 +1,8 @@
 # Installing systo
 
 > [!NOTE]
-> No release exists yet. These are the ways systo will be installed once the
-> first `v*` tag is published.
+> The first public beta is `v0.1.0-beta.1`; the GitHub release and the Homebrew
+> tap `BURN43/homebrew-tap` exist. npm is coming soon.
 
 Prebuilt binaries:
 
@@ -38,15 +38,8 @@ those systems use the `systo` command line.
 
 ## npm (JavaScript projects)
 
-```sh
-npm install --save-dev systo@beta
-npx systo build
-```
-
-The package is `systo`; the command is `systo`. The beta is the `beta`
-dist-tag, so use `systo@beta` until the first stable release. It needs no
-install scripts and no network access beyond the registry. See
-[npm/systo/README.md](../npm/systo/README.md).
+npm: coming soon. The npm package is not published yet; the packaging lives in
+[npm/systo/](../npm/systo/README.md).
 
 ## Homebrew (macOS and Linux)
 
@@ -54,10 +47,10 @@ install scripts and no network access beyond the registry. See
 brew install BURN43/tap/systo
 ```
 
-The formula lives in the tag repository `BURN43/homebrew-tap`, which will
-exist at release. It is generated from the release's `SHA256SUMS`; Homebrew accepts
-`systo-macos-arm64`, `systo-linux-x64` and `systo-linux-arm64` and runs on
-macOS arm64 and Linux. Intel Macs have no prebuilt binary.
+The formula lives in the tag repository `BURN43/homebrew-tap`. It is generated
+from the release's `SHA256SUMS`; Homebrew accepts `systo-macos-arm64`,
+`systo-linux-x64` and `systo-linux-arm64` and runs on macOS arm64 and Linux.
+Intel Macs have no prebuilt binary.
 
 ## install.sh
 
