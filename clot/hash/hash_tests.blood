@@ -421,6 +421,32 @@ priv fn git_in(dir: str, args: Vec<str>) needs { std.sys.Process } fails { clot.
     }
 }
 
+test "globalDependencies symlink loops terminate and list each file once" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("clot-global-loop")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/shared/a.env", "a")?
+            io(try std.sys.Fs.make_dir_all("$root/shared/sub"))?
+            io(try std.sys.Fs.symlink("..", "$root/shared/sub/loop"))?
+            write_file("$root/other/b.env", "b")?
+            io(try std.sys.Fs.make_dir_all("$root/other/sub"))?
+            io(try std.sys.Fs.symlink("..", "$root/other/sub/loop"))?
+            let by_dir = global_files(root, ["shared"])?
+            let by_glob = global_files(root, ["**"])?
+            (by_dir, by_glob)
+        }
+        t.close()?
+        let (by_dir, by_glob) = r?
+        let dir_paths: Vec<str> = []
+        for f in by_dir { dir_paths.push(f.path.clone()) }
+        let glob_paths: Vec<str> = []
+        for f in by_glob { glob_paths.push(f.path.clone()) }
+        assert dir_paths == ["shared/a.env"]
+        assert glob_paths == ["other/b.env", "shared/a.env"]
+    }
+}
+
 test "globalDependencies a sparse checkout left out are still hashed" {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
         let t = std.test.TempDir.with_prefix("clot-hash")?

@@ -29,7 +29,7 @@ pub struct Entry {
 /// Outside a git repository there is only the walk: `.gitignore` files from `root` (the
 /// repository root) down to `dir` apply, none above `root`.
 ///
-/// `skip` are directories relative to `dir` left out completely (nested packages, `.clot`).
+/// `skip` are directories relative to `dir` left out completely (`.clot`).
 /// Answers the entries sorted by path. Anything that can't be read fails: a file is never
 /// silently dropped.
 pub fn list(root: str, dir: str, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
