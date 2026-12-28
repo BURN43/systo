@@ -1,24 +1,4 @@
 {
   "comment": "Scenarios clot still fails. CI runs --expected-failures with this file: an unlisted failure or a listed scenario that passes fails the build. Remove a scenario as soon as it passes; never add one that existed before (check-shrink.ts). See README.",
-  "failing": {
-    "chain-cold": "no input hashing or cache yet (T4, T5)",
-    "edit-package-source": "no input hashing or cache yet (T4, T5)",
-    "env-declared": "no cache yet (T5): restoring API_URL must hit; misses and the unset case already match",
-    "env-mode-loose": "no cache yet (T5); misses and the variables tasks see already match",
-    "env-undeclared": "no cache yet (T5): runs after an undeclared change must hit; the variable is already filtered out",
-    "failing-task": "no input hashing or cache yet (T4, T5)",
-    "filter": "no input hashing or cache yet (T4, T5); task selection already matches",
-    "framework-inference": "no cache yet (T5); misses and the variables tasks see already match",
-    "global-deps": "no cache yet (T5); global hash matches turbo in --dry=json probes (T8)",
-    "inputs-excluded": "no cache yet (T5); inputs already match turbo",
-    "inputs-options": "no cache yet (T5); inputs already match turbo",
-    "lockfile-change": "no cache yet (T5); lockfile closure matches turbo in --dry=json probes (T8)",
-    "no-script-gap": "no input hashing or cache yet (T4, T5)",
-    "npm-lockfile-change": "no cache yet (T5); lockfile closure matches turbo in --dry=json probes (T8)",
-    "npm-workspace": "no input hashing or cache yet (T4, T5)",
-    "outputs-env-options": "--force and output restore not there yet (T5, output selection is clot.inputs.outputs); passThroughEnv/globalEnv already match",
-    "outputs-restored": "no input hashing or cache yet (T4, T5)",
-    "package-extends": "no input hashing or cache yet (T4, T5)",
-    "second-run-cached": "no input hashing or cache yet (T4, T5)"
-  }
+  "failing": {}
 }

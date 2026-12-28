@@ -77,6 +77,9 @@ priv fn matching(globs: Vec<str>, path: str, below: bool, literal_below: bool) -
     let p = std.bytes.of_str(path)
     for g in globs {
         if walk.glob_at_bytes(g, p, .Sensitive) { return true }
+        // `a/**` also matches `a` itself (`**` may be no segment), as in Turborepo: a negated
+        // `!dist/tmp/**` leaves out the directory `dist/tmp` too
+        if g.ends_with("/**") && walk.glob_at_bytes(g[0..g.len() - 3].clone(), p, .Sensitive) { return true }
         if below || (literal_below && literal_base(g) == g) {
             let under = if g == "." { "**" } else { "$g/**" }
             if walk.glob_at_bytes(under, p, .Sensitive) { return true }
@@ -183,8 +186,7 @@ priv fn resolved(path: str) -> Option<(str, std.sys.FileKind)> needs { std.sys.F
 /// globs match, no ignore rules, hidden files included. Symlinks are answered as symlinks (also
 /// dangling ones) and not followed; matched directories are answered too, so empty ones can be
 /// restored. Paths are relative to `dir`, `../` outside it; sorted.
-/// Private until the cache (T5) calls it: `blood lint` refuses public functions nothing reaches.
-priv fn outputs(root: str, dir: str, globs: Vec<str>) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
+pub fn outputs(root: str, dir: str, globs: Vec<str>) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
     let includes: Vec<str> = []
     let excludes: Vec<str> = []
     for g in globs {

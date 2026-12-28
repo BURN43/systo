@@ -1,0 +1,138 @@
+namespace clot.cache
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { clot.Error } {
+    let r = try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+    }
+    if r is .Err(std.sys.IoError { kind, .. }) { fail clot.Error { message: "write $path: $kind" } }
+}
+
+priv fn text(path: str) -> str needs { std.sys.Fs } fails { clot.Error } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "read $path: $kind" },
+        std.Malformed { .. } => fail clot.Error { message: "read $path: not UTF-8" },
+    }
+}
+
+priv fn kind(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { .. } => return .None,
+    }
+    .Some(st.kind)
+}
+
+priv fn plan(root: str, hash: str, outputs: Vec<str>) -> Plan {
+    Plan { dir: "$root/cache", hash: hash.clone(), read: true, write: true, root: root.clone(), package_dir: "$root/pkg", outputs: outputs.clone(), logs: .Full }
+}
+
+priv fn log_of(s: str) -> Vec<u8> {
+    std.bytes.of_str(s)
+}
+
+/// A package with outputs of every kind: text, binary bytes, an executable, an empty directory,
+/// a symlink to a file, a dangling symlink, and a negated `dist/tmp`.
+priv fn outputs_fixture(p: str) needs { std.sys.Fs } fails { clot.Error } {
+    put("$p/package.json", "{}")?
+    put("$p/src/index.ts", "export {}\n")?
+    put("$p/dist/index.js", "console.log(1)\n")?
+    put("$p/dist/sub/deep.txt", "deep\n")?
+    io(try std.sys.Fs.write("$p/dist/bin.dat", [0u8, 255u8, 10u8, 13u8, 0u8]))?
+    put("$p/dist/tmp/scratch.txt", "scratch\n")?
+    io(try std.sys.Fs.make_dir_all("$p/dist/empty"))?
+    io(try std.sys.Fs.symlink("index.js", "$p/dist/link.js"))?
+    io(try std.sys.Fs.symlink("nowhere", "$p/dist/dangling"))?
+}
+
+test "a stored entry restores the outputs byte-identical, without the negated ones, and its log" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("clot-cache")?
+        let root = t.path()
+        let r = try {
+            outputs_fixture("$root/pkg")?
+            let p = plan(root, "abc123", ["dist/**", "!dist/tmp/**"])
+            assert !has(p)
+            store(p, log_of("built\n"))?
+            assert has(p)
+            io(try std.sys.Fs.remove_tree("$root/pkg/dist"))?
+            let .Some(log) = restore(p)? else { fail clot.Error { message: "no entry restored" } }
+            assert std.text.from_utf8_lossy(log) == "built\n"
+            assert text("$root/pkg/dist/index.js")? == "console.log(1)\n"
+            assert text("$root/pkg/dist/sub/deep.txt")? == "deep\n"
+            assert (std.sys.Fs.read("$root/pkg/dist/bin.dat") ?? []) == [0u8, 255u8, 10u8, 13u8, 0u8]
+            assert kind("$root/pkg/dist/empty") == .Some(std.sys.FileKind.Dir)
+            assert kind("$root/pkg/dist/link.js") == .Some(std.sys.FileKind.Symlink)
+            assert (std.sys.Fs.read_link("$root/pkg/dist/link.js") ?? "") == "index.js"
+            assert (std.sys.Fs.read_link("$root/pkg/dist/dangling") ?? "") == "nowhere"
+            assert kind("$root/pkg/dist/tmp") == .None
+        }
+        t.close()?
+        r?
+    }
+}
+
+test "restoring replaces a symlink in an output's place instead of writing through it" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("clot-cache")?
+        let root = t.path()
+        let r = try {
+            put("$root/pkg/dist/out.txt", "fresh\n")?
+            put("$root/elsewhere.txt", "keep me\n")?
+            let p = plan(root, "h1", ["dist/**"])
+            store(p, log_of(""))?
+            io(try std.sys.Fs.remove("$root/pkg/dist/out.txt"))?
+            io(try std.sys.Fs.symlink("$root/elsewhere.txt", "$root/pkg/dist/out.txt"))?
+            assert restore(p)? is .Some(_)
+            assert kind("$root/pkg/dist/out.txt") == .Some(std.sys.FileKind.File)
+            assert text("$root/pkg/dist/out.txt")? == "fresh\n"
+            assert text("$root/elsewhere.txt")? == "keep me\n"
+        }
+        t.close()?
+        r?
+    }
+}
+
+test "a second store keeps the first entry, --force replaces it, and no temporary directory is left" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("clot-cache")?
+        let root = t.path()
+        let r = try {
+            put("$root/pkg/dist/out.txt", "one\n")?
+            let p = plan(root, "h2", ["dist/**"])
+            store(p, log_of("first\n"))?
+            put("$root/pkg/dist/out.txt", "two\n")?
+            store(p, log_of("second\n"))?
+            let .Some(kept) = restore(p)? else { fail clot.Error { message: "entry missing" } }
+            assert std.text.from_utf8_lossy(kept) == "first\n"
+            assert text("$root/pkg/dist/out.txt")? == "one\n"
+            put("$root/pkg/dist/out.txt", "three\n")?
+            let forced = plan(root, "h2", ["dist/**"])
+            forced.force = true
+            store(forced, log_of("third\n"))?
+            let .Some(replaced) = restore(p)? else { fail clot.Error { message: "entry missing" } }
+            assert std.text.from_utf8_lossy(replaced) == "third\n"
+            let names: Vec<str> = []
+            for e in std.sys.Fs.list("$root/cache") ?? [] { names.push(e.name.clone()) }
+            assert names == ["h2"]
+        }
+        t.close()?
+        r?
+    }
+}
+
+test "no entry is no hit, and an entry from another format version is none either" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("clot-cache")?
+        let root = t.path()
+        let r = try {
+            let p = plan(root, "nothing", ["dist/**"])
+            assert !has(p)
+            assert restore(p)? is .None
+            put("$root/cache/old/manifest.json", "{\"version\":999,\"entries\":[]}")?
+            put("$root/cache/old/log", "")?
+            assert restore(plan(root, "old", []))? is .None
+        }
+        t.close()?
+        r?
+    }
+}

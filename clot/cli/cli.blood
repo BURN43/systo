@@ -12,8 +12,16 @@ pub struct RunOptions {
     /// `--summarize`: write a run summary to `.clot/runs/`
     pub summarize: bool,
     pub dry: DryMode,
-    /// `--cache-dir`: accepted, unused until the cache exists
+    /// `--cache-dir`: where the local cache lives
     pub cache_dir: Option<str>,
+    /// `--force`: run every task even on a cache hit (results are still stored)
+    pub force: bool = false,
+    /// `--cache=local:r…`: whether the local cache is read
+    pub cache_read: bool = true,
+    /// `--cache=local:…w`: whether the local cache is written
+    pub cache_write: bool = true,
+    /// `--output-logs`: overrides every task's `outputLogs`
+    pub output_logs: Option<clot.cache.LogMode> = .None,
     /// `--continue`: keep going after a failure
     pub continue_on_error: bool,
     /// `-v` (1), `-vv` (2), `--verbosity=<n>`: 1 and up print notes such as ignored turbo.json keys
@@ -62,7 +70,12 @@ Options:
   --framework-inference[=false]
                        hash and pass a framework's variables (NEXT_PUBLIC_*, VITE_*, ...);
                        on by default
-  --cache-dir=<dir>    cache directory (accepted; there is no cache yet)
+  --cache-dir=<dir>    cache directory (default .clot/cache, or `cacheDir` in turbo.json)
+  --force              run every task, ignoring cache hits; results are still stored
+  --cache=<spec>       `local:rw` (default), `local:r` (read only), `local:w` (write only),
+                       `local:` (off); clot has no remote cache, so `remote:` parts do nothing
+  --output-logs=<mode> `full` (default), `hash-only`, `new-only`, `errors-only` or `none`;
+                       overrides `outputLogs` from turbo.json
   -v, -vv              verbose: also print notes (e.g. ignored turbo.json keys)
   -h, --help           show this help
   --version            show the version
@@ -70,7 +83,7 @@ Options:
 
 /// Turborepo flags clot knows but does not implement yet: refused by name, never ignored.
 priv fn not_yet(flag: str) -> bool {
-    let known: Vec<str> = ["--force", "--parallel", "--output-logs", "--cache", "--affected", "--graph", "--only", "--log-order", "--log-prefix", "--profile", "--remote-only", "--global-deps", "--single-package", "--ui", "--token", "--team", "--api", "--daemon", "--no-daemon", "--cwd", "--root-turbo-json", "--pkg-inference-root", "--anon-profile", "--summarize-format"]
+    let known: Vec<str> = ["--parallel", "--affected", "--graph", "--only", "--log-order", "--log-prefix", "--profile", "--remote-only", "--global-deps", "--single-package", "--ui", "--token", "--team", "--api", "--daemon", "--no-daemon", "--cwd", "--root-turbo-json", "--pkg-inference-root", "--anon-profile", "--summarize-format"]
     known.contains(flag)
 }
 
@@ -127,6 +140,30 @@ pub fn parse(args: Vec<str>) -> Command fails { clot.Error } {
             } else {
                 fail clot.Error { message: "`--cache-dir` needs a directory" }
             }
+        } else if flag == "--force" {
+            o.force = bool_value(flag, value)?
+        } else if flag == "--cache" {
+            let v = if value is .Some(v) {
+                v
+            } else if i + 1 < rest.len() {
+                i += 1
+                rest[i].clone()
+            } else {
+                fail clot.Error { message: "`--cache` needs a value, like `--cache=local:r`" }
+            }
+            let (r, w) = cache_value(v)?
+            o.cache_read = r
+            o.cache_write = w
+        } else if flag == "--output-logs" {
+            let v = if value is .Some(v) {
+                v
+            } else if i + 1 < rest.len() {
+                i += 1
+                rest[i].clone()
+            } else {
+                fail clot.Error { message: "`--output-logs` needs a mode, like `--output-logs=new-only`" }
+            }
+            o.output_logs = .Some(clot.cache.parse_log_mode(v, "`--output-logs`")?)
         } else if a == "-v" || a == "-vv" || a == "-vvv" {
             o.verbosity = a.len() - 1
         } else if flag == "--verbosity" {
@@ -192,6 +229,27 @@ priv fn bool_value(flag: str, value: Option<str>) -> bool fails { clot.Error } {
     if v == "true" { return true }
     if v == "false" { return false }
     fail clot.Error { message: "`$flag=$v`: expected true or false" }
+}
+
+/// `--cache=local:rw,remote:r` as in Turborepo 2.11: (read, write) of the local cache; the local
+/// cache is off when the value leaves it out. `remote:` parts are checked but do nothing.
+priv fn cache_value(v: str) -> (bool, bool) fails { clot.Error } {
+    let read = false
+    let write = false
+    for part in std.text.split(v, ",") {
+        let .Ok(kv) = try std.text.split_once(part, ":") else {
+            fail clot.Error { message: "`--cache=$v`: expected `local:` or `remote:` with r, w or rw" }
+        }
+        let perms = kv.after.clone()
+        if !(perms == "" || perms == "r" || perms == "w" || perms == "rw" || perms == "wr") || !(kv.before == "local" || kv.before == "remote") {
+            fail clot.Error { message: "`--cache=$v`: expected `local:` or `remote:` with r, w or rw" }
+        }
+        if kv.before == "local" {
+            read = perms.contains("r")
+            write = perms.contains("w")
+        }
+    }
+    (read, write)
 }
 
 /// Turborepo 2.x: bare `--continue` is `always`; `never` turns it off.

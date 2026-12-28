@@ -1,0 +1,242 @@
+namespace clot.cache
+
+/// How a task's output shows (`outputLogs` in turbo.json, `--output-logs`), as in Turborepo 2.11:
+/// - `Full`: everything, live and replayed on a hit;
+/// - `HashOnly`: only the `cache miss, executing <hash>` / `cache hit, suppressing logs` line;
+/// - `NewOnly`: output of tasks that run, the hash line only for hits;
+/// - `ErrorsOnly`: nothing unless the task fails, then all of its output;
+/// - `None`: nothing.
+@derive(std.Eq, std.Show, Copy)
+pub enum LogMode { Full, HashOnly, NewOnly, ErrorsOnly, None }
+
+/// `full`, `hash-only`, `new-only`, `errors-only` or `none`; `what` names the source in errors.
+pub fn parse_log_mode(v: str, what: str) -> LogMode fails { clot.Error } {
+    if v == "full" { return .Full }
+    if v == "hash-only" { return .HashOnly }
+    if v == "new-only" { return .NewOnly }
+    if v == "errors-only" { return .ErrorsOnly }
+    if v == "none" { return .None }
+    fail clot.Error { message: "$what: `$v`: expected full, hash-only, new-only, errors-only or none" }
+}
+
+/// What the executor does with the cache for one task.
+pub struct Plan {
+    /// the cache directory, absolute
+    pub dir: str,
+    /// the task hash: the entry's name
+    pub hash: str,
+    /// look the entry up and restore it instead of running (off with `--force`, `cache: false`,
+    /// `--cache=local:w`)
+    pub read: bool,
+    /// store the outputs and the log after the script succeeded (off with `cache: false` and
+    /// `--cache=local:r`)
+    pub write: bool,
+    /// `--force`: an existing entry is replaced by the new one
+    pub force: bool = false,
+    /// workspace root, absolute
+    pub root: str,
+    /// the package directory, absolute
+    pub package_dir: str,
+    /// the task's `outputs` globs
+    pub outputs: Vec<str>,
+    pub logs: LogMode,
+}
+
+/// Version of the entry layout; entries of another version are misses.
+priv const FORMAT: u64 = 1
+priv const MANIFEST: str = "manifest.json"
+priv const LOG: str = "log"
+priv const FILES: str = "f"
+
+/// One output in an entry. `kind` is `file` (its bytes are `f/<index>`), `dir` (restored even
+/// when empty) or `symlink` (`target` is the link's text).
+@derive(std.Json, std.Show)
+priv struct Item {
+    path: str,
+    kind: str,
+    target: str,
+}
+
+/// An entry's `manifest.json`, written last: an entry without one is incomplete.
+@derive(std.Json, std.Show)
+priv struct Manifest {
+    version: u64,
+    entries: Vec<Item>,
+}
+
+/// Whether the cache has a complete entry for the plan's hash.
+pub fn has(p: Plan) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(std.path.join(entry_dir(p), MANIFEST)) ?? false
+}
+
+/// Restores the outputs stored for the plan's hash into the package (files byte-identical with
+/// their permission bits, empty directories, symlinks as symlinks) and answers the stored log;
+/// `.None` when there is no complete entry. Whatever is in the way of an output (a file, a
+/// symlink, a directory of the other kind) is replaced; other files are left alone, as in
+/// Turborepo. A damaged entry fails: the caller runs the task instead.
+pub fn restore(p: Plan) -> Option<Vec<u8>> needs { std.sys.Fs } fails { clot.Error } {
+    let e = entry_dir(p)
+    let mpath = std.path.join(e, MANIFEST)
+    let text = std.sys.Fs.read_text(mpath) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound {
+            return .None
+        } else {
+            fail clot.Error { message: "cannot read $mpath: $kind" }
+        },
+        std.Malformed { .. } => fail clot.Error { message: "$mpath: not valid UTF-8" },
+    }
+    let m = std.json.decode<Manifest>(text) catch {
+        _ => fail clot.Error { message: "$mpath: not a clot cache manifest" },
+    }
+    if m.version != FORMAT { return .None }
+    let log = std.sys.Fs.read(std.path.join(e, LOG)) catch {
+        std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read $path: $kind" },
+    }
+    for i in 0..m.entries.len() {
+        let it = m.entries[i].clone()
+        let to = std.path.normalize(std.path.join(p.package_dir, it.path))
+        if it.kind == "dir" {
+            if kind_of(to)? != .Some(std.sys.FileKind.Dir) {
+                clear(to)?
+                io(try std.sys.Fs.make_dir_all(to))?
+            }
+            continue
+        }
+        io(try std.sys.Fs.make_dir_all(std.path.parent(to) ?? "/"))?
+        clear(to)?
+        if it.kind == "file" {
+            let from = std.path.join(std.path.join(e, FILES), "$i")
+            let r = try std.sys.Fs.copy_file(from, to)
+            if r is .Err(std.sys.IoError { kind, path }) { fail clot.Error { message: "cannot restore $to from $path: $kind" } }
+        } else if it.kind == "symlink" {
+            io(try std.sys.Fs.symlink(it.target, to))?
+        } else {
+            fail clot.Error { message: "$mpath: unknown kind `${it.kind}`" }
+        }
+    }
+    .Some(log)
+}
+
+/// Stores the task's outputs (`clot.inputs.outputs` of the plan's globs) and `log` under the
+/// plan's hash. The entry is built in a fresh temporary directory next to the entries and moved
+/// into place with one rename, so a reader (another clot run included) sees a complete entry or
+/// none. When an entry is there already it is kept, unless `force` (or it is incomplete): then
+/// the new one replaces it.
+pub fn store(p: Plan, log: Vec<u8>) needs { std.sys.Fs, std.sys.Clock } fails { clot.Error } {
+    let entries = clot.inputs.outputs(p.root, p.package_dir, p.outputs)?
+    io(try std.sys.Fs.make_dir_all(p.dir))?
+    let tmp = fresh_dir(p.dir, ".tmp-${p.hash}")?
+    let r = try fill(tmp, p, entries, log)
+    if r is .Err(e) {
+        discard(tmp)
+        fail e
+    }
+    publish(p, tmp)?
+}
+
+/// Copies the outputs and writes the log, then the manifest.
+priv fn fill(tmp: str, p: Plan, entries: Vec<clot.inputs.Entry>, log: Vec<u8>) needs { std.sys.Fs } fails { clot.Error } {
+    let files = std.path.join(tmp, FILES)
+    io(try std.sys.Fs.create_dir(files))?
+    let items: Vec<Item> = []
+    for i in 0..entries.len() {
+        let en = entries[i].clone()
+        let from = std.path.normalize(std.path.join(p.package_dir, en.path))
+        if en.kind == std.sys.FileKind.File {
+            let r = try std.sys.Fs.copy_file(from, std.path.join(files, "$i"))
+            if r is .Err(std.sys.IoError { kind, path }) { fail clot.Error { message: "cannot store $from: $path: $kind" } }
+            items.push(Item { path: en.path.clone(), kind: "file", target: "" })
+        } else if en.kind == std.sys.FileKind.Dir {
+            items.push(Item { path: en.path.clone(), kind: "dir", target: "" })
+        } else if en.kind == std.sys.FileKind.Symlink {
+            let target = std.sys.Fs.read_link(from) catch {
+                std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read the symlink $from: $kind" },
+            }
+            items.push(Item { path: en.path.clone(), kind: "symlink", target })
+        } else {
+            fail clot.Error { message: "cannot cache $from: not a file, directory or symlink" }
+        }
+    }
+    io(try std.sys.Fs.write(std.path.join(tmp, LOG), log))?
+    let m = Manifest { version: FORMAT, entries: items }
+    io(try std.sys.Fs.write(std.path.join(tmp, MANIFEST), std.bytes.of_str(std.json.encode(m))))?
+}
+
+/// Moves the finished entry `tmp` to its place.
+priv fn publish(p: Plan, tmp: str) needs { std.sys.Fs, std.sys.Clock } fails { clot.Error } {
+    let dest = entry_dir(p)
+    let r = try std.sys.Fs.rename(tmp, dest)
+    let .Err(std.sys.IoError { kind, path }) = r else { return }
+    if !(kind is .Exists || kind is .NotEmpty) {
+        discard(tmp)
+        fail clot.Error { message: "cannot store the cache entry $path: $kind" }
+    }
+    if !p.force && has(p) {
+        // another run stored this hash first: keep its entry
+        discard(tmp)
+        return
+    }
+    // replace: move the old entry aside (readers see it or none), then move the new one in
+    let old = fresh_name(p.dir, ".old-${p.hash}")
+    std.sys.Fs.rename(dest, old) ?? () // fails when already gone: the rename below decides
+    let again = try std.sys.Fs.rename(tmp, dest)
+    discard(old)
+    if again is .Err(_) {
+        // yet another run won the race; its entry is as good as ours
+        discard(tmp)
+    }
+}
+
+priv fn entry_dir(p: Plan) -> str {
+    std.path.join(p.dir, p.hash)
+}
+
+/// A new, empty directory `<dir>/<stem>-<n>` no other run uses (creating it is the claim).
+priv fn fresh_dir(dir: str, stem: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { clot.Error } {
+    for k in 0..1000 {
+        let path = fresh_name(dir, "$stem-$k")
+        let r = try std.sys.Fs.create_dir(path)
+        match r {
+            .Ok(_) => return path,
+            .Err(std.sys.IoError { kind, .. }) => if !(kind is .Exists) {
+                fail clot.Error { message: "cannot create $path: $kind" }
+            },
+        }
+    }
+    fail clot.Error { message: "cannot create a temporary directory in $dir" }
+}
+
+priv fn fresh_name(dir: str, stem: str) -> str needs { std.sys.Clock } {
+    std.path.join(dir, "$stem-${std.sys.Clock.wall().ns}")
+}
+
+/// What is at `path` without following a symlink; `.None` when nothing is.
+priv fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { clot.Error } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound {
+            return .None
+        } else {
+            fail clot.Error { message: "cannot read $path: $kind" }
+        },
+    }
+    .Some(st.kind)
+}
+
+/// Removes whatever is at `path` (a directory with its contents); nothing there is fine.
+priv fn clear(path: str) needs { std.sys.Fs } fails { clot.Error } {
+    let .Some(k) = kind_of(path)? else { return }
+    if k == std.sys.FileKind.Dir {
+        io(try std.sys.Fs.remove_tree(path))?
+    } else {
+        io(try std.sys.Fs.remove(path))?
+    }
+}
+
+/// Best-effort removal of a temporary entry: a leftover is harmless.
+priv fn discard(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove_tree(path) ?? ()
+}
+
+priv fn io(r: Result<(), std.sys.IoError>) fails { clot.Error } {
+    if r is .Err(std.sys.IoError { kind, path }) { fail clot.Error { message: "$path: $kind" } }
+}

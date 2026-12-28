@@ -54,7 +54,8 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
     }
     let envs = clot.env.graph(ws, g, clot.env.current()?, clot.env.settings(turbo, opts.env_mode, opts.framework_inference)?)?
     let hashes = clot.hash.graph(ws, turbo, g, envs)?
-    let facts = task_facts(g, hashes, opts)
+    let plans = cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)))?
+    let facts = task_facts(g, hashes, plans)
     if opts.dry == clot.cli.DryMode.Json {
         say(clot.summary.encode(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
         return 0
@@ -69,12 +70,20 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         continue_on_error: opts.continue_on_error,
         concurrency,
         env: child_envs(envs, hashes),
+        cache: plans,
     }
     let report = clot.exec.run(g, exec_opts)?
     let results = report.results
     let code = clot.exec.exit_code_of(report)
     if opts.summarize {
         info.exit_code = code
+        // what really happened: a predicted hit whose entry could not be restored ran
+        for i in 0..g.nodes.len() {
+            let .Some(f) = facts.lookup(g.nodes[i].id) else { continue }
+            let actual = f.clone()
+            actual.cache_status = if results[i].cache_hit { "HIT" } else { "MISS" }
+            facts.insert(g.nodes[i].id.clone(), actual)
+        }
         let path = clot.summary.write(root, clot.summary.with_facts(clot.summary.of_run(g, results, info), facts))?
         std.sys.Stdio.eprintln("clot: run summary: $path")
     }
@@ -92,24 +101,51 @@ priv fn child_envs(envs: Vec<clot.env.TaskEnv>, hashes: Vec<clot.hash.TaskHash>)
 
 /// Hash, inputs and predicted cache status of every task, keyed by task id. Hashes are taken
 /// before anything runs, as Turborepo does.
-priv fn task_facts(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, opts: clot.cli.RunOptions) -> Map<str, clot.summary.TaskFacts> {
+priv fn task_facts(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, plans: Vec<Option<clot.cache.Plan>>) -> Map<str, clot.summary.TaskFacts> needs { std.sys.Fs } {
     let facts: Map<str, clot.summary.TaskFacts> = Map.new()
     for i in 0..g.nodes.len() {
         let h = hashes[i].clone()
         let inputs: Vec<str> = []
         for f in h.files { inputs.push(f.path.clone()) }
-        facts.insert(g.nodes[i].id.clone(), clot.summary.TaskFacts { hash: h.hash.clone(), inputs, cache_status: cache_status(g.nodes[i], h.hash, opts) })
+        facts.insert(g.nodes[i].id.clone(), clot.summary.TaskFacts { hash: h.hash.clone(), inputs, cache_status: cache_status(plans.get_cloned(i) ?? .None) })
     }
     facts
 }
 
-/// `HIT` when the cache has an entry for `hash`, else `MISS`.
-/// Extension point (T5): there is no cache yet, so every task misses; the cache lookup goes here.
-/// Persistent tasks: Turborepo 2.11.17 stores and replays one that exits 0 on its own unless
-/// it has `cache: false` (probed with the pinned binary); the design says persistent tasks are
-/// not cached. Not caching them only costs a miss, never a wrong hit.
-priv fn cache_status(_n: clot.graph.TaskNode, _hash: str, _opts: clot.cli.RunOptions) -> str {
-    "MISS"
+/// `HIT` when the task may read the cache and it has an entry for the task's hash, else `MISS`.
+priv fn cache_status(plan: Option<clot.cache.Plan>) -> str needs { std.sys.Fs } {
+    if plan is .Some(p) && p.read && clot.cache.has(p) { "HIT" } else { "MISS" }
+}
+
+/// Each task's cache plan, by node index, as Turborepo 2.11 decides: `cache: false` neither
+/// reads nor writes; `--force` doesn't read but writes; `--cache=local:…` limits both; the log
+/// mode is `--output-logs`, else the task's `outputLogs`, else `full`. `cache_dir` is absolute.
+/// Persistent tasks are not special-cased: Turborepo stores and replays one that exits 0.
+priv fn cache_plans(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, opts: clot.cli.RunOptions, root: str, cache_dir: str) -> Vec<Option<clot.cache.Plan>> fails { clot.Error } {
+    let out: Vec<Option<clot.cache.Plan>> = []
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i].clone()
+        let cacheable = n.definition.cache != .Some(false)
+        let logs = if opts.output_logs is .Some(m) {
+            m
+        } else if n.definition.output_logs is .Some(v) {
+            clot.cache.parse_log_mode(v, "`outputLogs` of ${n.id}")?
+        } else {
+            clot.cache.LogMode.Full
+        }
+        out.push(.Some(clot.cache.Plan {
+            dir: cache_dir.clone(),
+            hash: hashes[i].hash.clone(),
+            read: cacheable && opts.cache_read && !opts.force,
+            write: cacheable && opts.cache_write,
+            force: opts.force,
+            root: root.clone(),
+            package_dir: clot.workspace.join_rel(root, n.dir),
+            outputs: n.definition.outputs.clone() ?? [],
+            logs,
+        }))
+    }
+    out
 }
 
 /// The root `turbo.json` with the package `turbo.json` files merged in (`clot.config.resolve`).
