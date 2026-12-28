@@ -155,6 +155,7 @@ jobs:
           [ "$(ls clot-* | wc -l)" -eq 3 ] || { echo "::error::expected 3 binaries"; exit 1; }
           sha256sum clot-* > SHA256SUMS
           cat SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"
+          cp ../LICENSE ../THIRD-PARTY-NOTICES.md .
       - name: Test install.sh and the npm staging script
         run: |
           sh test/install.test.sh
@@ -219,13 +220,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes release/*
+        run: |
+          pre=""
+          case "$TAG" in *-*) pre="--prerelease" ;; esac
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes $pre release/*
       - name: npm publish (platform packages first, then clot-run)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -eu
           chmod +x npm-stage/clot-run-*/bin/clot
+          # Pre-releases (vX.Y.Z-beta.N) go to the "beta" dist-tag so `npm i clot-run` keeps the last stable.
+          dist_tag=latest
+          case "$TAG" in *-*) dist_tag=beta ;; esac
           for d in npm-stage/clot-run-*/ npm-stage/clot-run/; do
-            (cd "$d" && npm publish --provenance --access public)
+            (cd "$d" && npm publish --provenance --access public --tag "$dist_tag")
           done
