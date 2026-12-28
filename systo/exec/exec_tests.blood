@@ -404,7 +404,7 @@ test "a failed task is not stored, and errors-only shows its output only because
         let r: Option<()> = try {
             let bad = cache_plan(root, "bad", .ErrorsOnly)
             let good = cache_plan(root, "good", .ErrorsOnly)
-            let o = Options { root: root.clone(), command: fake_pm("echo \"out of $$0\"; [ \"$$0\" = build ] && exit 3; exit 0"), continue_on_error: true, concurrency: 1, env: [], cache: [.Some(bad.clone()), .Some(good.clone())] }
+            let o = Options { root: root.clone(), command: fake_pm("mkdir -p dist && echo x > dist/x; echo \"out of $$0\"; [ \"$$0\" = build ] && exit 3; exit 0"), continue_on_error: true, concurrency: 1, env: [], cache: [.Some(bad.clone()), .Some(good.clone())] }
             let first = run(g, o)?
             assert outcomes(first.results) == [Outcome.Failed, Outcome.Succeeded]
             assert !systo.cache.has(bad)
