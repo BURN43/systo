@@ -101,3 +101,59 @@ test "root tasks run only when declared as //#task" {
     let g2 = build(w, turbo("{ \"tasks\": { \"lint\": {} } }")?, ["lint"])?
     assert ids(g2) == ["a#lint"]
 }
+
+test "a package turbo.json with extends false leaves the task out of that package" {
+    let w = ws([pkg("web", ["build"], ["ui"]), pkg("ui", ["build"], [])])
+    let root = turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] } } }")?
+    let web = clot.config.parse_package("{ \"extends\": [\"//\"], \"tasks\": { \"build\": { \"extends\": false } } }", "packages/web/turbo.json")?.turbo
+    let t = clot.config.resolve(root, [clot.config.PackageConfig { name: "web", path: "packages/web/turbo.json", turbo: web }])?
+    let g = build(w, t, ["build"])?
+    assert ids(g) == ["ui#build"]
+    assert graph_error(w, t, ["web#build"]).contains("web#build")
+}
+
+test "a task only a package turbo.json defines runs in that package" {
+    let w = ws([pkg("web", ["build", "deploy"], []), pkg("ui", ["build", "deploy"], [])])
+    let root = turbo("{ \"tasks\": { \"build\": {} } }")?
+    let web = clot.config.parse_package("{ \"extends\": [\"//\"], \"tasks\": { \"deploy\": { \"dependsOn\": [\"build\"] } } }", "packages/web/turbo.json")?.turbo
+    let t = clot.config.resolve(root, [clot.config.PackageConfig { name: "web", path: "packages/web/turbo.json", turbo: web }])?
+    let g = build(w, t, ["deploy"])?
+    assert ids(g) == ["web#build", "web#deploy"]
+}
+
+test "a root task excluded with extends false is not found" {
+    let w = ws([pkg("web", ["build"], [])])
+    let t = turbo("{ \"tasks\": { \"build\": { \"extends\": false } } }")?
+    assert graph_error(w, t, ["build"]).contains("could not find task `build`")
+}
+
+test "a root task can be run and depended on as //#task" {
+    let w = ws([pkg("a", ["build"], [])])
+    let t = turbo("{ \"tasks\": { \"//#gen\": {}, \"build\": { \"dependsOn\": [\"//#gen\"] } } }")?
+    assert ids(build(w, t, ["//#gen"])?) == ["//#gen"]
+    let g = build(w, t, ["build"])?
+    assert deps_of(g, "a#build") == ["//#gen"]
+}
+
+// Expected graphs: turbo 2.11.17 `--dry=json` with the same filters.
+test "a package scope limits where unqualified tasks start" {
+    let w = ws([pkg("app", ["build", "lint"], ["ui"]), pkg("docs", ["build", "lint"], ["lib"]), pkg("lib", ["build", "lint"], []), pkg("ui", ["build", "lint"], ["lib"])])
+    let t = turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] }, \"lint\": {}, \"//#lint\": {} } }")?
+    // dependencies still come from outside the scope
+    assert ids(build_scoped(w, t, ["build"], ["docs"])?) == ["lib#build", "docs#build"]
+    assert ids(build_scoped(w, t, ["lint"], ["docs", "ui"])?) == ["docs#lint", "ui#lint"]
+    // the root package's tasks run only when the scope holds `//`
+    assert ids(build_scoped(w, t, ["lint"], ["//", "lib"])?) == ["//#lint", "lib#lint"]
+    // pkg#task always runs, and its package joins the scope for the other tasks
+    assert ids(build_scoped(w, t, ["lint", "app#build"], ["docs"])?) == ["app#lint", "docs#lint", "lib#build", "ui#build", "app#build"]
+    // an empty scope runs nothing; a task unknown everywhere is still an error
+    assert ids(build_scoped(w, t, ["lint"], [])?).is_empty()
+    assert graph_error_scoped(w, t, ["nope"], ["docs"]).contains("could not find task `nope`")
+}
+
+priv fn graph_error_scoped(w: clot.workspace.Workspace, t: clot.config.TurboJson, tasks: Vec<str>, scope: Vec<str>) -> str {
+    match try build_scoped(w, t, tasks, scope) {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}

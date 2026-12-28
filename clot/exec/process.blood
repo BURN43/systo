@@ -1,15 +1,35 @@
 namespace clot.exec
 
-/// Grace period after the task's own process exited while something it started (a
-/// grandchild) still holds the output pipe: keep reading this long, then kill the group.
-priv const GRACE_NS: u64 = 200_000_000
+/// After the task's own process exited while something it started (a grandchild) still holds
+/// an output pipe: keep reading this long, then kill the group. The task is done when its
+/// process is, as in Turborepo.
+priv const DRAIN_NS: u64 = 200_000_000
+/// How long a stopped task gets between SIGTERM to its process group and SIGKILL.
+pub const STOP_GRACE_NS: u64 = 2_000_000_000
 priv const READ_SLICE_NS: u64 = 20_000_000
 
-/// Runs `argv` in `cwd` with stdin closed and stderr merged into stdout, writing each output
-/// line to clot's stdout as `prefix + line`. The child gets its own process group; when the
-/// child exits but its group keeps the pipe open, the group is killed after a short grace
-/// period (the task is done when its process is, as in Turborepo). Returns the exit status.
-pub fn run_prefixed(argv: Vec<str>, cwd: str, env: Option<Vec<str>>, prefix: str) -> std.sys.Exit needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+/// `Stop` values: keep running; stop gracefully (SIGTERM, grace period, SIGKILL); kill now.
+pub const RUNNING: u64 = 0
+pub const STOP_GRACEFULLY: u64 = 1
+pub const STOP_NOW: u64 = 2
+
+/// How a task's process ended.
+@derive(Copy)
+pub struct Ended {
+    pub exit: std.sys.Exit,
+    /// clot stopped it (fail-fast or Ctrl-C) before it ended on its own
+    pub stopped: bool,
+}
+
+/// Runs `argv` in `cwd` with stdin closed, in its own process group, and streams its output
+/// line by line: stdout lines to clot's stdout and stderr lines to clot's stderr, each as
+/// `prefix + line`, one whole line per write under `lock` so lines of parallel tasks never
+/// mix. `env` (`NAME=value`) replaces the whole environment; `.None` inherits clot's.
+///
+/// `stop` is read while the task runs: `STOP_GRACEFULLY` sends SIGTERM to the group, waits up
+/// to `STOP_GRACE_NS`, then kills the group; `STOP_NOW` kills it at once. When the process
+/// exits but its group keeps a pipe open, the group is killed after `DRAIN_NS`.
+pub fn run_prefixed(argv: Vec<str>, cwd: str, env: Option<Vec<str>>, prefix: str, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>) -> Ended needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let cmd = std.sys.command(argv[0])
     for i in 1..argv.len() {
         cmd.args.push(argv[i].clone())
@@ -18,27 +38,56 @@ pub fn run_prefixed(argv: Vec<str>, cwd: str, env: Option<Vec<str>>, prefix: str
     cmd.env = env.clone()
     let opts = std.sys.SpawnOptions.piped()
     opts.stdin = .Null
-    opts.stderr = .MergeStdout
+    opts.own_group = true
     let child = std.sys.spawn_io(cmd, opts)?
-    pump(prefix, move child)?
+    pump(prefix, move child, stop, lock)?
 }
 
-priv fn pump(prefix: str, move c: std.sys.IoChild) -> std.sys.Exit needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
-    let buf = std.bytes.Bytes.new()
-    let open = true
+priv fn pump(prefix: str, move c: std.sys.IoChild, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>) -> Ended needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let pid = c.pid()
+    let out = std.bytes.Bytes.new()
+    let err = std.bytes.Bytes.new()
+    let out_open = true
+    let err_open = true
     let leader: Option<std.sys.Exit> = .None
     let leader_done_at: u64 = 0
+    let stopped = false
+    let term_at: u64 = 0
     let r: Option<std.sys.IoError> = try {
-        while open {
-            if leader is .None {
-                leader = c.try_wait()?
-                if leader is .Some(_) { leader_done_at = std.sys.Clock.now() }
-            } else if std.sys.Clock.now() - leader_done_at > GRACE_NS {
+        while out_open || err_open || leader is .None {
+            let s = stop.load(std.sync.Ordering.Acquire)
+            if s == STOP_NOW {
+                stopped = true
                 break
             }
-            if read_slice(mut c, mut buf)? is .Some(n) {
-                if n == 0 { open = false }
-                write_lines(prefix, mut buf, !open)?
+            if s == STOP_GRACEFULLY && !stopped {
+                stopped = true
+                term_at = std.sys.Clock.now()
+                signal_group(pid, "TERM")
+            }
+            if stopped && std.sys.Clock.now() - term_at > STOP_GRACE_NS { break }
+            if leader is .None {
+                if out_open || err_open {
+                    leader = c.try_wait()?
+                } else {
+                    // both pipes closed but the process lives on
+                    leader = c.wait_within(READ_SLICE_NS)?
+                }
+                if leader is .Some(_) { leader_done_at = std.sys.Clock.now() }
+            } else if std.sys.Clock.now() - leader_done_at > DRAIN_NS {
+                break
+            }
+            if out_open {
+                if read_slice(mut c, false, mut out, READ_SLICE_NS)? is .Some(n) {
+                    if n == 0 { out_open = false }
+                    write_lines(prefix, mut out, !out_open, false, lock)?
+                }
+            }
+            if err_open {
+                if read_slice(mut c, true, mut err, if out_open { 0 } else { READ_SLICE_NS })? is .Some(n) {
+                    if n == 0 { err_open = false }
+                    write_lines(prefix, mut err, !err_open, true, lock)?
+                }
             }
         }
         .None
@@ -49,27 +98,42 @@ priv fn pump(prefix: str, move c: std.sys.IoChild) -> std.sys.Exit needs { std.s
         c.abort()
         fail e
     }
-    if open {
-        // the leader is gone but its group still holds the pipe
+    if out_open || err_open || leader is .None {
+        // stopped, or the leader is gone but its group still holds a pipe: kill the group
         c.abort()
-        write_lines(prefix, mut buf, true)?
-        return leader ?? .Unknown
+        write_lines(prefix, mut out, true, false, lock)?
+        write_lines(prefix, mut err, true, true, lock)?
+        return Ended { exit: leader ?? std.sys.Exit.Signal { number: 9 }, stopped }
     }
-    c.close_exit()?
+    Ended { exit: c.close_exit()?, stopped }
+}
+
+/// SIGTERM (or another signal by name) to the process group `pgid`. `abort` can only SIGKILL
+/// and `Process.kill` refuses group ids, so this runs `kill -SIG -- -pgid`; failures (the group
+/// already gone) are ignored.
+priv fn signal_group(pgid: u32, sig: str) needs { std.sys.Process } {
+    let k = std.sys.command("/bin/kill")
+    k.args.push("-$sig")
+    k.args.push("--")
+    k.args.push("-$pgid")
+    let _ = std.sys.Process.run_status(k) catch {
+        std.sys.IoError { .. } => std.sys.Output { status: .Unknown, stdout: "", stderr: "" },
+    }
 }
 
 /// One bounded read: `.Some(n)` (0 = end of output) or `.None` when nothing arrived in time.
-priv fn read_slice(mut c: std.sys.IoChild, mut into: std.bytes.Bytes) -> Option<u64> fails { std.sys.IoError } {
+priv fn read_slice(mut c: std.sys.IoChild, stderr: bool, mut into: std.bytes.Bytes, timeout_ns: u64) -> Option<u64> fails { std.sys.IoError } {
     try {
-        .Some(c.read_stdout_within(mut into, READ_SLICE_NS)?)
+        let n = if stderr { c.read_stderr_within(mut into, timeout_ns)? } else { c.read_stdout_within(mut into, timeout_ns)? }
+        .Some(n)
     } catch {
         std.sys.IoError { kind, path } => if kind is .TimedOut { .None } else { fail std.sys.io(kind, path) },
     }
 }
 
-/// Writes every complete line in `buf` as `prefix + line` (one write per line) and keeps the
-/// incomplete tail; with `last`, the tail is written too, with a newline added.
-priv fn write_lines(prefix: str, mut buf: std.bytes.Bytes, last: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
+/// Writes every complete line in `buf` as `prefix + line` (one write per line, under `lock`)
+/// and keeps the incomplete tail; with `last`, the tail is written too, with a newline added.
+priv fn write_lines(prefix: str, mut buf: std.bytes.Bytes, last: bool, stderr: bool, lock: std.sync.Mutex<u8>) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let v = buf.view_of()
     let start: u64 = 0
     for i in 0..v.len() {
@@ -77,7 +141,7 @@ priv fn write_lines(prefix: str, mut buf: std.bytes.Bytes, last: bool) needs { s
             let line = std.bytes.Bytes.new()
             line.push_str(prefix)
             line.push_bytes(v[start..i + 1])
-            std.sys.Stdio.write_out(line.view_of())?
+            write_line(line, stderr, lock)?
             start = i + 1
         }
     }
@@ -86,13 +150,19 @@ priv fn write_lines(prefix: str, mut buf: std.bytes.Bytes, last: bool) needs { s
         line.push_str(prefix)
         line.push_bytes(v[start..v.len()])
         line.push_str("\n")
-        std.sys.Stdio.write_out(line.view_of())?
+        write_line(line, stderr, lock)?
         start = v.len()
     }
     if start > 0 {
         let rest = std.bytes.Bytes.new()
         rest.push_bytes(v[start..v.len()])
         buf = rest
+    }
+}
+
+priv fn write_line(line: std.bytes.Bytes, stderr: bool, lock: std.sync.Mutex<u8>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    lock.with { _held =>
+        if stderr { std.sys.Stdio.write_err_bytes(line.view_of())? } else { std.sys.Stdio.write_out(line.view_of())? }
     }
 }
 

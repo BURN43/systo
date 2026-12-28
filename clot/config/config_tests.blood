@@ -47,6 +47,165 @@ test "a field of the wrong type names the field" {
     assert msg.contains("dependsOn") || msg.contains("depends_on")
 }
 
+// --- package turbo.json (`extends`) ---
+
+const ROOT: str = """
+{
+  "tasks": {
+    "build": { "dependsOn": ["^build"], "outputs": ["dist/**"], "env": ["Z", "API_URL"], "inputs": ["src/**"] },
+    "test": {}
+  }
+}
+"""
+
+test "a package turbo.json replaces only the fields it sets" {
+    let t = resolved(ROOT, [("docs", "{ \"extends\": [\"//\"], \"tasks\": { \"build\": { \"outputs\": [\"out/**\"], \"env\": [\"DOCS_VAR\"] } } }")])?
+    let d = t.tasks.get("docs#build")?
+    assert d.outputs == .Some(["out/**"])
+    assert d.env == .Some(["DOCS_VAR"])
+    assert d.depends_on == .Some(["^build"])
+    assert d.inputs == .Some(["src/**"])
+    // the root definition is untouched for everyone else
+    assert t.tasks.get("build")?.outputs == .Some(["dist/**"])
+}
+
+test "$TURBO_EXTENDS$ appends to the inherited lists; env is sorted and deduplicated" {
+    let pkg = "{ \"extends\": [\"//\"], \"tasks\": { \"build\": { \"dependsOn\": [\"$$TURBO_EXTENDS$$\", \"test\"], \"outputs\": [\"out/**\", \"$$TURBO_EXTENDS$$\"], \"env\": [\"$$TURBO_EXTENDS$$\", \"B\", \"API_URL\"], \"passThroughEnv\": [\"$$TURBO_EXTENDS$$\", \"P\"] } } }"
+    let d = resolved(ROOT, [("docs", pkg)])?.tasks.get("docs#build")?
+    assert d.depends_on == .Some(["^build", "test"])
+    assert d.outputs == .Some(["dist/**", "out/**"])
+    assert d.env == .Some(["API_URL", "B", "Z"])
+    assert d.pass_through_env == .Some(["P"])
+}
+
+test "$TURBO_EXTENDS$ in the root turbo.json has nothing to extend and is dropped" {
+    let t = resolved("{ \"tasks\": { \"build\": { \"outputs\": [\"$$TURBO_EXTENDS$$\", \"dist/**\"] } } }", [])?
+    assert t.tasks.get("build")?.outputs == .Some(["dist/**"])
+}
+
+test "extends false alone removes the task from the package" {
+    let t = resolved(ROOT, [("docs", "{ \"extends\": [\"//\"], \"tasks\": { \"build\": { \"extends\": false } } }")])?
+    assert t.tasks.get("docs#build")?.is_excluded()
+    assert !(t.tasks.get("build")?.is_excluded())
+}
+
+test "extends false with fields starts from scratch" {
+    let t = resolved(ROOT, [("docs", "{ \"extends\": [\"//\"], \"tasks\": { \"build\": { \"extends\": false, \"outputs\": [\"x/**\"] } } }")])?
+    let d = t.tasks.get("docs#build")?
+    assert !d.is_excluded()
+    assert d.outputs == .Some(["x/**"])
+    assert d.depends_on == .None
+    assert d.env == .None
+}
+
+test "a root package#task key is the base for that package, not the bare task" {
+    let root = "{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"], \"env\": [\"API_URL\"] }, \"docs#build\": { \"outputs\": [\"scoped/**\"], \"env\": [\"S\"] } } }"
+    let d = resolved(root, [("docs", "{ \"extends\": [\"//\"], \"tasks\": { \"build\": { \"env\": [\"$$TURBO_EXTENDS$$\", \"DOCS_VAR\"] } } }")])?.tasks.get("docs#build")?
+    assert d.env == .Some(["DOCS_VAR", "S"])
+    assert d.outputs == .Some(["scoped/**"])
+    assert d.depends_on == .None
+}
+
+test "a package can define a task the root does not have" {
+    let t = resolved(ROOT, [("docs", "{ \"extends\": [\"//\"], \"tasks\": { \"deploy\": { \"dependsOn\": [\"build\"] } } }")])?
+    assert t.tasks.get("docs#deploy")?.depends_on == .Some(["build"])
+    assert t.tasks.lookup("deploy") == .None
+}
+
+test "extending another package layers root, then that package, then the own file" {
+    let docs = "{ \"extends\": [\"//\", \"lib\"], \"tasks\": { \"build\": { \"env\": [\"DOCS_VAR\"] } } }"
+    let lib = "{ \"extends\": [\"//\"], \"tasks\": { \"build\": { \"outputs\": [\"lib/**\"], \"cache\": false } } }"
+    let t = resolved(ROOT, [("docs", docs), ("lib", lib)])?
+    let d = t.tasks.get("docs#build")?
+    assert d.outputs == .Some(["lib/**"])
+    assert d.cache == .Some(false)
+    assert d.env == .Some(["DOCS_VAR"])
+    assert d.depends_on == .Some(["^build"])
+    let l = t.tasks.get("lib#build")?
+    assert l.env == .Some(["Z", "API_URL"])
+}
+
+test "extending a package without turbo.json names it" {
+    let msg = resolve_error(ROOT, [("docs", "{ \"extends\": [\"//\", \"lib\"], \"tasks\": {} }")])
+    assert msg.contains("docs/turbo.json")
+    assert msg.contains("`lib`")
+}
+
+test "a cycle in extends is shown" {
+    let msg = resolve_error(ROOT, [("docs", "{ \"extends\": [\"//\", \"lib\"] }"), ("lib", "{ \"extends\": [\"//\", \"docs\"] }")])
+    assert msg.contains("docs -> lib -> docs")
+}
+
+test "a package turbo.json must extend the root first" {
+    assert package_error("{ \"tasks\": {} }").contains("no \"extends\" key")
+    assert package_error("{ \"extends\": [], \"tasks\": {} }").contains("no \"extends\" key")
+    assert package_error("{ \"extends\": [\"lib\", \"//\"] }").contains("root of the workspace first")
+}
+
+test "a package turbo.json names tasks without the package" {
+    let msg = package_error("{ \"extends\": [\"//\"], \"tasks\": { \"docs#build\": {} } }")
+    assert msg.contains("\"docs#build\". Use \"build\" instead")
+}
+
+test "a package turbo.json refuses root-only keys by name" {
+    let msg = package_error("{ \"extends\": [\"//\"], \"globalEnv\": [\"X\"] }")
+    assert msg.contains("`globalEnv`")
+}
+
+test "harmless keys are accepted with a note" {
+    let src = "{ \"$$schema\": \"x\", \"ui\": \"stream\", \"daemon\": false, \"tags\": [], \"boundaries\": {}, \"telemetry\": false, \"futureFlags\": {}, \"noUpdateNotifier\": true, \"tasks\": { \"build\": { \"description\": \"d\" } } }"
+    let p = parse_root(src, "turbo.json")?
+    assert p.notes.len() == 9
+    assert p.notes[1].contains("`ui`")
+    let pk = parse_package("{ \"$$schema\": \"x\", \"extends\": [\"//\"], \"tags\": [\"a\"] }", "docs/turbo.json")?
+    assert pk.notes.len() == 2
+}
+
+test "a behaviour-changing key clot does not implement is an error naming it" {
+    assert turbo_error("{ \"global\": {}, \"tasks\": {} }").contains("`global`")
+    assert turbo_error("{ \"tasks\": { \"build\": { \"with\": [\"dev\"] } } }").contains("`tasks.build.with`")
+    assert turbo_error("{ \"tasks\": { \"build\": { \"lol\": 1 } } }").contains("`tasks.build.lol`")
+    assert turbo_error("{ \"envMode\": \"loose\", \"tasks\": {} }").contains("`envMode`")
+    assert turbo_error("{ \"envMode\": \"strict\", \"tasks\": {} }") == ""
+    assert turbo_error("{ \"extends\": [\"//\"], \"tasks\": {} }").contains("`extends`")
+}
+
+test "the cache directory: --cache-dir, else cacheDir, else .clot/cache" {
+    let none = parse_turbo("{}", "turbo.json")?
+    let set = parse_turbo("{ \"cacheDir\": \".cache/x\" }", "turbo.json")?
+    assert cache_dir(.None, none) == ".clot/cache"
+    assert cache_dir(.None, set) == ".cache/x"
+    assert cache_dir(.Some("/tmp/c"), set) == "/tmp/c"
+}
+
+/// The message `parse_package` fails with, or "" when it parses.
+priv fn package_error(src: str) -> str {
+    match try parse_package(src, "docs/turbo.json") {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}
+
+/// `resolve` over the root `src` and `(package name, turbo.json text)` pairs.
+priv fn resolved(src: str, pkgs: Vec<(str, str)>) -> TurboJson fails { clot.Error } {
+    let root = parse_turbo(src, "turbo.json")?
+    let list: Vec<PackageConfig> = []
+    for p in pkgs {
+        let (name, text) = p
+        let path = "$name/turbo.json"
+        list.push(PackageConfig { name: name.clone(), path: path.clone(), turbo: parse_package(text, path)?.turbo })
+    }
+    resolve(root, list)?
+}
+
+/// The message `resolved` fails with, or "" when it succeeds.
+priv fn resolve_error(src: str, pkgs: Vec<(str, str)>) -> str {
+    match try resolved(src, pkgs) {
+        .Ok(_) => "",
+        .Err(e) => e.message,
+    }
+}
+
 /// The message `parse_turbo` fails with, or "" when it parses.
 priv fn turbo_error(src: str) -> str {
     match try parse_turbo(src, "turbo.json") {
