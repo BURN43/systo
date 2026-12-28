@@ -41,6 +41,7 @@ priv fn prop_gen_selector(mut t: std.Tape) -> Selector {
         name_pattern: name,
         parent_dir: dir,
         match_dependencies: false,
+        git_range: .None,
     }
 }
 
