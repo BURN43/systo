@@ -220,6 +220,23 @@ test "a task that closes its output but keeps running can still be stopped" {
     }
 }
 
+test "a grandchild that ignores SIGTERM and holds no pipe is killed when its task is stopped" {
+    let g = clot.graph.TaskGraph { nodes: [node("server#dev", true, []), node("bad#dev", true, [])] }
+    let code = "exec sh -c \"$$SCRIPT\""
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-exec")?
+        let up = "${t.path()}/up"
+        let server = "(trap '' TERM; touch $up; exec sleep 42522 >/dev/null 2>&1) & echo up; wait"
+        let bad = "while [ ! -e $up ]; do sleep 0.05; done; exit 1"
+        let o = Options { root: "/tmp", command: fake_pm(code), continue_on_error: false, concurrency: 10, env: [.Some(["SCRIPT=$server", "PATH=/usr/bin:/bin"]), .Some(["SCRIPT=$bad", "PATH=/usr/bin:/bin"])] }
+        let rep = try run(g, o)
+        t.close()?
+        let r = rep?
+        assert outcomes(r.results) == [Outcome.Cancelled, Outcome.Failed]
+        assert !still_running("^sleep 42522")
+    }
+}
+
 test "Ctrl-C stops every task and leaves nothing running" {
     let g = clot.graph.TaskGraph { nodes: [node("a#dev", true, []), node("b#dev", true, []), node("c#dev", true, [0])] }
     provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {

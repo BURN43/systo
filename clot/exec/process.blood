@@ -27,7 +27,8 @@ pub struct Ended {
 /// mix. `env` (`NAME=value`) replaces the whole environment; `.None` inherits clot's.
 ///
 /// `stop` is read while the task runs: `STOP_GRACEFULLY` sends SIGTERM to the group, waits up
-/// to `STOP_GRACE_NS`, then kills the group; `STOP_NOW` kills it at once. When the process
+/// to `STOP_GRACE_NS`, then kills the group (also what is left of it after the process
+/// exited); `STOP_NOW` kills it at once. When the process
 /// exits but its group keeps a pipe open, the group is killed after `DRAIN_NS`.
 pub fn run_prefixed(argv: Vec<str>, cwd: str, env: Option<Vec<str>>, prefix: str, stop: std.sync.Atomic<u64>, lock: std.sync.Mutex<u8>) -> Ended needs { std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let cmd = std.sys.command(argv[0])
@@ -105,7 +106,37 @@ priv fn pump(prefix: str, move c: std.sys.IoChild, stop: std.sync.Atomic<u64>, l
         write_lines(prefix, mut err, true, true, lock)?
         return Ended { exit: leader ?? std.sys.Exit.Signal { number: 9 }, stopped }
     }
-    Ended { exit: c.close_exit()?, stopped }
+    let exit = c.close_exit()?
+    if stopped { finish_group(pid, term_at) }
+    Ended { exit, stopped }
+}
+
+/// After a stop, once the task's own process is gone: what is left of its process group (a
+/// grandchild that ignores SIGTERM and holds none of the task's pipes) gets the rest of the
+/// grace period, then SIGKILL, so nothing outlives the run.
+priv fn finish_group(pgid: u32, term_at: u64) needs { std.sys.Process, std.sys.Clock } {
+    while group_alive(pgid) {
+        if std.sys.Clock.now() - term_at > STOP_GRACE_NS {
+            signal_group(pgid, "KILL")
+            return
+        }
+        std.time.sleep(std.time.millis(GROUP_POLL_MS))
+    }
+}
+
+/// How often `finish_group` looks whether the group is gone.
+priv const GROUP_POLL_MS: i64 = 50
+
+/// Whether the process group `pgid` still has a member (`kill -0 -- -pgid`).
+priv fn group_alive(pgid: u32) -> bool needs { std.sys.Process } {
+    let k = std.sys.command("/bin/kill")
+    k.args.push("-0")
+    k.args.push("--")
+    k.args.push("-$pgid")
+    let out = std.sys.Process.run_status(k) catch {
+        std.sys.IoError { .. } => std.sys.Output { status: .Unknown, stdout: "", stderr: "" },
+    }
+    out.status == (std.sys.Exit.Code { code: 0 })
 }
 
 /// SIGTERM (or another signal by name) to the process group `pgid`. `abort` can only SIGKILL

@@ -43,6 +43,9 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
     } else {
         clot.graph.build_scoped(ws, turbo, opts.tasks, clot.filter.select(ws, opts.filters)?)?
     }
+    let concurrency = if opts.concurrency_given { opts.concurrency } else { clot.config.concurrency(turbo)? ?? opts.concurrency }
+    // as Turborepo: a dry run checks the dependencies on persistent tasks, not the concurrency
+    clot.graph.check_persistent(g, if opts.dry == clot.cli.DryMode.Off { .Some(concurrency) } else { .None })?
     let info = clot.summary.RunInfo {
         id: run_id(),
         command: "clot ${std.text.join(args, " ")}",
@@ -64,7 +67,7 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         root: root.clone(),
         command: clot.exec.script_command(ws.package_manager),
         continue_on_error: opts.continue_on_error,
-        concurrency: opts.concurrency,
+        concurrency,
         env: child_envs(envs, hashes),
     }
     let report = clot.exec.run(g, exec_opts)?
@@ -102,6 +105,9 @@ priv fn task_facts(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, opt
 
 /// `HIT` when the cache has an entry for `hash`, else `MISS`.
 /// Extension point (T5): there is no cache yet, so every task misses; the cache lookup goes here.
+/// Persistent tasks: Turborepo 2.11.17 stores and replays one that exits 0 on its own unless
+/// it has `cache: false` (probed with the pinned binary); the design says persistent tasks are
+/// not cached. Not caching them only costs a miss, never a wrong hit.
 priv fn cache_status(_n: clot.graph.TaskNode, _hash: str, _opts: clot.cli.RunOptions) -> str {
     "MISS"
 }
