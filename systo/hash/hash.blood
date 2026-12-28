@@ -426,6 +426,15 @@ priv fn global_part_cached(ws: systo.workspace.Workspace, turbo: systo.config.Tu
         }
     }
     put(mut h, local_deps_part(ws.root, "")?)
+    // Blood workspace files at the root affect every task: the member list, the root package,
+    // the lockfile and toolchain pin, and the lint config.
+    put(mut h, "systo-blood-v1")
+    for name in ["workspace.blood", "package.blood", "package.lock", ".blood-version", "blood-lint.json"] {
+        let p = std.path.join(ws.root, name.clone())
+        let .Some(kind) = kind_on_disk_hash(p.clone())? else { continue }
+        put(mut h, name)
+        put(mut h, cached_file(mut cache, p, kind)?)
+    }
     let closure: Set<str> = Set.new()
     let todo = ws.root_package.deps.clone()
     while !todo.is_empty() {
@@ -777,8 +786,14 @@ priv fn task_files_cached(ws: systo.workspace.Workspace, dir: str, inputs: Optio
     let skip: Vec<str> = [".systo"]
     let abs = systo.workspace.join_rel(ws.root, dir)
     let mut_entries = systo.inputs.select_cached(ws.root, abs, inputs, skip, mut icache, config_file)?
-    let entries = if inputs is .Some(_) {
+    let default_inputs = match inputs {
+        .None => true,
+        .Some(globs) => globs.is_empty(),
+    }
+    let entries = if default_inputs {
+        if outputs is .Some(outs) { systo.inputs.without_outputs(ws.root, abs, outs, mut_entries)? } else { mut_entries }
+    } else {
         if outputs is .Some(outs) { systo.inputs.add_tracked_outputs_cached(ws.root, abs, outs, mut_entries, mut icache)? } else { mut_entries }
-    } else { mut_entries }
+    }
     files_cached(abs, entries, mut cache, mut scache)?
 }

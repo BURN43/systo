@@ -204,7 +204,7 @@ pub fn with_config_files(dir: str, entries: Vec<Entry>, turbo_source: str = "") 
         if e.path == "turbo.json" && has_source { continue }
         out.push(e.clone())
     }
-    for name in ["package.json", "systo.toml", "workspace.blood", "package.blood"] {
+    for name in ["package.json", "systo.toml", "workspace.blood", "package.blood", "package.lock", ".blood-version", "blood-lint.json"] {
         let known = false
         for e in out {
             if e.path == name { known = true }

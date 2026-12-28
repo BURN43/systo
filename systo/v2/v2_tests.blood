@@ -305,3 +305,105 @@ outputs = ["out/artifact.txt"]
         assert ra2 == "ran\nran\n" && rb2 == "ran\nran\n" && rc2 == "ran\nran\n"
     }
 }
+
+@timeout(ms: 120000)
+test "Blood inputs: workspace files and package.lock changes miss every task" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-inputs")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n    entry: \"app.main\"\n}\n")
+        let r3 = try t_put("$root/.blood-version", "0.0.25\n")
+        let r4 = try t_put("$root/package.lock", "Lock { deps: [] }\n")
+        let r5 = try t_put("$root/app/package.lock", "Lock { deps: [] }\n")
+        let r6 = try t_put("$root/blood-lint.json", "{}\n")
+        let r7 = try t_put("$root/systo.toml", """
+[tasks.build]
+command = "echo ran >> runs.txt"
+outputs = ["runs.txt"]
+""")
+        let cache = "$root/cache"
+        let code1 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out1 = stdout_text()
+        let runs1 = t_read("$root/app/runs.txt")
+        let code2 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out2 = stdout_text()
+        let runs2 = t_read("$root/app/runs.txt")
+        let r8 = try t_put("$root/.blood-version", "0.0.26\n")
+        let code3 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out3 = stdout_text()
+        let runs3 = t_read("$root/app/runs.txt")
+        let r9 = try t_put("$root/package.lock", "Lock { deps: [] }\n// edited\n")
+        let code4 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out4 = stdout_text()
+        let r10 = try t_put("$root/app/package.lock", "Lock { deps: [] }\n// member\n")
+        let code5 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out5 = stdout_text()
+        let r11 = try t_put("$root/blood-lint.json", "{\"allow\": []}\n")
+        let code6 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out6 = stdout_text()
+        let r12 = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n// edited\n")
+        let code7 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out7 = stdout_text()
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        r6?
+        r7?
+        r8?
+        r9?
+        r10?
+        r11?
+        r12?
+        assert code1 == 0 && out1.contains("cache miss") && runs1 == "ran\n"
+        assert code2 == 0 && out2.contains("cache hit") && runs2 == "ran\n"
+        assert code3 == 0 && out3.contains("cache miss") && runs3 == "ran\nran\n"
+        assert code4 == 0 && out4.contains("cache miss")
+        assert code5 == 0 && out5.contains("cache miss")
+        assert code6 == 0 && out6.contains("cache miss")
+        assert code7 == 0 && out7.contains("cache miss")
+    }
+}
+
+@timeout(ms: 120000)
+test "declared outputs are left out of default inputs, so a second build is a cache hit" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-outputs")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n    entry: \"app.main\"\n}\n")
+        let r3 = try t_put("$root/systo.toml", """
+[tasks.build]
+command = "mkdir -p out && echo built > out/app && echo ran >> runs.txt"
+outputs = ["out/app", "runs.txt"]
+""")
+        let cache = "$root/cache"
+        let code1 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out1 = stdout_text()
+        let built1 = t_read("$root/app/out/app")
+        let code2 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out2 = stdout_text()
+        let runs = t_read("$root/app/runs.txt")
+        let r4 = try t_put("$root/app/out/app", "stale")
+        let code3 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out3 = stdout_text()
+        let built3 = t_read("$root/app/out/app")
+        let r5 = try t_put("$root/app/runs.txt", "clean")
+        let code4 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out4 = stdout_text()
+        let runs4 = t_read("$root/app/runs.txt")
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        assert code1 == 0 && out1.contains("cache miss") && built1 == "built\n"
+        assert code2 == 0 && out2.contains("cache hit") && runs == "ran\n"
+        assert code3 == 0 && out3.contains("cache hit") && built3 == "built\n"
+        assert code4 == 0 && out4.contains("cache hit") && runs4 == "ran\n"
+    }
+}
