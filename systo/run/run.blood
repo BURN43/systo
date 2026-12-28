@@ -91,7 +91,7 @@ pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
     let envs = systo.env.graph(ws, g, systo.env.current()?, systo.env.settings(turbo, opts.env_mode, opts.framework_inference)?)
     let hashes = systo.hash.graph(ws, turbo, g, envs, config_abs)?
     let max_bytes = systo.config.cache_max_size(turbo)?
-    let plans = cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)), max_bytes)?
+    let plans = cache_plans(g, hashes, opts, root, std.path.normalize(std.path.join(root, cache_dir)), max_bytes, config_abs.clone())?
     let trace = opts.verbosity >= 2
     if trace {
         for i in 0..g.nodes.len() {
@@ -172,7 +172,7 @@ priv fn cache_status(plan: Option<systo.cache.Plan>) -> str needs { std.sys.Fs }
 /// reads nor writes; `--force` doesn't read but writes; `--cache=local:…` limits both; the log
 /// mode is `--output-logs`, else the task's `outputLogs`, else `full`. `cache_dir` is absolute.
 /// Persistent tasks are not special-cased: Turborepo stores and replays one that exits 0.
-pub fn cache_plans(g: systo.graph.TaskGraph, hashes: Vec<systo.hash.TaskHash>, opts: systo.cli.RunOptions, root: str, cache_dir: str, max_bytes: Option<u64> = .None) -> Vec<Option<systo.cache.Plan>> fails { systo.Error } {
+pub fn cache_plans(g: systo.graph.TaskGraph, hashes: Vec<systo.hash.TaskHash>, opts: systo.cli.RunOptions, root: str, cache_dir: str, max_bytes: Option<u64> = .None, config_file: Option<str> = .None) -> Vec<Option<systo.cache.Plan>> fails { systo.Error } {
     let out: Vec<Option<systo.cache.Plan>> = []
     for i in 0..g.nodes.len() {
         let n = g.nodes[i].clone()
@@ -194,6 +194,10 @@ pub fn cache_plans(g: systo.graph.TaskGraph, hashes: Vec<systo.hash.TaskHash>, o
             package_dir: systo.workspace.join_rel(root, n.dir),
             outputs: n.definition.outputs.clone() ?? [],
             logs,
+            inputs: n.definition.inputs.clone(),
+            output_spec: n.definition.outputs.clone(),
+            config_file: (config_file ?? "").clone(),
+            pre_files: hashes[i].files.clone(),
             compress: opts.cache_compress,
             max_bytes,
         }))

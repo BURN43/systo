@@ -308,13 +308,17 @@ priv fn run_one(node: systo.graph.TaskNode, opts: Options, env: Option<Vec<str>>
         say_err(lock, "systo: ${node.id}: `${std.text.join(argv, " ")}` exited with $code")
     }
     if outcome == Outcome.Succeeded && write && plan is .Some(p) {
-        let pruned: u64 = if p.force && systo.cache.has(p) { 1 } else { 0 }
-        let r = try systo.cache.store(p, log.into_vec())
-        if r is .Err(e) {
-            say_err(lock, "systo: ${node.id}: warning: not stored in the cache: ${e.message}")
-        } else if opts.trace {
-            trace(lock, node.id, "outputs collected ${count_outputs(p)}")
-            trace(lock, node.id, "pruned entries $pruned")
+        if inputs_changed(p) {
+            say_err(lock, "systo: ${node.id}: inputs changed while the task ran; not storing in the cache")
+        } else {
+            let pruned: u64 = if p.force && systo.cache.has(p) { 1 } else { 0 }
+            let r = try systo.cache.store(p, log.into_vec())
+            if r is .Err(e) {
+                say_err(lock, "systo: ${node.id}: warning: not stored in the cache: ${e.message}")
+            } else if opts.trace {
+                trace(lock, node.id, "outputs collected ${count_outputs(p)}")
+                trace(lock, node.id, "pruned entries $pruned")
+            }
         }
     }
     if opts.trace {
@@ -326,6 +330,22 @@ priv fn run_one(node: systo.graph.TaskNode, opts: Options, env: Option<Vec<str>>
         started_at: started,
         ended_at: ended_at,
     }
+}
+
+/// Whether the task's inputs differ now from the files hashed before it ran.
+priv fn inputs_changed(p: systo.cache.Plan) -> bool needs { std.sys.Fs } {
+    let now = systo.hash.recheck_inputs(p.root, p.package_dir, p.inputs.clone(), p.output_spec.clone(), p.config_file.clone(), p.pre_files.clone()) catch {
+        _ => return true,
+    }
+    if now.len() != p.pre_files.len() { return true }
+    let a = p.pre_files.clone()
+    let b = now.clone()
+    a.sort_by { x, y => x.path.cmp(y.path) }
+    b.sort_by { x, y => x.path.cmp(y.path) }
+    for i in 0..a.len() {
+        if a[i].path != b[i].path || a[i].hash != b[i].hash { return true }
+    }
+    false
 }
 
 /// How many output entries the plan's globs collect, for `-vv` tracing.

@@ -553,3 +553,33 @@ test "turbo.jsonc is loaded and both turbo.json and turbo.jsonc are refused" {
         assert code2 != 0 && err.contains("Found both turbo.json and turbo.jsonc")
     }
 }
+
+@timeout(ms: 120000)
+test "an input edited while the task runs is not stored under the old hash" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-race")?
+        let root = t.path()
+        let r = try {
+            put("$root/package.json", "{ \"name\": \"pkg\", \"private\": true, \"packageManager\": \"npm@11.0.0\", \"scripts\": { \"build\": \"node build.mjs\" } }")?
+            put("$root/build.mjs", "import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'; writeFileSync('src/a.txt', 'v3\\n'); mkdirSync('dist', { recursive: true }); writeFileSync('dist/o', readFileSync('src/a.txt'));\n")?
+            put("$root/turbo.json", "{ \"tasks\": { \"build\": { \"inputs\": [\"src/**\"], \"outputs\": [\"dist/**\"] } } }")?
+            put("$root/src/a.txt", "v2\n")?
+        }
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let code = systo.run.execute(["run", "build"], root)
+        let err = stderr_text()
+        let r2 = try put("$root/src/a.txt", "v2\n")
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Stdio.Capture.clear_stderr()
+        let dry = systo.run.execute(["run", "build", "--dry=json"], root)
+        let out = stdout_text()
+        t.close()?
+        r?
+        r2?
+        assert code == 0
+        assert err.contains("inputs changed while the task ran; not storing in the cache")
+        assert dry == 0
+        assert !out.contains("\"HIT\"")
+    }
+}

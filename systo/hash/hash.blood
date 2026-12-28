@@ -495,6 +495,35 @@ priv fn matches_any(globs: Vec<str>, rel: str) -> bool {
     false
 }
 
+/// The inputs of a task as they are on disk right now, for checking after a task ran.
+pub fn recheck_inputs(root: str, abs_dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, config_file: str = "", pre: Vec<FileHash> = []) -> Vec<FileHash> needs { std.sys.Fs } fails { systo.Error } {
+    if inputs is .Some(globs) && !globs.is_empty() {
+        let entries = systo.inputs.recheck_select(root, abs_dir, globs, config_file)?
+        if outputs is .Some(outs) {
+            entries = systo.inputs.add_tracked_outputs_cached(root, abs_dir, outs, entries, mut systo.inputs.Cache.new())?
+        }
+        let out: Vec<FileHash> = []
+        for e in entries {
+            let full = if e.source != "" { e.source.clone() } else { std.path.join(abs_dir, e.path) }
+            let .Some(kind) = kind_on_disk_hash(full.clone())? else {
+                fail systo.Error { message: "input vanished: $full" }
+            }
+            let h = if e.index != "" { index_hash(e.index) } else { file(full, kind)? }
+            out.push(FileHash { path: e.path.clone(), hash: h })
+        }
+        return out
+    }
+    let out: Vec<FileHash> = []
+    for f in pre {
+        let full = std.path.normalize(std.path.join(abs_dir, f.path))
+        let .Some(kind) = kind_on_disk_hash(full.clone())? else {
+            fail systo.Error { message: "input vanished: $full" }
+        }
+        out.push(FileHash { path: f.path.clone(), hash: file(full, kind)? })
+    }
+    out
+}
+
 /// The package's external dependencies: the hash of its closure in the lockfile. `""` when the
 /// lockfile isn't parsed (yarn, bun, none): then the lockfile is part of `global_part`.
 priv fn external_deps_part(lock: systo.lockfile.Lockfile, dir: str) -> str {

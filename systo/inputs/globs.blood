@@ -50,6 +50,63 @@ pub fn select_cached(root: str, dir: str, inputs: Option<Vec<str>>, skip: Vec<st
     out
 }
 
+/// The explicit-input selection without reading git/config env, for the post-run check.
+pub fn recheck_select(root: str, dir: str, inputs: Vec<str>, turbo_source: str = "") -> Vec<Entry> needs { std.sys.Fs } fails { systo.Error } {
+    let includes: Vec<str> = []
+    let excludes: Vec<str> = []
+    let with_default = false
+    for g in inputs {
+        if g == "$$TURBO_DEFAULT$$" {
+            with_default = true
+        } else if g.starts_with("!") {
+            excludes.push(pattern(root, dir, PatternSpec { raw: g[1..g.len()].clone(), field: "inputs" })?)
+        } else {
+            includes.push(pattern(root, dir, PatternSpec { raw: g.clone(), field: "inputs" })?)
+        }
+    }
+    let never = std.path.join(root, ".systo")
+    if !with_default {
+        return with_config_files(dir, walk_globs(dir, includes, excludes, never, true)?, turbo_source)?
+    }
+    let found = with_config_files(dir, list_default_noenv(dir)?, turbo_source)?
+    for e in walk_globs(dir, includes, [], never, true)? { found.push(e.clone()) }
+    let out: Vec<Entry> = []
+    let seen: Set<str> = Set.new()
+    for e in found {
+        if matches_any(excludes, e.path, false) { continue }
+        if seen.insert(e.path.clone()) { out.push(e.clone()) }
+    }
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
+/// Default files for the post-run check: the same ignore-aware walk without git index/env.
+priv fn list_default_noenv(dir: str) -> Vec<Entry> needs { std.sys.Fs } fails { systo.Error } {
+    let out: Vec<Entry> = []
+    let seen: Set<str> = Set.new()
+    let never = std.path.join(std.path.parent(dir) ?? "/", ".systo")
+    walk_all(dir, "", never, mut out, mut seen)?
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
+priv fn walk_all(dir: str, rel: str, never: str, mut out: Vec<Entry>, mut seen: Set<str>) needs { std.sys.Fs } fails { systo.Error } {
+    let abs = if rel == "" { std.path.normalize(dir) } else { std.path.join(dir, rel) }
+    if abs == never || abs.starts_with("$never/") { return }
+    let entries = std.sys.Fs.list(abs) catch {
+        std.sys.IoError { .. } => return,
+    }
+    for e in entries {
+        if e.name == "node_modules" || e.name == ".systo" || e.name == ".git" { continue }
+        let child = if rel == "" { e.name.clone() } else { "$rel/${e.name}" }
+        if e.kind == std.sys.FileKind.Dir {
+            walk_all(dir, child, never, mut out, mut seen)?
+        } else if seen.insert(child.clone()) {
+            out.push(Entry { path: child.clone(), kind: e.kind })
+        }
+    }
+}
+
 /// What `walk_globs` can't see: the sparse-checkout files of the repository that `includes`
 /// match and `excludes` don't, relative to `dir`.
 priv fn sparse_matches_cached(root: str, dir: str, includes: Vec<str>, excludes: Vec<str>, mut cache: Cache) -> Vec<Entry> needs { std.sys.Fs } fails { systo.Error } {

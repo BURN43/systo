@@ -40,6 +40,14 @@ pub struct Plan {
     /// the task's `outputs` globs
     pub outputs: Vec<str>,
     pub logs: LogMode,
+    /// the task definition's `inputs` (`None` = default files), for the post-run check
+    pub inputs: Option<Vec<str>> = .None,
+    /// the task definition's `outputs` (`None` = absent), for the post-run check
+    pub output_spec: Option<Vec<str>> = .None,
+    /// the exact root config file when `--config` was used
+    pub config_file: str = "",
+    /// the task's input files as hashed before it ran
+    pub pre_files: Vec<systo.hash.FileHash> = [],
     /// store output files zstd-compressed (entry format version 2)
     pub compress: bool = false,
     /// after storing, prune least-recently-used entries until the cache is at most this many
