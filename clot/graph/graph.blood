@@ -31,6 +31,39 @@ pub fn TaskGraph.dependents(g: TaskGraph, i: u64) -> Vec<u64> {
     out
 }
 
+/// Whether `n` is a persistent task (a dev server: runs until stopped). A node whose package
+/// has no such script is none, as in Turborepo.
+pub fn TaskNode.is_persistent(n: TaskNode) -> bool {
+    n.script is .Some(_) && n.definition.persistent == .Some(true)
+}
+
+/// Checks Turborepo's rules for persistent tasks and fails listing every violation: nothing
+/// may depend on a persistent task, and in a real run (`concurrency` given; a dry run passes
+/// `.None`) the persistent tasks must leave a slot free: fewer of them than `concurrency`.
+pub fn check_persistent(g: TaskGraph, concurrency: Option<u64>) fails { clot.Error } {
+    let problems: Vec<str> = []
+    for n in g.nodes {
+        for d in n.deps {
+            if g.nodes[d].is_persistent() {
+                problems.push("\"${g.nodes[d].id}\" is a persistent task, \"${n.id}\" cannot depend on it")
+            }
+        }
+    }
+    problems.sort()
+    if concurrency is .Some(c) {
+        let count: u64 = 0
+        for n in g.nodes {
+            if n.is_persistent() { count += 1 }
+        }
+        if count >= c {
+            problems.push("You have $count persistent tasks but `clot` is configured for concurrency of $c. Set `--concurrency` to at least ${count + 1} or configure `\"concurrency\"` in `turbo.json`")
+        }
+    }
+    if !problems.is_empty() {
+        fail clot.Error { message: "invalid task configuration:\n  ${std.text.join(problems, "\n  ")}" }
+    }
+}
+
 /// Builds the task graph for running `tasks` (`build`, or `pkg#build`) in every package of
 /// `ws`, following `dependsOn` (`^task`, `task`, `pkg#task`). Fails on unknown tasks or
 /// packages and on cycles (the message shows the cycle).

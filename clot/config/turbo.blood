@@ -29,6 +29,8 @@ pub struct TurboJson {
     pub global_pass_through_env: Option<Vec<str>> = .None,
     pub cache_dir: Option<str> = .None,
     pub env_mode: Option<str> = .None,
+    /// most tasks running at once, a whole number as a string (`"4"`), as in Turborepo
+    pub concurrency: Option<str> = .None,
 }
 
 /// A parsed `turbo.json` and the notes about keys clot accepts but ignores (shown with `-v`).
@@ -128,17 +130,33 @@ pub fn cache_dir(cli: Option<str>, root: TurboJson) -> str {
     DEFAULT_CACHE_DIR
 }
 
+/// The root turbo.json's `concurrency` as a number of tasks, or `.None` when it has none.
+/// Percentages are not supported yet.
+pub fn concurrency(root: TurboJson) -> Option<u64> fails { clot.Error } {
+    let .Some(v) = root.concurrency.clone() else { return .None }
+    if v.ends_with("%") {
+        fail clot.Error { message: "turbo.json: `\"concurrency\": \"$v\"`: percentages are not supported yet" }
+    }
+    let n = std.num.parse_u64(v) catch {
+        _e => fail clot.Error { message: "turbo.json: `\"concurrency\": \"$v\"`: expected a number of tasks" },
+    }
+    if n == 0 {
+        fail clot.Error { message: "turbo.json: `\"concurrency\": \"$v\"`: must be at least 1" }
+    }
+    .Some(n)
+}
+
 pub const DEFAULT_CACHE_DIR: str = ".clot/cache"
 
 /// Top-level keys clot reads.
 priv fn is_root_key(k: str) -> bool {
-    let known: Vec<str> = ["tasks", "globalDependencies", "globalEnv", "globalPassThroughEnv", "cacheDir", "envMode"]
+    let known: Vec<str> = ["tasks", "globalDependencies", "globalEnv", "globalPassThroughEnv", "cacheDir", "envMode", "concurrency"]
     known.contains(k)
 }
 
 /// Top-level keys that change neither the task graph nor the hash nor the outputs.
 priv fn is_harmless_root_key(k: str) -> bool {
-    let known: Vec<str> = ["$$schema", "ui", "daemon", "tags", "boundaries", "telemetry", "futureFlags", "noUpdateNotifier", "remoteCache", "concurrency", "dangerouslyDisablePackageManagerCheck", "cacheMaxAge", "cacheMaxSize", "agentGuidance", "experimentalObservability", "//"]
+    let known: Vec<str> = ["$$schema", "ui", "daemon", "tags", "boundaries", "telemetry", "futureFlags", "noUpdateNotifier", "remoteCache", "dangerouslyDisablePackageManagerCheck", "cacheMaxAge", "cacheMaxSize", "agentGuidance", "experimentalObservability", "//"]
     known.contains(k)
 }
 

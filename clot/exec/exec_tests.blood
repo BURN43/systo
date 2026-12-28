@@ -150,15 +150,19 @@ test "fail-fast stops running siblings, grandchildren included, through their SI
 test "a task that ignores SIGTERM is killed after the grace period" {
     let g = clot.graph.TaskGraph { nodes: [node("stubborn#dev", true, []), node("bad#dev", true, [])] }
     let code = "exec sh -c \"$$SCRIPT\""
-    let stubborn = "trap '' TERM; echo up; sleep 42518 & wait"
-    let o = Options { root: "/tmp", command: fake_pm(code), continue_on_error: false, concurrency: 10, env: [.Some(["SCRIPT=$stubborn", "PATH=/usr/bin:/bin"]), .Some(["SCRIPT=sleep 0.3; exit 1", "PATH=/usr/bin:/bin"])] }
-    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
-        let t0 = std.sys.Clock.now()
-        let rep = run(g, o)?
-        let took = std.sys.Clock.now() - t0
-        assert outcomes(rep.results) == [Outcome.Cancelled, Outcome.Failed]
-        assert took >= STOP_GRACE_NS
-        assert took < STOP_GRACE_NS + 3_000_000_000
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-exec")?
+        // `bad` fails only once `stubborn` ignores SIGTERM, however slow the machine is
+        let up = "${t.path()}/up"
+        let stubborn = "trap '' TERM; touch $up; sleep 42518 & wait"
+        let bad = "while [ ! -e $up ]; do sleep 0.05; done; exit 1"
+        let o = Options { root: "/tmp", command: fake_pm(code), continue_on_error: false, concurrency: 10, env: [.Some(["SCRIPT=$stubborn", "PATH=/usr/bin:/bin"]), .Some(["SCRIPT=$bad", "PATH=/usr/bin:/bin"])] }
+        let rep = try run(g, o)
+        t.close()?
+        let r = rep?
+        assert outcomes(r.results) == [Outcome.Cancelled, Outcome.Failed]
+        // SIGTERM went out after `bad` ended; the stubborn task lived on for the whole grace
+        assert r.results[0].ended_at - r.results[1].ended_at >= STOP_GRACE_NS
         assert !still_running("sleep 42518")
     }
 }
@@ -213,6 +217,23 @@ test "a task that closes its output but keeps running can still be stopped" {
         assert outcomes(rep.results) == [Outcome.Cancelled, Outcome.Failed]
         assert std.sys.Clock.now() - t0 < 5_000_000_000
         assert !still_running("sleep 42520")
+    }
+}
+
+test "a grandchild that ignores SIGTERM and holds no pipe is killed when its task is stopped" {
+    let g = clot.graph.TaskGraph { nodes: [node("server#dev", true, []), node("bad#dev", true, [])] }
+    let code = "exec sh -c \"$$SCRIPT\""
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-exec")?
+        let up = "${t.path()}/up"
+        let server = "(trap '' TERM; touch $up; exec sleep 42522 >/dev/null 2>&1) & echo up; wait"
+        let bad = "while [ ! -e $up ]; do sleep 0.05; done; exit 1"
+        let o = Options { root: "/tmp", command: fake_pm(code), continue_on_error: false, concurrency: 10, env: [.Some(["SCRIPT=$server", "PATH=/usr/bin:/bin"]), .Some(["SCRIPT=$bad", "PATH=/usr/bin:/bin"])] }
+        let rep = try run(g, o)
+        t.close()?
+        let r = rep?
+        assert outcomes(r.results) == [Outcome.Cancelled, Outcome.Failed]
+        assert !still_running("^sleep 42522")
     }
 }
 
