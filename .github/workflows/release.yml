@@ -18,6 +18,8 @@ on:
       - .github/workflows/release.yml
       - install.sh
       - npm/**
+      - packaging/**
+      - scripts/release-local.sh
       - test/install.test.sh
 
 permissions: { contents: read }

@@ -113,6 +113,7 @@ else
   skip "parity: expected failures only shrink" "no base ref; pass --base"
 fi
 step "install.sh tests" sh test/install.test.sh
+step "homebrew formula tests" sh packaging/homebrew/test.sh
 step "npm staging tests" node --test npm/test/stage.test.mjs
 step "npm e2e (npx clot --version)" sh npm/test/e2e.sh out/clot --version
 

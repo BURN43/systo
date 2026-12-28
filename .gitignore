@@ -1,6 +1,7 @@
 .clot/
 .scratch/
 /out/
+/dist/
 *.o
 .DS_Store
 node_modules/
