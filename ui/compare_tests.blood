@@ -184,7 +184,7 @@ test "speed headline and plan checks summarise the comparison" {
     let d = diff_dry(t, c)
     assert checks_line(d) == "Same 3 tasks · same dependencies · same inputs"
     let bad = diff_dry(t, parse_dry("{\"tasks\":[{\"taskId\":\"web#build\",\"inputs\":[\"web/a.ts\"],\"dependencies\":[]}]}"))
-    assert checks_line(bad) == "Plans differ: the task list differs (Turborepo 3, hemo 1) and inputs differ on 1 task and dependencies differ on 1 task."
+    assert checks_line(bad) == "Task list differs (Turborepo 3, hemo 1) · inputs differ on 1 task · dependencies differ on 1 task."
     let failed = diff_dry(t, parse_dry("not json"))
     assert checks_line(failed) == "Comparison not available"
     assert result_summary(800u64, 2100u64, d) == "hemo 800ms · Turborepo 2.1s · 2.6× faster · Same 3 tasks · same dependencies · same inputs"
@@ -244,7 +244,7 @@ test "mismatch line names what differs" {
  {"taskId":"web#lint","inputs":["web/a.ts"],"dependencies":[]}
 ]}
 """)
-    assert mismatch_line(diff_dry(t, input_only)) == "Plans differ: inputs differ on 1 task."
+    assert mismatch_line(diff_dry(t, input_only)) == "Inputs differ on 1 task."
     let failed = diff_dry(t, parse_dry("not json"))
     assert mismatch_line(failed).is_empty()
     assert checks_line(failed) == "Comparison not available"
@@ -594,7 +594,7 @@ test "mismatch result names the difference and opens Details from See difference
     assert scene.rect_of(result.child("checks-row").child("see-differences")) is .Some(_)
     assert scene.rect_of(result.child("checks-row").child("check-mark")) is .None
     match state.compare.dry {
-        .Some(d) => assert mismatch_line(d.diff) == "Plans differ: inputs differ on 1 task and dependencies differ on 1 task.",
+        .Some(d) => assert mismatch_line(d.diff) == "Inputs differ on 1 task · dependencies differ on 1 task.",
         .None => assert false,
     }
 
@@ -670,6 +670,8 @@ test "error state shows one human sentence, a next action and raw output only un
     assert scene.rect_of(card.child("error-title")) is .Some(_)
     assert scene.rect_of(card.child("error-hint")) is .Some(_)
     assert scene.rect_of(card.child("error-actions").child("error-primary")) is .Some(_)
+    assert scene.rect_of(card.child("error-actions").child("error-choose")) is .Some(_)
+    assert scene.rect_of(card.child("error-url")) is .Some(_)
     assert scene.rect_of(card.child("details")) is .None
     assert error_title(state.compare) == "The repository could not be cloned."
     assert error_action(state.compare) == "clone"
@@ -1013,4 +1015,30 @@ test "hero is red only for a matching, clearly faster plan" {
     assert !hero_loud(true, 1000u64, 1020u64)
     assert !hero_loud(true, 1000u64, 1050u64)
     assert !hero_loud(true, 0u64, 800u64)
+}
+
+test "clone error keeps the URL editable and offers Choose another folder" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let state = initial_state()
+        state.compare = demo_compare("error")
+        let _ = apply_compare(mut state, .UrlText { text: "https://github.com/acme/fixed-repo" })
+        // Editing the URL keeps the error card (and its Try again / Choose buttons) on screen.
+        assert state.compare.repo_error == "The repository could not be cloned."
+        assert state.compare.path == "https://github.com/acme/fixed-repo"
+        assert is_clone_error(state.compare)
+        assert error_action(state.compare) == "clone"
+        let root = ui.key("root")
+        let card = root.child("center").child("column").child("body").child("stage-error").child("error-card")
+        let shell = ui.FakeShell {}
+        let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+        let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+        assert scene.rect_of(card.child("error-url")) is .Some(_)
+        assert scene.rect_of(card.child("error-actions").child("error-primary")) is .Some(_)
+        assert scene.rect_of(card.child("error-actions").child("error-choose")) is .Some(_)
+        // The title is not repeated in the sentence: the label above carries "Plans differ".
+        match demo_compare("mismatch").dry {
+            .Some(d) => assert !mismatch_line(d.diff).contains("Plans differ"),
+            .None => assert false,
+        }
+    }
 }

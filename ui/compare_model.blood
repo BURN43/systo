@@ -280,25 +280,30 @@ fn plural(n: u64, word: str) -> str {
     if n == 1u64 { "${n} ${word}" } else { "${n} ${word}s" }
 }
 
-/// One-sentence explanation of what differs between two plans; "" when they match.
+/// The facts about what differs between two plans, e.g.
+/// "Inputs differ on 1 task · dependencies differ on 1 task."; "" when they match.
+/// The caller shows the "Plans differ" label, so the sentence never repeats it.
 pub fn mismatch_line(d: DryDiff) -> str {
     if !d.valid || d.identical { return "" }
-    let out = "Plans differ: "
-    let parts = 0u64
+    let out = ""
+    let count = 0u64
     if !d.tasks_equal || d.turbo_tasks != d.hemo_tasks {
-        out.push("the task list differs (Turborepo ${d.turbo_tasks}, ${APP_NAME} ${d.hemo_tasks})")
-        parts += 1u64
+        out.push("Task list differs (Turborepo ${d.turbo_tasks}, hemo ${d.hemo_tasks})")
+        count += 1u64
     }
     if !d.inputs_equal {
-        if parts > 0u64 { out.push(" and ") }
-        out.push("inputs differ on ${plural(d.input_diffs.len(), "task")}")
-        parts += 1u64
+        if count > 0u64 { out.push(" · ") }
+        out.push(if count == 0u64 { "Inputs differ on" } else { "inputs differ on" })
+        out.push(" ${plural(d.input_diffs.len(), "task")}")
+        count += 1u64
     }
     if !d.deps_equal {
-        if parts > 0u64 { out.push(" and ") }
-        out.push("dependencies differ on ${plural(d.dep_diffs.len(), "task")}")
-        parts += 1u64
+        if count > 0u64 { out.push(" · ") }
+        out.push(if count == 0u64 { "Dependencies differ on" } else { "dependencies differ on" })
+        out.push(" ${plural(d.dep_diffs.len(), "task")}")
+        count += 1u64
     }
+    if count == 0u64 { return "" }
     out.push(".")
     out
 }

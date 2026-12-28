@@ -456,9 +456,10 @@ fn recheck_turbo(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Proce
 pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Env, std.sys.Process } {
     match move msg {
         .UrlText { text } => {
-            if text != s.compare.path { s.compare.repo_error = "" }
+            // The URL stays editable in place (empty state and clone-error card); edits do not
+            // dismiss the card so a corrected URL can be retried or replaced with a folder.
             s.compare.path = text
-            if !s.compare.repo_error.is_empty() { s.compare.note = "" }
+            s.compare.note = ""
         },
         .Note { text } => { s.compare.note = text },
         .AnimStep { n } => {
@@ -1262,12 +1263,24 @@ fn draw_error_card(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme, compact: b
     })
     let action = error_action(c)
     let raw = error_raw(c)
-    v.col("error-card", ui.Box { w: .Fill, max_w: if compact { 560.0 } else { 720.0 }, gap: S16, style: card_st }, |mut v| {
+    let _ = compact
+    v.col("error-card", ui.Box { w: .Fill, max_w: 720.0, gap: S16, style: card_st }, |mut v| {
         v.text("error-title", error_title(c), title_st)
         v.text("error-hint", error_hint(c), hint_st)
-        v.row("error-actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }, |mut v| {
+        if action == "clone" {
+            // Keep the URL editable so a typo can be fixed and retried right here.
+            let url_empty = c.path.is_empty()
+            let url_st = v.style(ui.Style {
+                bg: .Some(inset()), border: .Some(border_control()), border_w: 1.0,
+                radius: 8.0,
+                color: .Some(if url_empty { text_tertiary() } else { text_primary() }),
+            })
+            v.field("error-url", if url_empty { "https://github.com/org/repo" } else { "" }, c.path, ui.FieldSpec { w: .Fill, h: .Fixed(40.0), font: .Some(sans(14.0, ui.FACE_REGULAR)), style: url_st }, |move text| Msg.UrlText { text: move text })
+        }
+        v.row("error-actions", ui.Box { w: .Fill, gap: S8, align: .Center }, |mut v| {
             if action == "clone" {
                 blood_button(mut v, "error-primary", "Try again", BtnKind.Primary, false, Msg.CloneGo, reduce, c.press_primary)
+                blood_button(mut v, "error-choose", "Choose another folder…", BtnKind.Secondary, false, Msg.ChooseFolder, reduce, false)
             } else if action == "choose" {
                 blood_button(mut v, "error-primary", "Choose another folder…", BtnKind.Primary, false, Msg.ChooseFolder, reduce, c.press_primary)
             } else {
