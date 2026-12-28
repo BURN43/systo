@@ -129,7 +129,9 @@ When a root script is a filtered recursive run (for example
 equivalent `systo run build --filter=...`, and `systo init --print-scope`
 prints `{"tasks":{"<task>":{"filters":[...],"packages":N}}}` for the Compare
 app, which passes those filters to its systo runs so they build the same
-packages as today's build.
+packages as today's build. When `--print-scope` reports a wireit package, the
+app runs today's build and both systo runs with `WIREIT_CACHE=none` and says
+"wireit cache off for a fair comparison".
 
 When the main app lives in the workspace root (for example a Shopify app with
 root `build`/`lint`/`typecheck` and script-less `extensions/*`), every selected

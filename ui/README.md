@@ -87,7 +87,10 @@ snapshot after → `systo init --print --before --after` → temp config →
 `systo run <task> --config <temp> --cache-dir <temp>` cold and then warm. If the
 root script is a filtered recursive run, `systo init --print-scope` supplies its
 filters, both systo runs use them, and the result says "same packages as your
-build (N)". A failed
+build (N)". With wireit, baseline and systo runs use `WIREIT_CACHE=none` and the
+result says "wireit cache off for a fair comparison"; without that proof a cold
+run over 1.5× faster than today's build is labelled "may include work skipped
+by another cache". A failed
 baseline stops the sequence and shows the error plus Details. Stop aborts the
 process group. The result shows today/systo/cached times, three bars, an honest
 verdict and **Save config** (writes `turbo.json` only after a confirm sheet, never

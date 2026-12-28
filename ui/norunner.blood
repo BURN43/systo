@@ -192,6 +192,13 @@ fn ratio_short(slow_ms: u64, fast_ms: u64) -> str {
 }
 
 /// "2× faster on the first run, 55× with cache", honest about ties and slowdowns.
+/// A cold run more than 1.5× faster than today's build is only credible when no nested cache
+/// was left on; otherwise the win may be work skipped by wireit/nx/etc.
+pub fn measure_unproven_fast(baseline_ms: u64, cold_ms: u64, nested_cache_off: bool) -> bool {
+    if nested_cache_off || baseline_ms == 0u64 || cold_ms == 0u64 { return false }
+    baseline_ms * 2u64 > cold_ms * 3u64
+}
+
 pub fn measure_verdict(baseline_ms: u64, systo_ms: u64, cache_ms: u64) -> str {
     if baseline_ms == 0u64 || systo_ms == 0u64 { return "" }
     let first = if about_same(systo_ms, baseline_ms) {

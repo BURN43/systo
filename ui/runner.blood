@@ -43,7 +43,7 @@ pub enum Msg {
     MeasureCancel
     MeasureAgain
     MeasureStep { which: u8, ok: bool, ms: u64 }
-    MeasureDone { baseline: ToolRun, cold: ToolRun, warm: ToolRun, config_json: str, config_path: str, failed_stage: str, stopped: bool, dry_json: str, dry_json_after: str, cache_hits: u64, cache_total: u64, outputs_missing: bool, scope_packages: u64, work_dir: str }
+    MeasureDone { baseline: ToolRun, cold: ToolRun, warm: ToolRun, config_json: str, config_path: str, failed_stage: str, stopped: bool, dry_json: str, dry_json_after: str, cache_hits: u64, cache_total: u64, outputs_missing: bool, scope_packages: u64, nested_cache_off: bool, work_dir: str }
     SaveConfigRequest
     SaveConfigConfirm
     SaveConfigCancel

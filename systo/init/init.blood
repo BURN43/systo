@@ -819,6 +819,7 @@ pub fn run(opts: systo.cli.InitOptions, cwd: str) -> bool needs { std.sys.Fs, st
     }
     let ws = systo.workspace.load(root)?
     if opts.print_scope {
+        note_nested_runners(ws)?
         let out = "{\n  \"tasks\": {"
         let rows: Vec<str> = []
         for name in selected_task_names(ws, opts.extra_tasks.clone()) {

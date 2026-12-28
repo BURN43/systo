@@ -32,6 +32,7 @@ pub struct MeasureView {
     pub cache_total: u64
     pub outputs_missing: bool
     pub scope_packages: u64
+    pub nested_cache_off: bool
     pub work_dir: str
 }
 
@@ -912,7 +913,7 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
             if which == 4u8 { s.compare.measure_cold_ms = ms }
             if which == 5u8 { s.compare.measure_warm_ms = ms }
         },
-        .MeasureDone { baseline, cold, warm, config_json, config_path, failed_stage, stopped, dry_json, dry_json_after, cache_hits, cache_total, outputs_missing, scope_packages, work_dir } => {
+        .MeasureDone { baseline, cold, warm, config_json, config_path, failed_stage, stopped, dry_json, dry_json_after, cache_hits, cache_total, outputs_missing, scope_packages, nested_cache_off, work_dir } => {
             s.compare.busy = ""
             s.compare.phase = ""
             s.compare.measure_steps = 6u8
@@ -932,7 +933,7 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
                 s.compare.measure_result = .Some(MeasureView {
                     ok, stopped: false, failed_stage: failed_stage.clone(),
                     baseline, cold, warm, config_json, config_path, tasks,
-                    dry_json, dry_json_after, cache_hits, cache_total, outputs_missing, scope_packages, work_dir,
+                    dry_json, dry_json_after, cache_hits, cache_total, outputs_missing, scope_packages, nested_cache_off, work_dir,
                 })
                 s.compare.measure_failed = !failed_stage.is_empty()
                 s.compare.note = ""
@@ -2047,7 +2048,10 @@ fn draw_measure_result(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: 
     let reduce = c.reduce_motion
     let eyebrow_st = v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(t.subtle) })
     let hero_st = v.style(ui.Style { font: f_tabular(f_medium(fs, 28.0)), color: .Some(t.text) })
-    let verdict = if c.single_app {
+    let unproven = measure_unproven_fast(m.baseline.ms, m.cold.ms, m.nested_cache_off)
+    let verdict = if unproven {
+        "may include work skipped by another cache"
+    } else if c.single_app {
         if m.outputs_missing {
             measure_verdict_single(m.baseline.ms, m.cold.ms, 0u64)
         } else {
@@ -2058,7 +2062,7 @@ fn draw_measure_result(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: 
     } else {
         measure_verdict_cache(m.baseline.ms, m.cold.ms, m.warm.ms, m.cache_hits, m.cache_total)
     }
-    let faster = m.cold.ms > 0u64 && m.baseline.ms > 0u64 && m.cold.ms < m.baseline.ms && !about_same(m.cold.ms, m.baseline.ms)
+    let faster = !unproven && m.cold.ms > 0u64 && m.baseline.ms > 0u64 && m.cold.ms < m.baseline.ms && !about_same(m.cold.ms, m.baseline.ms)
     let verdict_st = v.style(ui.Style { font: f_regular(fs, 14.5), color: .Some(if faster { success() } else { t.text }) })
     let info_st = v.style(ui.Style { font: f_regular(fs, 12.5), color: .Some(t.subtle) })
     let warn_st = v.style(ui.Style { font: f_regular(fs, 13.0), color: .Some(warning()) })
@@ -2079,6 +2083,7 @@ fn draw_measure_result(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: 
             }
             if m.tasks > 0u64 { v.text("measure-tasks", "${m.tasks} tasks", info_st) }
             if m.scope_packages > 0u64 { v.text("measure-scope", "same packages as your build (${m.scope_packages})", info_st) }
+            if m.nested_cache_off { v.text("measure-cache-off", "wireit cache off for a fair comparison", info_st) }
         })
         draw_measure_bars(mut v, m, c, t)
         v.row("measure-actions", ui.Box { w: .Fill, gap: 12.0, align: .Center }, |mut v| {

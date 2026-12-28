@@ -73,16 +73,28 @@ worker: `systo init --snapshot before.json` → `pnpm run build` →
 `systo init --snapshot after.json` → `systo init --print --before before.json
 --after after.json > cfg.json` → `systo run build --config cfg.json --cache-dir C`.
 
-| step | result |
+The first same-scope run let wireit's `.wireit` cache (filled by the baseline
+build) skip work in systo's cold run (2.43 s) — that was a false first-run
+win. Re-measured in fresh copies with `.wireit` dirs cleared and
+`WIREIT_CACHE=none` for every run:
+
+| check | result |
 |---|---|
-| `pnpm install --frozen-lockfile` | ok, 3.4 s (warm store) |
-| today, `pnpm run build` (root, builds 10 of 31 projects via wireit) | **7.79 s** |
-| `systo run build ... --filter='./packages/**/*'`, cold, 10 build tasks | **2.43 s** |
-| same command, cached, hyperfine `-N --warmup 1 --runs 5` | **22.3 ± 0.5 ms** (min 22.0, max 23.2) |
-| cached run breakdown | 10 hits, 0 misses |
-| delete all 10 declared `dist/` dirs (301 files), run again | exit 0, **301 files, SHA-256 identical** (`19192ab8…` before and after) |
+| (a) today, `WIREIT_CACHE=none pnpm run build`, `.wireit` cleared | **7.54 s** |
+| (b) systo cold, fresh systo cache, `.wireit` cleared, `WIREIT_CACHE=none` | **6.61 s** |
+| (c) app order today → systo, both `WIREIT_CACHE=none`, fresh copy | **7.84 s → 6.76 s** (1.16×) |
+| cached (c), hyperfine `-N --warmup 1 --runs 5`, `WIREIT_CACHE=none` | **23.3 ± 0.9 ms** (22.5 … 24.5), 10 hits, 0 misses |
+| delete all 10 declared `dist/` dirs (301 files), run again | exit 0, **301 files, SHA-256 identical** |
 | edit `packages/react-router-architect/index.ts`, run, revert | only `@react-router/architect#build` missed/rebuilt (leaf, no dependents) |
 | `ui/out/ui --measure-probe <copy>` | `repo_ok=true`, `baseline_cmd=pnpm run build`, `baseline_ok=true`, `exit=0` |
+
+So the honest first-run difference is small (~1.15×, systo runs up to 10 tasks
+concurrently while pnpm's default workspace concurrency is 4); the real win is
+the cached run (23 ms). The app passes `WIREIT_CACHE=none` to baseline, cold
+and cached runs when `init --print-scope` reports wireit, and shows "wireit
+cache off for a fair comparison". Without that proof, a cold run more than
+1.5× faster than today's build is shown only as a plain number with "may
+include work skipped by another cache".
 
 Scope is identical to today's build: `init` extracts the root script's filter
 `./packages/**/*` (`pnpm run --filter="./packages/**/*" build`) and prints
