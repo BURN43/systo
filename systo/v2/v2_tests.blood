@@ -227,3 +227,81 @@ test "mixed repo: JS package with a script and Blood package under one config" {
         assert code_run == 0 && out.contains("web:build") && js_ran && built == "js-built\n"
     }
 }
+
+@timeout(ms: 120000)
+test "Blood workspace: package.blood path and workspace deps feed the graph" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-deps")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"a\", \"b\", \"c\"] }\n")
+        let r2 = try t_put("$root/a/package.blood", "Package {\n    name: \"a\"\n    version: \"0.1.0\"\n    entry: \"a.main\"\n}\n")
+        let r3 = try t_put("$root/b/package.blood", "Package {\n    name: \"b\"\n    version: \"0.1.0\"\n    deps: [\n        Dep { name: \"a\" }\n        Dep { name: \"ui\", source: .Blood }\n    ]\n}\n")
+        let r4 = try t_put("$root/c/package.blood", "Package {\n    name: \"c\"\n    version: \"0.1.0\"\n    entry: \"c.main\"\n    deps: [Dep { name: \"b\", source: .Path { path: \"../b\" } }]\n}\n")
+        let r5 = try load(root)
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        let (ws, turbo) = r5?
+        let a = ws.package_view("a") ?? systo.workspace.Package { name: "", dir: "", scripts: Map.new(), deps: [], external_deps: [] }
+        let b = ws.package_view("b") ?? a.clone()
+        let c = ws.package_view("c") ?? a.clone()
+        assert a.deps.is_empty()
+        assert b.deps == ["a"]
+        assert c.deps == ["b"]
+        assert turbo.tasks.get("a#build")?.depends_on == .Some(["^build"])
+        assert turbo.tasks.get("a#test")?.depends_on == .Some(["^test"])
+    }
+}
+
+@timeout(ms: 120000)
+test "Blood workspace: build orders package.blood deps and a dependency change misses dependents" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-order")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"a\", \"b\", \"c\"] }\n")
+        let r2 = try t_put("$root/systo.toml", """
+[tasks.build]
+depends_on = ["^build"]
+command = "mkdir -p out && printf built > out/artifact.txt && echo ran >> runs.txt"
+outputs = ["out/artifact.txt"]
+""")
+        let r3 = try t_put("$root/a/package.blood", "Package {\n    name: \"a\"\n    deps: []\n}\n")
+        let r4 = try t_put("$root/b/package.blood", "Package {\n    name: \"b\"\n    deps: [Dep { name: \"a\" }]\n}\n")
+        let r5 = try t_put("$root/c/package.blood", "Package {\n    name: \"c\"\n    deps: [Dep { name: \"b\", source: .Path { path: \"../b\" } }]\n}\n")
+        let r6 = try t_put("$root/a/src.txt", "one")
+        let r7 = try t_put("$root/b/src.txt", "one")
+        let r8 = try t_put("$root/c/src.txt", "one")
+        let cache = "$root/cache"
+        let code1 = systo.run.execute(["run", "build", "--cache-dir=$cache", "--force"], root)
+        let out1 = stdout_text()
+        let ra = t_read("$root/a/runs.txt")
+        let rb = t_read("$root/b/runs.txt")
+        let rc = t_read("$root/c/runs.txt")
+        let r9 = try t_put("$root/a/src.txt", "two")
+        let code2 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out2 = stdout_text()
+        let ra2 = t_read("$root/a/runs.txt")
+        let rb2 = t_read("$root/b/runs.txt")
+        let rc2 = t_read("$root/c/runs.txt")
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        r6?
+        r7?
+        r8?
+        r9?
+        assert code1 == 0 && ra == "ran\n" && rb == "ran\n" && rc == "ran\n"
+        let ia = out1.find("a:build") ?? std.u64.MAX
+        let ib = out1.find("b:build") ?? std.u64.MAX
+        let ic = out1.find("c:build") ?? std.u64.MAX
+        assert ia < ib && ib < ic
+        assert code2 == 0
+        assert out2.contains("a:build: cache miss") && out2.contains("b:build: cache miss") && out2.contains("c:build: cache miss")
+        assert ra2 == "ran\nran\n" && rb2 == "ran\nran\n" && rc2 == "ran\nran\n"
+    }
+}
