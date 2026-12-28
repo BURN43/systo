@@ -3,7 +3,7 @@ namespace clot.run
 /// Runs clot with `args` (without the program name) from directory `cwd` and answers the exit
 /// status: 0 on success, 1 when a task failed or clot refused the input (the reason is printed
 /// as `clot: ...` on stderr).
-pub fn execute(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
+pub fn execute(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env } {
     let r = try dispatch(args, cwd)
     match r {
         .Ok(code) => code,
@@ -14,7 +14,7 @@ pub fn execute(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio
     }
 }
 
-priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { clot.Error } {
+priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env } fails { clot.Error } {
     match clot.cli.parse(args)? {
         .Help => {
             say(clot.cli.HELP)?
@@ -28,7 +28,7 @@ priv fn dispatch(args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Std
     }
 }
 
-priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { clot.Error } {
+priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env } fails { clot.Error } {
     let root = clot.workspace.find_root(cwd)?
     let ws = clot.workspace.load(root)?
     let turbo = load_turbo(root)?
@@ -40,8 +40,13 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         package_manager: ws.package_manager.command(),
         exit_code: 0,
     }
+    let facts = task_facts(ws, g, opts)?
     if opts.dry == clot.cli.DryMode.Json {
-        say(clot.summary.encode(clot.summary.of_dry(g, info)))?
+        say(clot.summary.encode(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
+        return 0
+    }
+    if opts.dry == clot.cli.DryMode.Text {
+        say(clot.summary.encode_text(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
         return 0
     }
     let exec_opts = clot.exec.Options {
@@ -56,10 +61,30 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
     }
     if opts.summarize {
         info.exit_code = code
-        let path = clot.summary.write(root, clot.summary.of_run(g, results, info))?
+        let path = clot.summary.write(root, clot.summary.with_facts(clot.summary.of_run(g, results, info), facts))?
         std.sys.Stdio.eprintln("clot: run summary: $path")
     }
     code
+}
+
+/// Hash, inputs and predicted cache status of every task, keyed by task id. Hashes are taken
+/// before anything runs, as Turborepo does.
+priv fn task_facts(ws: clot.workspace.Workspace, g: clot.graph.TaskGraph, opts: clot.cli.RunOptions) -> Map<str, clot.summary.TaskFacts> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    let hashes = clot.hash.graph(ws, g)?
+    let facts: Map<str, clot.summary.TaskFacts> = Map.new()
+    for i in 0..g.nodes.len() {
+        let h = hashes[i].clone()
+        let inputs: Vec<str> = []
+        for f in h.files { inputs.push(f.path.clone()) }
+        facts.insert(g.nodes[i].id.clone(), clot.summary.TaskFacts { hash: h.hash.clone(), inputs, cache_status: cache_status(g.nodes[i], h.hash, opts) })
+    }
+    facts
+}
+
+/// `HIT` when the cache has an entry for `hash`, else `MISS`.
+/// Extension point (T5): there is no cache yet, so every task misses; the cache lookup goes here.
+priv fn cache_status(_n: clot.graph.TaskNode, _hash: str, _opts: clot.cli.RunOptions) -> str {
+    "MISS"
 }
 
 /// The root `turbo.json`.

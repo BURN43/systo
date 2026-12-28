@@ -1,0 +1,87 @@
+namespace clot.inputs
+
+/// One input file of a package: its path relative to the package directory (`/`-separated) and
+/// what it is on disk. Symlinks are kept as symlinks (hashed by their target, not followed).
+@derive(std.Eq, std.Show)
+pub struct Entry {
+    pub path: str,
+    pub kind: std.sys.FileKind,
+}
+
+/// The default input files of the package in `dir` (an absolute path), as Turborepo selects them
+/// when a task has no `inputs`: the files git would list with
+/// `git ls-files --cached --others --exclude-standard`, minus tracked files deleted from disk.
+///
+/// Built without asking git for the status of the whole repository:
+/// - a walk of `dir` that honours the repo's ignore rules like git (`.gitignore` files, ancestor
+///   ones, `.git/info/exclude`, the global excludes file), sees hidden files and does not read
+///   `.ignore`/`.rgignore` (git doesn't);
+/// - plus every file in the git index under `dir` that the walk skipped and that still exists
+///   (files force-added with `git add -f` despite an ignore rule).
+///
+/// `skip` are directories relative to `dir` left out completely (nested packages, `.clot`).
+/// Answers the entries sorted by path. Anything that can't be read fails: a file is never
+/// silently dropped.
+pub fn list(dir: str, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    let out: Vec<Entry> = []
+    let seen: Set<str> = Set.new()
+    let opts = walk.Options.new([dir.clone()])
+    opts.hidden = true
+    // git does not read .ignore/.rgignore
+    opts.ignore.no_ignore_dot = true
+    opts.global_ignore = walk.resolve_global_ignore(std.sys.Env.var("HOME") ?? "", std.sys.Env.var("XDG_CONFIG_HOME") ?? "")
+    let w = walk.Walk.new(opts)
+    loop {
+        let .Some(e) = w.next() else { break }
+        if e.kind == std.sys.FileKind.Dir { continue }
+        if skipped(e.rel, skip) { continue }
+        if seen.insert(e.rel.clone()) {
+            out.push(Entry { path: e.rel.clone(), kind: e.kind })
+        }
+    }
+    let errors = w.all_errors()
+    if !errors.is_empty() {
+        fail clot.Error { message: "cannot list the files in $dir: ${errors[0]}" }
+    }
+    for p in tracked(dir)? {
+        if seen.contains(p) || skipped(p, skip) { continue }
+        let full = std.path.join(dir, p)
+        let .Some(kind) = kind_on_disk(full)? else { continue }
+        if kind == std.sys.FileKind.Dir {
+            fail clot.Error { message: "cannot hash $full: it is tracked by git but is a directory (a submodule?); submodules are not supported yet" }
+        }
+        seen.insert(p.clone())
+        out.push(Entry { path: p.clone(), kind })
+    }
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
+/// True when `rel` lies in one of the `skip` directories.
+priv fn skipped(rel: str, skip: Vec<str>) -> bool {
+    for s in skip {
+        if rel == s || rel.starts_with("$s/") { return true }
+    }
+    false
+}
+
+/// Index-tracked paths under `dir`, relative to it; empty outside a git repository.
+priv fn tracked(dir: str) -> Vec<str> needs { std.sys.Fs } fails { clot.Error } {
+    git.index.tracked_under(dir, git.index.Options.default()) catch {
+        std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read the git index for $dir: $path: $kind" },
+        std.Malformed { .. } => fail clot.Error { message: "cannot read the git index for $dir: a path is not valid UTF-8" },
+        e => if e == git.index.Error.NotARepo { [] } else { fail clot.Error { message: "cannot read the git index for $dir: $e" } },
+    }
+}
+
+/// What `path` is, without following a symlink; `.None` when it doesn't exist.
+priv fn kind_on_disk(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { clot.Error } {
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, .. } => if kind is .NotFound {
+            return .None
+        } else {
+            fail clot.Error { message: "cannot read $path: $kind" }
+        },
+    }
+    .Some(st.kind)
+}

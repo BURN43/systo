@@ -1,0 +1,179 @@
+namespace clot.hash
+
+/// Names the layout of everything hashed below. Changing what goes into a hash means changing
+/// this string, so old cache entries can never be mistaken for new ones.
+pub const LAYOUT: str = "clot-task-hash-v1"
+
+/// One hashed input file: its path relative to the package directory and its Blake3 (hex).
+@derive(std.Eq, std.Show)
+pub struct FileHash {
+    pub path: str,
+    pub hash: str,
+}
+
+/// Everything one task hash is made of. Order inside `files` and `deps` does not matter.
+@derive(std.Show)
+pub struct TaskParts {
+    /// `pkg#task`
+    pub task_id: str,
+    /// the resolved task definition (after `extends`)
+    pub definition: clot.config.TaskDef,
+    /// the task's input files
+    pub files: Vec<FileHash>,
+    /// direct dependencies as (`pkg#task`, their task hash)
+    pub deps: Vec<(str, str)>,
+    /// Extension point (T7): hash of `globalDependencies` files, `globalEnv` and other
+    /// run-wide settings. `""` until filled.
+    pub global: str,
+    /// Extension point (T8): the task's hashed environment (`env` names with their values).
+    /// `""` until filled.
+    pub env: str,
+    /// Extension point (T7): the package's external dependency closure from the lockfile.
+    /// `""` until filled.
+    pub external_deps: str,
+}
+
+/// The hash of one task as hex Blake3. Same parts in any order give the same hash.
+pub fn task(p: TaskParts) -> str {
+    let h = std.hash.Blake3.new()
+    put(mut h, LAYOUT)
+    put(mut h, p.task_id)
+    put(mut h, std.json.encode(p.definition))
+    put(mut h, p.global)
+    put(mut h, p.env)
+    put(mut h, p.external_deps)
+    let fs = p.files.clone()
+    fs.sort_by { a, b => a.path.cmp(b.path) }
+    put_count(mut h, fs.len())
+    for f in fs {
+        put(mut h, f.path)
+        put(mut h, f.hash)
+    }
+    let ds = p.deps.clone()
+    ds.sort_by { a, b => a.0.cmp(b.0) }
+    put_count(mut h, ds.len())
+    for d in ds {
+        put(mut h, d.0)
+        put(mut h, d.1)
+    }
+    std.enc.hex_32(h.finish())
+}
+
+/// One field: its length, then its bytes, so no two field lists hash alike by shifting bytes
+/// across a boundary.
+priv fn put(mut h: std.hash.Blake3, s: str) {
+    put_count(mut h, s.len())
+    h.update(std.bytes.of_str(s))
+}
+
+priv fn put_count(mut h: std.hash.Blake3, n: u64) {
+    let b = std.bytes.Bytes.new()
+    b.push_u64_le(n)
+    h.update(b.view_of())
+}
+
+/// The hash of one input file at `path`: its content for a file; for a symlink the target text
+/// (as git stores it), never followed, so retargeting a link changes the hash and a dangling
+/// link still hashes. The kind is hashed too, so a link never equals a file holding its target
+/// text. Fails when the file can't be read: an input is never skipped.
+pub fn file(path: str, file_kind: std.sys.FileKind) -> str needs { std.sys.Fs } fails { clot.Error } {
+    let h = std.hash.Blake3.new()
+    match file_kind {
+        .File => {
+            let data = std.sys.Fs.read(path) catch {
+                std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read input $path: $kind" },
+            }
+            h.update([0x66])
+            h.update(data)
+        },
+        .Symlink => {
+            let target = std.sys.Fs.read_link(path) catch {
+                std.sys.IoError { kind, .. } => fail clot.Error { message: "cannot read symlink $path: $kind" },
+            }
+            h.update([0x6c])
+            h.update(std.bytes.of_str(target))
+        },
+        .Dir => fail clot.Error { message: "cannot hash $path as an input: it is a directory" },
+        .Other => fail clot.Error { message: "cannot hash $path as an input: not a file or symlink" },
+    }
+    std.enc.hex_32(h.finish())
+}
+
+/// Hashes `entries` (relative to the directory `dir`); same order as `entries`.
+pub fn files(dir: str, entries: Vec<clot.inputs.Entry>) -> Vec<FileHash> needs { std.sys.Fs } fails { clot.Error } {
+    let out: Vec<FileHash> = []
+    for e in entries {
+        out.push(FileHash { path: e.path.clone(), hash: file(std.path.join(dir, e.path), e.kind)? })
+    }
+    out
+}
+
+/// A task's hash and the input files that went into it.
+@derive(std.Show)
+pub struct TaskHash {
+    pub hash: str,
+    pub files: Vec<FileHash>,
+}
+
+/// Hashes every task of `g`; `result[i]` belongs to `g.nodes[i]`. Each package's files are
+/// listed and hashed once. No-op tasks (no script) are hashed too: their files feed their
+/// dependents' hashes, as in Turborepo.
+pub fn graph(ws: clot.workspace.Workspace, g: clot.graph.TaskGraph) -> Vec<TaskHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    let global = global_part(ws)
+    let by_dir: Map<str, Vec<FileHash>> = Map.new()
+    let out: Vec<TaskHash> = []
+    for i in 0..g.nodes.len() {
+        let n = g.nodes[i].clone()
+        if !by_dir.contains(n.dir) {
+            by_dir.insert(n.dir.clone(), package_files(ws, n.dir)?)
+        }
+        let fs = by_dir.get(n.dir) ?? []
+        let deps: Vec<(str, str)> = []
+        for d in n.deps {
+            // `g` is in topological order: dependencies are hashed already
+            deps.push((g.nodes[d].id.clone(), out[d].hash.clone()))
+        }
+        let h = task(TaskParts {
+            task_id: n.id.clone(),
+            definition: n.definition.clone(),
+            files: fs.clone(),
+            deps,
+            global: global.clone(),
+            env: env_part(n),
+            external_deps: external_deps_part(ws, n),
+        })
+        out.push(TaskHash { hash: h, files: fs })
+    }
+    out
+}
+
+/// Extension point (T7): run-wide hash input (`globalDependencies`, `globalEnv`, ...).
+priv fn global_part(_ws: clot.workspace.Workspace) -> str {
+    ""
+}
+
+/// Extension point (T8): the task's `env` variables and their values.
+priv fn env_part(_n: clot.graph.TaskNode) -> str {
+    ""
+}
+
+/// Extension point (T7): the package's external dependencies resolved from the lockfile.
+priv fn external_deps_part(_ws: clot.workspace.Workspace, _n: clot.graph.TaskNode) -> str {
+    ""
+}
+
+/// The default input files of the package in `dir` (relative to the root), hashed. Nested
+/// packages (all packages, for the root package) and `.clot` are left out.
+pub fn package_files(ws: clot.workspace.Workspace, dir: str) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+    let skip: Vec<str> = [".clot"]
+    for p in ws.packages {
+        if p.dir == dir { continue }
+        if dir == "" {
+            skip.push(p.dir.clone())
+        } else if p.dir.starts_with("$dir/") {
+            skip.push(p.dir[dir.len() + 1..p.dir.len()].clone())
+        }
+    }
+    let abs = clot.workspace.join_rel(ws.root, dir)
+    files(abs, clot.inputs.list(abs, skip)?)?
+}

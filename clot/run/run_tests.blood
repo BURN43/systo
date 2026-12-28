@@ -136,3 +136,74 @@ test "a package turbo.json is reported as not read yet" {
         assert err.contains("packages/ui/turbo.json")
     }
 }
+
+priv fn dry_tasks(root: str, args: Vec<str>) -> Map<str, (str, Vec<str>)> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.sys.Stdio.CaptureControl } fails { std.json.Bad, NotFound } {
+    let before = stdout_text()
+    let code = execute(args, root)
+    let all = stdout_text()
+    let out = all[before.len()..all.len()].clone()
+    let m: Map<str, (str, Vec<str>)> = Map.new()
+    if code != 0 { return m }
+    let doc = std.json.Value.parse(out)?
+    let tasks = doc.get("tasks")?
+    for i in 0..tasks.len() {
+        let t = tasks.at(i)?
+        let ins: Vec<str> = []
+        let arr = t.get("inputs")?
+        for k in 0..arr.len() { ins.push(arr.at(k)?.as_str() ?? "") }
+        m.insert(t.get("taskId")?.as_str() ?? "", (t.get("hash")?.as_str() ?? "", ins))
+    }
+    m
+}
+
+test "--dry=json reports inputs and hashes; an edit changes the package's and dependents' hashes" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try {
+            three_packages(root, "echo lib")?
+            put("$root/packages/ui/src/index.ts", "export {}\n")?
+            put("$root/.clot/runs/old.json", "{}")?
+        }
+        let a: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        let b: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        let r2 = try put("$root/packages/ui/src/index.ts", "export const x = 1\n")
+        let c: Option<Map<str, (str, Vec<str>)>> = try dry_tasks(root, ["build", "--dry=json"])
+        t.close()?
+        r?
+        r2?
+        let a = a ?? Map.new()
+        let b = b ?? Map.new()
+        let c = c ?? Map.new()
+        let (lib_a, lib_inputs) = a.get("lib#build")?
+        let (ui_a, ui_inputs) = a.get("ui#build")?
+        let (app_a, _) = a.get("app#build")?
+        assert lib_a.len() == 64
+        assert lib_inputs == ["package.json"]
+        assert ui_inputs == ["package.json", "src/index.ts"]
+        // same inputs, same hashes
+        assert b.get("lib#build")?.0 == lib_a && b.get("ui#build")?.0 == ui_a && b.get("app#build")?.0 == app_a
+        // ui edited: ui and its dependent app miss, lib keeps its hash
+        assert c.get("lib#build")?.0 == lib_a
+        assert c.get("ui#build")?.0 != ui_a
+        assert c.get("app#build")?.0 != app_a
+    }
+}
+
+test "--dry=text prints the tasks without running them" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try three_packages(root, "echo lib && touch built")
+        let code = execute(["build", "--dry"], root)
+        let out = stdout_text()
+        let ran = std.sys.Fs.exists("$root/packages/lib/built") ?? true
+        t.close()?
+        r?
+        assert code == 0
+        assert !ran
+        assert out.contains("ui#build\n")
+        assert out.contains("  Dependencies             = lib#build\n")
+        assert out.contains("  Hash                     = ")
+    }
+}

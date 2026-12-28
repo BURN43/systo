@@ -1,0 +1,148 @@
+namespace clot.hash
+
+priv fn write_file(path: str, text: str) needs { std.sys.Fs } fails { clot.Error } {
+    let r = try {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+    }
+    if r is .Err(std.sys.IoError { kind, .. }) { fail clot.Error { message: "write $path: $kind" } }
+}
+
+priv fn io(r: Result<(), std.sys.IoError>) fails { clot.Error } {
+    if r is .Err(std.sys.IoError { kind, path }) { fail clot.Error { message: "$path: $kind" } }
+}
+
+priv fn parts(files: Vec<FileHash>, deps: Vec<(str, str)>) -> TaskParts {
+    TaskParts { task_id: "web#build", definition: clot.config.TaskDef { outputs: .Some(["dist/**"]) }, files: files.clone(), deps: deps.clone(), global: "", env: "", external_deps: "" }
+}
+
+/// A tiny deterministic generator: xorshift64* seeded per test case.
+@derive(Copy)
+priv struct Gen { state: u64 }
+
+@overflow(wrap)
+priv fn Gen.next(mut g: Gen) -> u64 {
+    let x = g.state
+    x = x ^ (x >> 12)
+    x = x ^ (x << 25)
+    x = x ^ (x >> 27)
+    g.state = x
+    x * 2685821657736338717
+}
+
+priv fn Gen.word(mut g: Gen) -> str {
+    let n = g.next() % 6 + 1
+    let s = ""
+    for _ in 0..n {
+        let c = (g.next() % 26).to_u8() + 'a'
+        s.push(std.text.from_utf8([c]) ?? "x")
+    }
+    s
+}
+
+test "a file is hashed by content, a symlink by its target" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("clot-hash")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/a.txt", "one\n")?
+            write_file("$root/b.txt", "one\n")?
+            write_file("$root/target", "a.txt")?
+            io(try std.sys.Fs.symlink("a.txt", "$root/link"))?
+            let a = file("$root/a.txt", .File)?
+            let b = file("$root/b.txt", .File)?
+            let link = file("$root/link", .Symlink)?
+            let target_text = file("$root/target", .File)?
+            write_file("$root/a.txt", "two\n")?
+            let a2 = file("$root/a.txt", .File)?
+            let link_after_edit = file("$root/link", .Symlink)?
+            io(try std.sys.Fs.remove("$root/link"))?
+            io(try std.sys.Fs.symlink("b.txt", "$root/link"))?
+            let retargeted = file("$root/link", .Symlink)?
+            (a, b, link, target_text, a2, link_after_edit, retargeted)
+        }
+        t.close()?
+        let (a, b, link, target_text, a2, link_after_edit, retargeted) = r?
+        assert a == b
+        assert a != a2
+        // the link's target text, not the content it points to; and not like a file holding that text
+        assert link == link_after_edit
+        assert link != target_text
+        assert link != retargeted
+    }
+}
+
+test "an unreadable input fails instead of being skipped" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("clot-hash")?
+        let root = t.path()
+        let entries: Vec<clot.inputs.Entry> = [clot.inputs.Entry { path: "missing.txt", kind: .File }]
+        let r = try files(root, entries)
+        t.close()?
+        assert r.is_err()
+    }
+}
+
+test "a dangling symlink is hashed by its target" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("clot-hash")?
+        let root = t.path()
+        let r = try {
+            io(try std.sys.Fs.symlink("nowhere", "$root/l"))?
+            files(root, [clot.inputs.Entry { path: "l", kind: .Symlink }])?
+        }
+        t.close()?
+        assert r?.len() == 1
+    }
+}
+
+test "same inputs give the same task hash regardless of order" (seed: u64) {
+    let g = Gen { state: seed * 7919 + 17 }
+    let fs: Vec<FileHash> = []
+    let n = g.next() % 8
+    for i in 0..n {
+        fs.push(FileHash { path: "${g.word()}/$i.ts", hash: g.word() })
+    }
+    let ds: Vec<(str, str)> = []
+    let m = g.next() % 4
+    for i in 0..m {
+        ds.push(("p$i#build", g.word()))
+    }
+    let h1 = task(parts(fs, ds))
+    // reversed order: same set, same hash
+    let rf: Vec<FileHash> = []
+    let k = fs.len()
+    for i in 0..k { rf.push(fs[k - 1 - i].clone()) }
+    let rd: Vec<(str, str)> = []
+    let j = ds.len()
+    for i in 0..j { rd.push(ds[j - 1 - i].clone()) }
+    assert task(parts(rf, rd)) == h1
+    assert task(parts(fs, ds)) == h1
+    // one more file, a changed dependency hash, a changed extension part: different hashes
+    let more = fs.clone()
+    more.push(FileHash { path: "extra.ts", hash: "e" })
+    assert task(parts(more, ds)) != h1
+    if !ds.is_empty() {
+        let changed = ds.clone()
+        changed[0] = ("p0#build", "${ds[0].1}x")
+        assert task(parts(fs, changed)) != h1
+    }
+    let p = parts(fs, ds)
+    p.global = "g"
+    assert task(p) != h1
+    let q = parts(fs, ds)
+    q.env = "API_URL=1"
+    assert task(q) != h1
+    let x = parts(fs, ds)
+    x.external_deps = "is-number@7"
+    assert task(x) != h1
+    let d = parts(fs, ds)
+    d.definition.outputs = .Some(["out/**"])
+    assert task(d) != h1
+}
+
+test "field boundaries can't be shifted to collide" {
+    let a = task(parts([FileHash { path: "ab", hash: "c" }], []))
+    let b = task(parts([FileHash { path: "a", hash: "bc" }], []))
+    assert a != b
+}

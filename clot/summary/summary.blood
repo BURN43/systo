@@ -41,8 +41,10 @@ pub struct TaskSummary {
     pub dependencies: Vec<str>,
     /// direct dependents as `pkg#task`, sorted
     pub dependents: Vec<str>,
-    /// hashed input files relative to the package directory (empty until hashing exists)
+    /// hashed input files relative to the package directory, sorted
     pub inputs: Vec<str>,
+    /// the task hash (hex Blake3); `""` when not computed
+    pub hash: str = "",
 }
 
 @derive(std.Json, std.Show, Copy)

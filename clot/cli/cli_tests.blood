@@ -37,5 +37,11 @@ test "unsupported and unknown flags are refused by name" {
     assert parse_error(["run", "build", "--filter=web"]).contains("--filter")
     assert parse_error(["build", "--bogus"]).contains("--bogus")
     assert parse_error(["run"]).contains("task")
-    assert parse_error(["build", "--dry=text"]).contains("--dry=text")
+    assert parse_error(["build", "--dry=yaml"]).contains("--dry=yaml")
+}
+
+test "--dry is text unless json is asked for" {
+    assert run_opts(["build", "--dry"])?.dry == DryMode.Text
+    assert run_opts(["build", "--dry=text"])?.dry == DryMode.Text
+    assert run_opts(["build", "--dry-run=json"])?.dry == DryMode.Json
 }
