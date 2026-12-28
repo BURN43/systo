@@ -1042,3 +1042,25 @@ test "clone error keeps the URL editable and offers Choose another folder" {
         }
     }
 }
+
+@timeout(ms: 10000)
+test "idle compare worker exits once stop is set, even with the job channel still open" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let jobs = std.sync.Channel.new<CompareJob>(4u64)
+        let inbox = std.sync.Channel.new<Msg>(16u64)
+        let sink = inbox.sink()
+        let stop = std.hot.box_new_shared<std.sync.Atomic<u32>>(std.sync.Atomic.new(0u32))
+        scope {
+            let w = fork { compare_worker_run(jobs, sink, stop) }
+            std.hot.with_box_mut<std.sync.Atomic<u32>, ()>(stop, |mut a| a.store(1u32, .Release))
+            let _ = std.tasks.Task.join(move w)
+        }
+        std.sync.Sink.release(move sink)
+        std.sync.Channel.close(inbox)
+        std.sync.Channel.release(move inbox)
+        std.sync.Channel.close(jobs)
+        std.sync.Channel.release(move jobs)
+        std.hot.box_drop<std.sync.Atomic<u32>>(stop)
+        assert true
+    }
+}
