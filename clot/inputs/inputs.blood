@@ -61,7 +61,12 @@ pub fn list(dir: str, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.
         if e.kind == std.sys.FileKind.Symlink { links.push(e.path.clone()) }
     }
     if !links.is_empty() {
-        for e in walk_globs(dir, links, [], std.path.join(dir, ".clot"), true)? {
+        let escaped: Vec<str> = []
+        for l in links {
+            let p = escape_glob(l)
+            escaped.push("$p/**")
+        }
+        for e in walk_globs(dir, escaped, [], std.path.join(dir, ".clot"), true)? {
             if e.path.contains("/") && !skipped(e.path, skip) && seen.insert(e.path.clone()) { out.push(e.clone()) }
         }
     }
@@ -84,6 +89,15 @@ pub fn with_config_files(dir: str, entries: Vec<Entry>) -> Vec<Entry> needs { st
     }
     out.sort_by { a, b => a.path.cmp(b.path) }
     out
+}
+
+/// Escapes glob metacharacters so a literal path can be used as an include glob.
+priv fn escape_glob(p: str) -> str {
+    let s = p.clone()
+    for c in ["\\", "*", "?", "[", "]", "{", "}"] {
+        s = s.replace(c, "\\$c")
+    }
+    s
 }
 
 /// True when `rel` lies in one of the `skip` directories.

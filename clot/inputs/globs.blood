@@ -180,6 +180,35 @@ priv fn resolved(path: str) -> Option<(str, std.sys.FileKind)> needs { std.sys.F
     .Some((real, kind))
 }
 
+/// Adds git-tracked files of the package in `dir` (absolute) matched by `outputs`, as
+/// Turborepo does for tasks with explicit `inputs`. `root` is the repository root.
+pub fn add_tracked_outputs(root: str, dir: str, outputs: Vec<str>, entries: Vec<Entry>) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
+    let includes: Vec<str> = []
+    let excludes: Vec<str> = []
+    for g in outputs {
+        if g.starts_with("!") {
+            excludes.push(pattern(root, dir, g[1..g.len()].clone(), "outputs")?)
+        } else {
+            includes.push(pattern(root, dir, g, "outputs")?)
+        }
+    }
+    if includes.is_empty() { return entries.clone() }
+    let out = entries.clone()
+    let seen: Set<str> = Set.new()
+    for e in out { seen.insert(e.path.clone()) }
+    for p in tracked(dir)? {
+        if seen.contains(p) { continue }
+        if !matching(includes, p, false, true) || matches_any(excludes, p, true) { continue }
+        let full = std.path.join(dir, p)
+        let .Some(kind) = kind_on_disk(full)? else { continue }
+        if kind == std.sys.FileKind.Dir { continue }
+        seen.insert(p.clone())
+        out.push(Entry { path: p.clone(), kind })
+    }
+    out.sort_by { a, b => a.path.cmp(b.path) }
+    out
+}
+
 /// The output files and directories of a task of the package in `dir` (absolute) of the
 /// repository at `root`, as Turborepo 2.11 selects them for its cache: everything below `dir`
 /// the `outputs` globs match (a matched directory with everything below it), minus what the `!`

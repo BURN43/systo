@@ -1,0 +1,15 @@
+{
+  "description": "files of a package nested inside another package are inputs of the outer package",
+  "fixture": "basic",
+  "steps": [
+    {
+      "write": "pnpm-workspace.yaml",
+      "content": "packages:\n  - \"packages/**\"\n  - \"apps/*\"\n"
+    },
+    { "write": "packages/lib-ui/nested/package.json", "content": "{ \"name\": \"nested\" }\n" },
+    { "write": "packages/lib-ui/nested/src/n.ts", "content": "export const n = 1;\n" },
+    { "run": ["build"] },
+    { "append": "packages/lib-ui/nested/src/n.ts", "content": "export const n = 2;\n" },
+    { "run": ["build"], "note": "nested package file changed: lib-ui and web miss" }
+  ]
+}

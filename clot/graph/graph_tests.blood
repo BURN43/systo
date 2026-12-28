@@ -112,6 +112,21 @@ test "a package turbo.json with extends false leaves the task out of that packag
     assert graph_error(w, t, ["web#build"]).contains("web#build")
 }
 
+test "an excluded dependency task stays as a no-op node and edge" {
+    let w = ws([pkg("web", ["build"], ["ui"]), pkg("ui", ["build"], [])])
+    let root = turbo("{ \"tasks\": { \"build\": { \"dependsOn\": [\"^build\"] } } }")?
+    let ui = clot.config.parse_package("{ \"extends\": [\"//\"], \"tasks\": { \"build\": { \"extends\": false } } }", "packages/ui/turbo.json")?.turbo
+    let t = clot.config.resolve(root, [clot.config.PackageConfig { name: "ui", path: "packages/ui/turbo.json", turbo: ui }])?
+    let g = build(w, t, ["build"])?
+    assert ids(g) == ["ui#build", "web#build"]
+    assert deps_of(g, "web#build") == ["ui#build"]
+    assert g.nodes[0].script.is_none()
+    // started as a pkg#task, the same excluded dependency stays too
+    let g2 = build(w, t, ["web#build"])?
+    assert ids(g2) == ["ui#build", "web#build"]
+    assert deps_of(g2, "web#build") == ["ui#build"]
+}
+
 test "a task only a package turbo.json defines runs in that package" {
     let w = ws([pkg("web", ["build", "deploy"], []), pkg("ui", ["build", "deploy"], [])])
     let root = turbo("{ \"tasks\": { \"build\": {} } }")?

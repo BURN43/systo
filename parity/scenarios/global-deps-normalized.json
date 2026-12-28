@@ -1,0 +1,13 @@
+{
+  "description": "a globalDependencies path with .. is normalised and still misses every task",
+  "fixture": "basic",
+  "steps": [
+    {
+      "write": "turbo.json",
+      "content": "{\n  \"$schema\": \"https://turborepo.com/schema.json\",\n  \"globalDependencies\": [\"config/../config/shared.json\"],\n  \"tasks\": {\n    \"build\": {\n      \"dependsOn\": [\"^build\"],\n      \"outputs\": [\"dist/**\"],\n      \"env\": [\"API_URL\"]\n    },\n    \"lint\": { \"inputs\": [\"src/**\"] },\n    \"test\": { \"dependsOn\": [\"build\"] }\n  }\n}\n"
+    },
+    { "run": ["build"] },
+    { "write": "config/shared.json", "content": "{ \"shared\": 3 }\n" },
+    { "run": ["build"], "note": "normalised global dependency changed: all miss" }
+  ]
+}

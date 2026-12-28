@@ -1,0 +1,59 @@
+{
+  "scenario": "tracked-outputs",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "build/out.js",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "app#build"
+      ],
+      "artifacts": {}
+    },
+    {
+      "step": 2,
+      "kind": "edit",
+      "description": "write apps/app/build/out.js"
+    },
+    {
+      "step": 3,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "app#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "build/out.js",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "app#build"
+      ],
+      "artifacts": {}
+    }
+  ]
+}

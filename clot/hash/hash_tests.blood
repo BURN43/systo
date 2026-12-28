@@ -12,6 +12,18 @@ priv fn io(r: Result<(), std.sys.IoError>) fails { clot.Error } {
     if r is .Err(std.sys.IoError { kind, path }) { fail clot.Error { message: "$path: $kind" } }
 }
 
+priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { clot.Error } {
+    let cmd = std.sys.command("git")
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = dir.clone()
+    cmd.env = .Some(["PATH=/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin", "HOME=$dir", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid"])
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { kind, .. } => fail clot.Error { message: "git: $kind" },
+        std.sys.Nonzero { output } => fail clot.Error { message: "git ${std.text.join(args, " ")}: ${output.stderr}" },
+    }
+    out.stdout
+}
+
 priv fn parts(files: Vec<FileHash>, deps: Vec<(str, str)>) -> TaskParts {
     TaskParts { task_id: "web#build", definition: clot.config.TaskDef { outputs: .Some(["dist/**"]) }, files: files.clone(), deps: deps.clone(), global: "", env: "", external_deps: "" }
 }
@@ -152,6 +164,152 @@ priv fn global_of(root: str, deps: Vec<str>) -> str needs { std.sys.Fs, std.sys.
     let ws = clot.workspace.load(root)?
     let turbo = clot.config.TurboJson { global_dependencies: .Some(deps.clone()) }
     global_part(ws, turbo, clot.lockfile.load(root, ws.package_manager)?)?
+}
+
+test "git-tracked files matched by outputs are inputs even with explicit inputs" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess } {
+        let t = std.test.TempDir.with_prefix("clot-outputs-input")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"pnpm@10.4.1\" }")?
+            write_file("$root/pnpm-workspace.yaml", "packages:\n  - packages/*\n")?
+            write_file("$root/packages/app/package.json", "{ \"name\": \"app\", \"scripts\": { \"build\": \"echo\" } }")?
+            write_file("$root/packages/app/src/index.ts", "1")?
+            write_file("$root/packages/app/dist/out.js", "tracked")?
+            write_file("$root/packages/app/dist/untracked.js", "ignored")?
+            write_file("$root/packages/app/.gitignore", "dist/\n")?
+            let _ = git(root, ["init", "-q"])?
+            let _ = git(root, ["add", "-A"])?
+            let _ = git(root, ["add", "-f", "packages/app/dist/out.js"])?
+            let _ = git(root, ["commit", "-q", "-m", "init"])?
+            let ws = clot.workspace.load(root)?
+            let got = task_files(ws, "packages/app", .Some(["src/**"]), .Some(["dist/**"]))?
+            let paths: Vec<str> = []
+            for f in got { paths.push(f.path.clone()) }
+            paths
+        }
+        t.close()?
+        let got = r?
+        assert got.contains("dist/out.js")
+        assert got.contains("src/index.ts")
+        assert !got.contains("dist/untracked.js")
+    }
+}
+
+test "a package's files include files of packages nested inside it, as in Turborepo" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("clot-nested")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"pnpm@10.4.1\" }")?
+            write_file("$root/pnpm-workspace.yaml", "packages:\n  - packages/**\n")?
+            write_file("$root/packages/parent/package.json", "{ \"name\": \"parent\" }")?
+            write_file("$root/packages/parent/src/x.ts", "1")?
+            write_file("$root/packages/parent/nested/package.json", "{ \"name\": \"nested\" }")?
+            write_file("$root/packages/parent/nested/src/n.ts", "2")?
+            let ws = clot.workspace.load(root)?
+            let got = package_files(ws, "packages/parent")?
+            let paths: Vec<str> = []
+            for f in got { paths.push(f.path.clone()) }
+            paths
+        }
+        t.close()?
+        let paths = r?
+        assert paths.contains("nested/package.json")
+        assert paths.contains("nested/src/n.ts")
+    }
+}
+
+test "globalDependencies normalises paths, follows symlinks to content and rejects invalid forms" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("clot-global-deps")?
+        let root = t.path()
+        let r = try {
+            write_file("$root/shared/target.env", "one")?
+            write_file("$root/targetdir/a.env", "a")?
+            io(try std.sys.Fs.symlink("shared/target.env", "$root/link.env"))?
+            io(try std.sys.Fs.symlink("targetdir", "$root/linkdir"))?
+            let normalized = global_files(root, ["shared/../shared/target.env"])?
+            let symlink = global_files(root, ["link.env"])?
+            let symlink_dir = global_files(root, ["linkdir"])?
+            write_file("$root/shared/target.env", "two")?
+            let normalized_changed = global_files(root, ["shared/../shared/target.env"])?
+            let symlink_changed = global_files(root, ["link.env"])?
+            write_file("$root/targetdir/a.env", "b")?
+            let symlink_dir_changed = global_files(root, ["linkdir"])?
+            let env_error = try global_files(root, ["$$TURBO_ROOT$/shared/target.env"])
+            let slash_error = try global_files(root, [".//shared/target.env"])
+            let abs_error = try global_files(root, ["/shared/target.env"])
+            (normalized, normalized_changed, symlink, symlink_changed, symlink_dir, symlink_dir_changed, env_error, slash_error, abs_error)
+        }
+        t.close()?
+        let (normalized, normalized_changed, symlink, symlink_changed, symlink_dir, symlink_dir_changed, env_error, slash_error, abs_error) = r?
+        assert normalized.len() == 1
+        assert normalized[0].path == "shared/target.env"
+        assert normalized[0].hash != normalized_changed[0].hash
+        assert symlink.len() == 1
+        assert symlink[0].hash != symlink_changed[0].hash
+        assert symlink_dir.len() >= 1
+        assert symlink_dir[0].hash != symlink_dir_changed[0].hash
+        assert env_error.is_err()
+        assert slash_error.is_err()
+        assert abs_error.is_err()
+    }
+}
+
+test "global hash follows transitive root dependencies" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("clot-global-closure")?
+        let root = t.path()
+        let lock = "lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    devDependencies:
+      a:
+        specifier: workspace:*
+        version: link:packages/a
+
+  packages/a:
+    dependencies:
+      b:
+        specifier: workspace:*
+        version: link:../b
+
+  packages/b: {}
+
+  packages/c: {}
+
+packages: {}
+
+snapshots: {}
+"
+        let r = try {
+            write_file("$root/package.json", "{ \"name\": \"root\", \"packageManager\": \"pnpm@10.4.1\", \"devDependencies\": { \"a\": \"workspace:*\" } }")?
+            write_file("$root/pnpm-workspace.yaml", "packages:\n  - packages/*\n")?
+            write_file("$root/pnpm-lock.yaml", lock)?
+            write_file("$root/packages/a/package.json", "{ \"name\": \"a\", \"dependencies\": { \"b\": \"workspace:*\" } }")?
+            write_file("$root/packages/a/src/a.ts", "a")?
+            write_file("$root/packages/b/package.json", "{ \"name\": \"b\" }")?
+            write_file("$root/packages/b/src/b.ts", "b")?
+            write_file("$root/packages/c/package.json", "{ \"name\": \"c\" }")?
+            write_file("$root/packages/c/src/c.ts", "c")?
+            let base = global_of(root, [])?
+            write_file("$root/packages/a/src/a.ts", "a2")?
+            let direct = global_of(root, [])?
+            write_file("$root/packages/b/src/b.ts", "b2")?
+            let transitive = global_of(root, [])?
+            write_file("$root/packages/c/src/c.ts", "c2")?
+            let unrelated = global_of(root, [])?
+            (base, direct, transitive, unrelated)
+        }
+        t.close()?
+        let (base, direct, transitive, unrelated) = r?
+        assert direct != base
+        assert transitive != direct
+        assert unrelated == transitive
+    }
 }
 
 test "global hash: globalDependencies files, root engines, root dependencies and the lockfile" {

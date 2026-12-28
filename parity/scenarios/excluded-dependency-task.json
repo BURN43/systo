@@ -1,0 +1,13 @@
+{
+  "description": "an excluded dependency task stays in the graph and its package files still miss dependents",
+  "fixture": "basic",
+  "steps": [
+    {
+      "write": "packages/lib-ui/turbo.json",
+      "content": "{\n  \"extends\": [\"//\"],\n  \"tasks\": {\n    \"build\": { \"extends\": false }\n  }\n}\n"
+    },
+    { "run": ["build"] },
+    { "append": "packages/lib-ui/src/index.ts", "content": "export const excluded = 1;\n" },
+    { "run": ["build"], "note": "lib-ui#build is <OPT OUT>/no-op, but its files still make web#build miss" }
+  ]
+}

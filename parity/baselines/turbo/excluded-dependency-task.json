@@ -1,0 +1,130 @@
+{
+  "scenario": "excluded-dependency-task",
+  "runner": "turbo 2.11.17",
+  "steps": [
+    {
+      "step": 1,
+      "kind": "edit",
+      "description": "write packages/lib-ui/turbo.json"
+    },
+    {
+      "step": 2,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "docs#build",
+        "lib-core#build",
+        "web#build"
+      ],
+      "artifacts": {
+        "apps/docs/out/env.txt": "3d55138f979c",
+        "apps/docs/out/index.txt": "64c759c37461",
+        "apps/web/dist/env.txt": "3d55138f979c",
+        "apps/web/dist/index.txt": "53bfbe0f82c4",
+        "packages/lib-core/dist/env.txt": "3d55138f979c",
+        "packages/lib-core/dist/index.txt": "f77e2042c344"
+      }
+    },
+    {
+      "step": 3,
+      "kind": "edit",
+      "description": "append packages/lib-ui/src/index.ts"
+    },
+    {
+      "step": 4,
+      "kind": "run",
+      "args": [
+        "build"
+      ],
+      "exitCode": 0,
+      "tasks": {
+        "docs#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [
+            "lib-core#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts",
+            "turbo.json"
+          ]
+        },
+        "lib-core#build": {
+          "cache": "hit",
+          "failed": false,
+          "dependencies": [],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        },
+        "web#build": {
+          "cache": "miss",
+          "failed": false,
+          "dependencies": [
+            "lib-ui#build"
+          ],
+          "inputs": [
+            "README.md",
+            "package.json",
+            "src/index.ts"
+          ]
+        }
+      },
+      "executed": [
+        "web#build"
+      ],
+      "artifacts": {
+        "apps/docs/out/env.txt": "3d55138f979c",
+        "apps/docs/out/index.txt": "64c759c37461",
+        "apps/web/dist/env.txt": "3d55138f979c",
+        "apps/web/dist/index.txt": "53bfbe0f82c4",
+        "packages/lib-core/dist/env.txt": "3d55138f979c",
+        "packages/lib-core/dist/index.txt": "f77e2042c344"
+      }
+    }
+  ]
+}

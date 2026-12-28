@@ -1,0 +1,5 @@
+{
+  "name": "parity-tracked-outputs",
+  "private": true,
+  "packageManager": "pnpm@10.4.1"
+}
