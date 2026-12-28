@@ -25,7 +25,7 @@ cd your-turborepo
 systo run build          # instead of: turbo run build
 ```
 
-Or with npm: `npm install --save-dev systo@beta`. macOS arm64 and Linux
+Or with npm: `npm install --save-dev systo@beta`; with Homebrew: `brew install BURN43/tap/systo`. macOS arm64 and Linux
 (x64, arm64); Windows via WSL. This is a **beta**.
 
 No `turbo.json` yet? `systo init` suggests one for a plain pnpm/npm/yarn/bun
