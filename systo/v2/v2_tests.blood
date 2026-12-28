@@ -618,3 +618,38 @@ test "Blood tasks pass BLOOD_* through and hash its value" {
         assert code3 == 0 && out3.contains("cache miss") && log3 == "BLOOD_TOOLCHAIN=0.0.25\nBLOOD_TOOLCHAIN=0.0.26\n"
     }
 }
+
+@timeout(ms: 120000)
+test "Blood workspace: a task's default inputs ignore outputs declared by other tasks" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test, std.os.Libc } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-cross-outputs")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\"app\"] }\n")
+        let r2 = try t_put("$root/app/package.blood", "Package {\n    name: \"app\"\n}\n")
+        let r3 = try t_put("$root/systo.toml", """
+[tasks.build]
+command = "mkdir -p out && echo built > out/app"
+outputs = ["out/app"]
+
+[tasks.test]
+command = "echo tested >> testruns.txt"
+outputs = ["testruns.txt"]
+""")
+        let cache = "$root/cache"
+        let code1 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
+        let out1 = stdout_text()
+        let code2 = systo.run.execute(["run", "build", "--cache-dir=$cache"], root)
+        let out2 = stdout_text()
+        let code3 = systo.run.execute(["run", "test", "--cache-dir=$cache"], root)
+        let out3 = stdout_text()
+        let tr = t_read("$root/app/testruns.txt")
+        let built = t_read("$root/app/out/app")
+        t.close()?
+        r?
+        r2?
+        r3?
+        assert code1 == 0 && out1.contains("cache miss") && tr == "tested\n"
+        assert code2 == 0 && out2.contains("cache miss") && built == "built\n"
+        assert code3 == 0 && out3.contains("cache hit") && tr == "tested\n"
+    }
+}

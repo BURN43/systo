@@ -372,6 +372,55 @@ pub fn without_outputs(root: str, dir: str, outputs: Vec<str>, entries: Vec<Entr
     out
 }
 
+/// `entries` without any file matched by the declared outputs of any task in the workspace
+/// (`output_sets`: package directory relative to the workspace root, and its output globs).
+/// Default inputs use this so building one package never changes another task's hash.
+pub fn without_all_outputs(root: str, dir: str, entries: Vec<Entry>, output_sets: Vec<(str, Vec<str>)>) -> Vec<Entry> fails { systo.Error } {
+    let any = false
+    for pair in output_sets {
+        if !pair.1.is_empty() { any = true }
+    }
+    if !any { return entries.clone() }
+    let groups: Vec<(str, Compiled, Compiled)> = []
+    for pair in output_sets {
+        let (odir, outs) = pair
+        if outs.is_empty() { continue }
+        let other_abs = if odir == "" { root.clone() } else { std.path.join(root, odir) }
+        let includes: Vec<str> = []
+        let excludes: Vec<str> = []
+        let bad = false
+        for g in outs {
+            if g.starts_with("!") {
+                let r = try pattern(root, other_abs.clone(), PatternSpec { raw: g[1..g.len()].clone(), field: "outputs" })
+                if r is .Ok(p) { excludes.push(p) } else { bad = true }
+            } else {
+                let r = try pattern(root, other_abs.clone(), PatternSpec { raw: g.clone(), field: "outputs" })
+                if r is .Ok(p) { includes.push(p) } else { bad = true }
+            }
+        }
+        if bad {
+            // An invalid output pattern is reported where the task's own outputs are selected.
+            continue
+        }
+        groups.push((std.path.normalize(other_abs), compile(includes, false, true), compile(excludes, true, false)))
+    }
+    let out: Vec<Entry> = []
+    for e in entries {
+        let entry_abs = std.path.normalize(std.path.join(dir, e.path))
+        let excluded = false
+        for grp in groups {
+            let (other_abs, inc, exc) = grp
+            let rel = std.path.relative(other_abs, entry_abs.clone())
+            if inc.matches(rel) && !exc.matches(rel) {
+                excluded = true
+                break
+            }
+        }
+        if !excluded { out.push(e.clone()) }
+    }
+    out
+}
+
 /// Adds git-tracked files of the package in `dir` (absolute) matched by `outputs`, as
 /// Turborepo does for tasks with explicit `inputs`. `root` is the repository root; the git
 /// index and walk reads are shared through `cache`.

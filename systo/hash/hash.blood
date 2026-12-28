@@ -352,6 +352,10 @@ pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: sy
     let global = global_part_cached(ws, turbo, lock, mut cache, mut icache, mut scache)?
     let external: Map<str, str> = Map.new()
     let by_dir: Map<str, Vec<FileHash>> = Map.new()
+    let has_blood_ws = std.sys.Fs.exists(std.path.join(ws.root, "workspace.blood")) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read workspace.blood in ${ws.root}: $kind" },
+    }
+    let output_sets: Vec<(str, Vec<str>)> = if has_blood_ws { workspace_output_sets(ws, turbo) } else { [] }
     let out: Vec<TaskHash> = []
     for i in 0..g.nodes.len() {
         let n = g.nodes[i].clone()
@@ -359,7 +363,7 @@ pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: sy
         let key = "${n.dir}\u{0}${std.text.join(n.definition.inputs ?? [], "\u{0}")}\u{0}${n.definition.inputs.is_some()}\u{0}${std.text.join(n.definition.outputs ?? [], "\u{0}")}"
         if !by_dir.contains(key) {
             let src: str = if n.dir == "" { cfg } else { "" }
-            by_dir.insert(key.clone(), task_files_cached(ws, n.dir, n.definition.inputs, n.definition.outputs, mut cache, mut icache, mut scache, src)?)
+            by_dir.insert(key.clone(), task_files_cached(ws, n.dir, n.definition.inputs, n.definition.outputs, mut cache, mut icache, mut scache, src, output_sets.clone())?)
         }
         if !external.contains(n.dir) {
             let local_part = local_deps_part(ws.root, n.dir.clone())?
@@ -384,6 +388,39 @@ pub fn graph(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson, g: sy
         out.push(TaskHash { hash: h, files: fs })
     }
     save_stat_cache(mut scache)
+    out
+}
+
+/// Every declared output of every task of a Blood workspace, as `(package dir, globs)`,
+/// relative to that package. Default inputs leave them out so building never changes another
+/// task's hash.
+priv fn workspace_output_sets(ws: systo.workspace.Workspace, turbo: systo.config.TurboJson) -> Vec<(str, Vec<str>)> {
+    let out: Vec<(str, Vec<str>)> = []
+    for key in turbo.tasks.keys_view() {
+        let k = key.clone()
+        let .Some(d) = turbo.tasks.lookup(k.clone()) else { continue }
+        if d.is_excluded() { continue }
+        let outs = d.outputs.clone() ?? []
+        if outs.is_empty() { continue }
+        if k.contains("#") {
+            let .Ok(kv) = try std.text.rsplit_once(k.clone(), "#") else { continue }
+            let pkg = kv.before.clone()
+            if pkg == systo.workspace.ROOT_NAME {
+                out.push(("", outs.clone()))
+                continue
+            }
+            for p in ws.packages {
+                if p.name == pkg {
+                    out.push((p.dir.clone(), outs.clone()))
+                    break
+                }
+            }
+        } else {
+            for p in ws.packages {
+                out.push((p.dir.clone(), outs.clone()))
+            }
+        }
+    }
     out
 }
 
@@ -782,7 +819,7 @@ priv fn package_files_cached(ws: systo.workspace.Workspace, dir: str, mut cache:
     task_files_cached(ws, dir, .None, .None, mut cache, mut icache, mut scache)?
 }
 
-priv fn task_files_cached(ws: systo.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, mut cache: Map<str, str>, mut icache: systo.inputs.Cache, mut scache: StatCache, config_file: str = "") -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
+priv fn task_files_cached(ws: systo.workspace.Workspace, dir: str, inputs: Option<Vec<str>>, outputs: Option<Vec<str>>, mut cache: Map<str, str>, mut icache: systo.inputs.Cache, mut scache: StatCache, config_file: str = "", output_sets: Vec<(str, Vec<str>)> = []) -> Vec<FileHash> needs { std.sys.Fs, std.sys.Env, std.tasks.Tasks } fails { systo.Error } {
     let skip: Vec<str> = [".systo"]
     let abs = systo.workspace.join_rel(ws.root, dir)
     let mut_entries = systo.inputs.select_cached(ws.root, abs, inputs, skip, mut icache, config_file)?
@@ -791,7 +828,8 @@ priv fn task_files_cached(ws: systo.workspace.Workspace, dir: str, inputs: Optio
         .Some(globs) => globs.is_empty(),
     }
     let entries = if default_inputs {
-        if outputs is .Some(outs) { systo.inputs.without_outputs(ws.root, abs, outs, mut_entries)? } else { mut_entries }
+        let own = if outputs is .Some(outs) { systo.inputs.without_outputs(ws.root, abs, outs, mut_entries)? } else { mut_entries }
+        systo.inputs.without_all_outputs(ws.root, abs, own, output_sets)?
     } else {
         if outputs is .Some(outs) { systo.inputs.add_tracked_outputs_cached(ws.root, abs, outs, mut_entries, mut icache)? } else { mut_entries }
     }
