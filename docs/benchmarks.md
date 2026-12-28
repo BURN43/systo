@@ -65,17 +65,63 @@ cargo, and the `command` key is unsupported).
 
 | | |
 |---|---|
-| systo | 0.1.0 (commit b53a30f) |
-| Turborepo | 2.11.17 (native binary) |
+| systo | 0.1.0 (commit c9f6ad0) |
+| Turborepo | 2.11.17 |
 | Blood | blood 0.0.25 (store vintage #e480e909) |
 | Node | v26.7.0 |
 | pnpm | 10.4.1 |
 | hyperfine | hyperfine 2.0.0 |
 | Machine | Apple M5, 16 GB RAM, macOS 27.0.1 (27.0.0) |
 
-Hardware and OS note: record your machine and OS here when you re-run the
-benchmark. Results are single-machine; absolute milliseconds are not
-comparable across machines, the systo-vs-turbo ratio on the same machine is.
+Benchmarks invoke the native Turbo platform binary directly
+(`@turbo/darwin-arm64/bin/turbo` from the pinned 2.11.17 install), not the
+`turbo` npm Node wrapper, so Node startup is excluded from both time and
+memory. All builds and timed runs use `nice -n 19`, one at a time. Times are
+hyperfine mean ± stddev over 5 runs (3 cold runs); lower is better.
+Speedup compares systo to Turbo on the same repo and metric; rows where systo is
+slower are kept and marked as losses.
+
+## Method
+
+Public monorepos are cloned read-only into one local data directory
+(default under `~/Downloads`, override with `SYSTO_BENCH_DATA`); the script
+copies each into `bench/.work` and never edits the originals.
+Both tools run in the same copy with the same normalization:
+
+* `packageManager` fields are set to the installed pnpm (10.4.1) so
+  neither tool needs corepack or network access.
+* A trivial cached task `__bench` (`"true"`) is added to every workspace
+  package and root `turbo.json` so cached and one-file-change runs measure
+  runner overhead and cache replay, not missing npm dependencies. `true` is
+  invoked through the package manager exactly as a real script would be.
+* `dry` is `run build --dry=json` on the repository's real `turbo.json` and
+  measures config parsing, workspace discovery, task graph and input hashing
+  (no tasks execute).
+* `cold` clears both cache directories before each run and runs `__bench`
+  with every task missing.
+* `cached` runs `__bench` with every task cached.
+* `one-file change` appends one line to one input file before each run; one
+  package misses, all others hit.
+* Peak memory is the maximum RSS reported by `/usr/bin/time -l` ("peak memory
+  footprint") for one run.
+
+Repository notes:
+
+* **create-t3-turbo**: packageManager normalized to pnpm@10.4.1 in 1 package.json files (no corepack/network).
+* **langfuse**: packageManager normalized to pnpm@10.4.1 in 1 package.json files (no corepack/network).
+* **documenso**: added pnpm-workspace.yaml from package.json workspaces so both tools use pnpm in the copy.
+* **documenso**: packageManager normalized to pnpm@10.4.1 in 1 package.json files (no corepack/network).
+* **ui**: packageManager normalized to pnpm@10.4.1 in 7 package.json files (no corepack/network).
+* **monorepo-benchmarks**: packageManager normalized to pnpm@10.4.1 in 1 package.json files (no corepack/network).
+* **next.js**: no workspace packages are present in this checkout.
+* **next.js**: packageManager normalized to pnpm@10.4.1 in 1 package.json files (no corepack/network).
+* **next.js**: execution benchmarks skipped: no workspace packages in this sparse checkout.
+* **turborepo**: root turbo.json reduced to build+__bench; nested package turbo.json and turbo.lock removed (managed setup invokes cargo, `command` key unsupported).
+* **turborepo**: packageManager normalized to pnpm@10.4.1 in 262 package.json files (no corepack/network).
+* **nuxt**: packageManager normalized to pnpm@10.4.1 in 1 package.json files (no corepack/network).
+* **astro**: packageManager normalized to pnpm@10.4.1 in 1 package.json files (no corepack/network).
+* **prisma**: packageManager normalized to pnpm@10.4.1 in 1 package.json files (no corepack/network).
+* **n8n**: packageManager normalized to pnpm@10.4.1 in 2 package.json files (no corepack/network).
 
 ## Timings (ms)
 
@@ -83,46 +129,46 @@ comparable across machines, the systo-vs-turbo ratio on the same machine is.
 
 | Metric | systo | turbo 2.11.17 | systo vs turbo |
 |---|---|---|---|
-| hashing / graph (dry run) | 10.0 ± 0.1 | 16.4 ± 0.6 | 1.64x faster |
-| cold run | 446 ± 23.7 | 366 ± 2.8 | 1.22x slower (loss) |
-| fully cached run | 14.6 ± 0.4 | 14.9 ± 0.1 | 1.02x faster |
-| one-file change | 153 ± 1.7 | 137 ± 2.1 | 1.11x slower (loss) |
+| hashing / graph (dry run) | 8.3 ± 0.1 | 17.1 ± 0.6 | 2.07x faster |
+| cold run | 438 ± 16.7 | 367 ± 7.1 | 1.19x slower (loss) |
+| fully cached run | 10.3 ± 0.3 | 15.9 ± 0.1 | 1.54x faster |
+| one-file change | 145 ± 1.8 | 139 ± 1.0 | 1.04x slower (loss) |
 
 ### langfuse (14 packages)
 
 | Metric | systo | turbo 2.11.17 | systo vs turbo |
 |---|---|---|---|
-| hashing / graph (dry run) | 225 ± 0.9 | 250 ± 1.7 | 1.11x faster |
-| cold run | 1050 ± 18.9 | 1217 ± 4.7 | 1.16x faster |
-| fully cached run | 215 ± 1.7 | 342 ± 68.2 | 1.59x faster |
-| one-file change | 494 ± 80.6 | 938 ± 92.3 | 1.90x faster |
+| hashing / graph (dry run) | 129 ± 2.4 | 259 ± 1.7 | 2.00x faster |
+| cold run | 877 ± 6.6 | 1232 ± 2.1 | 1.40x faster |
+| fully cached run | 117 ± 1.0 | 359 ± 56.7 | 3.06x faster |
+| one-file change | 268 ± 6.4 | 959 ± 98.5 | 3.58x faster |
 
 ### documenso (16 packages)
 
 | Metric | systo | turbo 2.11.17 | systo vs turbo |
 |---|---|---|---|
-| hashing / graph (dry run) | 106 ± 2.4 | 97.4 ± 9.2 | 1.09x slower (loss) |
-| cold run | 631 ± 22.1 | 686 ± 9.4 | 1.09x faster |
-| fully cached run | 107 ± 2.7 | 116 ± 8.7 | 1.08x faster |
-| one-file change | 284 ± 16.5 | 517 ± 25.0 | 1.82x faster |
+| hashing / graph (dry run) | 75.4 ± 34.6 | 103 ± 4.3 | 1.37x faster |
+| cold run | 627 ± 6.9 | 697 ± 8.7 | 1.11x faster |
+| fully cached run | 49.7 ± 1.7 | 109 ± 15.0 | 2.19x faster |
+| one-file change | 187 ± 3.5 | 517 ± 27.6 | 2.77x faster |
 
 ### ui (6 packages)
 
 | Metric | systo | turbo 2.11.17 | systo vs turbo |
 |---|---|---|---|
-| hashing / graph (dry run) | 98.5 ± 1.7 | 140 ± 1.1 | 1.43x faster |
-| cold run | 516 ± 4.7 | 672 ± 5.8 | 1.30x faster |
-| fully cached run | 101 ± 1.9 | 195 ± 28.1 | 1.93x faster |
-| one-file change | 440 ± 47.8 | 539 ± 47.5 | 1.23x faster |
+| hashing / graph (dry run) | 42.2 ± 0.5 | 208 ± 72.7 | 4.92x faster |
+| cold run | 432 ± 9.5 | 688 ± 13.1 | 1.59x faster |
+| fully cached run | 44.8 ± 0.4 | 212 ± 33.7 | 4.72x faster |
+| one-file change | 190 ± 3.5 | 552 ± 49.9 | 2.90x faster |
 
 ### monorepo-benchmarks (110 packages)
 
 | Metric | systo | turbo 2.11.17 | systo vs turbo |
 |---|---|---|---|
-| hashing / graph (dry run) | 2961 ± 23.0 | 3255 ± 24.4 | 1.10x faster |
-| cold run | 6267 ± 94.2 | 7210 ± 58.3 | 1.15x faster |
-| fully cached run | 3015 ± 62.7 | 3886 ± 158 | 1.29x faster |
-| one-file change | 3198 ± 28.5 | 6009 ± 385 | 1.88x faster |
+| hashing / graph (dry run) | 1134 ± 68.4 | 3278 ± 29.5 | 2.89x faster |
+| cold run | 6091 ± 31.9 | 7443 ± 61.8 | 1.22x faster |
+| fully cached run | 1084 ± 3.6 | 3832 ± 128 | 3.53x faster |
+| one-file change | 1307 ± 23.0 | 6195 ± 389 | 4.74x faster |
 
 ### next.js
 
@@ -130,84 +176,73 @@ Execution metrics skipped: no workspace packages are present in this checkout.
 
 | Metric | systo | turbo 2.11.17 | systo vs turbo |
 |---|---|---|---|
-| hashing / graph (dry run) | 68.4 ± 0.1 | 52.4 ± 1.0 | 1.30x slower (loss) |
+| hashing / graph (dry run) | 74.3 ± 0.4 | 53.5 ± 1.0 | 1.39x slower (loss) |
 
 ### turborepo (19 packages)
 
 | Metric | systo | turbo 2.11.17 | systo vs turbo |
 |---|---|---|---|
-| hashing / graph (dry run) | 154 ± 1.1 | 194 ± 1.2 | 1.26x faster |
-| cold run | 840 ± 49.6 | 1381 ± 66.1 | 1.64x faster |
-| fully cached run | 159 ± 0.6 | 354 ± 95.6 | 2.22x faster |
-| one-file change | 396 ± 33.2 | 1114 ± 99.4 | 2.82x faster |
+| hashing / graph (dry run) | 103 ± 2.1 | 203 ± 6.1 | 1.98x faster |
+| cold run | 813 ± 8.7 | 1361 ± 4.5 | 1.67x faster |
+| fully cached run | 105 ± 0.3 | 259 ± 19.9 | 2.46x faster |
+| one-file change | 264 ± 11.4 | 1009 ± 76.3 | 3.83x faster |
 
 ### nuxt (76 packages)
 
 | Metric | systo | turbo 2.11.17 | systo vs turbo |
 |---|---|---|---|
-| hashing / graph (dry run) | 112 ± 34.9 | 97.3 ± 36.3 | 1.15x slower (loss) |
-| cold run | 3078 ± 9.0 | 2726 ± 5.5 | 1.13x slower (loss) |
-| fully cached run | 92.2 ± 1.2 | 115 ± 15.9 | 1.24x faster |
-| one-file change | 283 ± 9.3 | 288 ± 6.0 | 1.02x faster |
+| hashing / graph (dry run) | 47.0 ± 0.4 | 83.9 ± 0.8 | 1.78x faster |
+| cold run | 3132 ± 57.6 | 2799 ± 25.9 | 1.12x slower (loss) |
+| fully cached run | 52.7 ± 0.6 | 119 ± 14.5 | 2.25x faster |
+| one-file change | 188 ± 4.1 | 302 ± 5.2 | 1.60x faster |
 
 ### astro (619 packages)
 
 | Metric | systo | turbo 2.11.17 | systo vs turbo |
 |---|---|---|---|
-| hashing / graph (dry run) | 461 ± 2.2 | 646 ± 19.0 | 1.40x faster |
-| cold run | 15562 ± 122 | 13952 ± 48.6 | 1.12x slower (loss) |
-| fully cached run | 701 ± 3.9 | 393 ± 3.2 | 1.78x slower (loss) |
-| one-file change | 15898 ± 253 | 13853 ± 115 | 1.15x slower (loss) |
+| hashing / graph (dry run) | 321 ± 2.2 | 706 ± 31.1 | 2.20x faster |
+| cold run | 15586 ± 138 | 14027 ± 60.7 | 1.11x slower (loss) |
+| fully cached run | 449 ± 11.3 | 412 ± 1.3 | 1.09x slower (loss) |
+| one-file change | 15786 ± 144 | 13954 ± 118 | 1.13x slower (loss) |
 
 ### prisma (137 packages)
 
 | Metric | systo | turbo 2.11.17 | systo vs turbo |
 |---|---|---|---|
-| hashing / graph (dry run) | 274 ± 1.1 | 388 ± 12.7 | 1.42x faster |
-| cold run | 4017 ± 17.7 | 3906 ± 99.9 | 1.03x slower (loss) |
-| fully cached run | 538 ± 2.1 | 478 ± 5.3 | 1.13x slower (loss) |
-| one-file change | 827 ± 88.0 | 1887 ± 7.0 | 2.28x faster |
+| hashing / graph (dry run) | 246 ± 6.4 | 402 ± 8.0 | 1.64x faster |
+| cold run | 4096 ± 60.2 | 4082 ± 174 | 1.00x slower (loss) |
+| fully cached run | 345 ± 9.0 | 492 ± 10.6 | 1.43x faster |
+| one-file change | 496 ± 14.3 | 1919 ± 11.0 | 3.87x faster |
 
 ### n8n (129 packages)
 
 | Metric | systo | turbo 2.11.17 | systo vs turbo |
 |---|---|---|---|
-| hashing / graph (dry run) | 1279 ± 9.4 | 1221 ± 20.8 | 1.05x slower (loss) |
-| cold run | 5026 ± 29.6 | 5712 ± 71.0 | 1.14x faster |
-| fully cached run | 1338 ± 6.3 | 1290 ± 19.6 | 1.04x slower (loss) |
-| one-file change | 1656 ± 103 | 3849 ± 42.2 | 2.32x faster |
+| hashing / graph (dry run) | 510 ± 14.6 | 1237 ± 9.1 | 2.42x faster |
+| cold run | 4805 ± 113 | 5786 ± 36.7 | 1.20x faster |
+| fully cached run | 530 ± 1.9 | 1291 ± 19.8 | 2.44x faster |
+| one-file change | 711 ± 22.0 | 3890 ± 47.0 | 5.47x faster |
 
 ## Peak memory (MiB)
-
-- **create-t3-turbo**: dry run: systo 6.2 vs turbo 37.8; cached run: systo 7.1 vs
-  turbo 34.9.
-- **langfuse**: dry run: systo 33.8 vs turbo 66.5; cached run: systo 28.6 vs
-  turbo 57.7.
-- **documenso**: dry run: systo 10.2 vs turbo 37.2; cached run: systo 8.7 vs
-  turbo 30.1.
-- **ui**: dry run: systo 17.8 vs turbo 56.6; cached run: systo 18.6 vs turbo
-  49.0.
-- **monorepo-benchmarks**: dry run: systo 155.8 vs turbo 97.6; cached run: systo
-  153.8 vs turbo 99.8. (systo higher)
-- **next.js**: dry run: systo 57.1 vs turbo 76.0.
-- **turborepo**: dry run: systo 15.8 vs turbo 55.8; cached run: systo 16.5 vs
-  turbo 55.8.
-- **nuxt**: dry run: systo 11.0 vs turbo 55.8; cached run: systo 11.4 vs turbo
-  52.8.
-- **astro**: dry run: systo 28.2 vs turbo 121.2; cached run: systo 26.9 vs turbo
-  80.6.
-- **prisma**: dry run: systo 22.3 vs turbo 81.5; cached run: systo 35.9 vs turbo
-  72.8.
-- **n8n**: dry run: systo 80.1 vs turbo 103.5; cached run: systo 82.8 vs turbo
-  101.0.
+* **create-t3-turbo**: dry run: systo 5.8 vs turbo 37.0; cached run: systo 7.0 vs turbo 34.4.
+* **langfuse**: dry run: systo 36.9 vs turbo 68.7; cached run: systo 34.9 vs turbo 57.7.
+* **documenso**: dry run: systo 11.5 vs turbo 35.7; cached run: systo 11.3 vs turbo 30.6.
+* **ui**: dry run: systo 19.1 vs turbo 56.8; cached run: systo 22.3 vs turbo 50.8.
+* **monorepo-benchmarks**: dry run: systo 191.5 vs turbo 97.4; cached run: systo 191.8 vs turbo 94.2.
+* **next.js**: dry run: systo 54.3 vs turbo 67.5.
+* **turborepo**: dry run: systo 16.7 vs turbo 54.1; cached run: systo 18.0 vs turbo 53.1.
+* **nuxt**: dry run: systo 12.3 vs turbo 56.3; cached run: systo 13.0 vs turbo 51.4.
+* **astro**: dry run: systo 30.8 vs turbo 132.2; cached run: systo 33.0 vs turbo 82.9.
+* **prisma**: dry run: systo 25.8 vs turbo 78.5; cached run: systo 47.0 vs turbo 74.5.
+* **n8n**: dry run: systo 94.7 vs turbo 108.3; cached run: systo 96.7 vs turbo 100.2.
 
 ## Binary and install size (KiB, disk usage)
 
 | | systo | turbo |
 |---|---|---|
-| Executable | 3294 | 53873 (native binary; 1204 B node wrapper) |
-| Install tree | 3296 (install.sh bin only) | 54948 (turbo + platform npm packages) |
-| Installer / wrapper | 4447 B install.sh | 1204 B .bin/turbo |
+| Executable | 3327 | 53873 (native binary; 1156 B node wrapper) |
+| Install tree | 3328 (install.sh bin only) | 54948 (turbo + platform npm packages) |
+| Installer / wrapper | 4447 B install.sh | 1156 B .bin/turbo |
 
 ## How to reproduce
 

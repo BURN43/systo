@@ -862,7 +862,7 @@ pub fn run(opts: systo.cli.InitOptions, cwd: str) -> bool needs { std.sys.Fs, st
     if opts.observe is .Some(o) {
         if o.contains(",") {
             for part in std.text.split(o.clone(), ",") {
-                snapshot_files.push(if std.path.is_abs(part) { std.path.normalize(part.clone()) } else { std.path.normalize(std.path.join(cwd.clone(), part.clone())) })
+                snapshot_files.push(if std.path.is_abs(part) { std.path.normalize(part.clone()) } else { std.path.normalize(std.path.join(cwd, part.clone())) })
             }
         } else {
             snapshot_files.push(if std.path.is_abs(o.clone()) { std.path.normalize(o.clone()) } else { std.path.normalize(std.path.join(cwd.clone(), o.clone())) })
