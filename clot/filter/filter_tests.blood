@@ -62,7 +62,7 @@ test "git ranges and tags are refused as not supported yet" {
 }
 
 priv fn pkg(name: str, dir: str, deps: Vec<str>) -> clot.workspace.Package {
-    clot.workspace.Package { name: name.clone(), dir: dir.clone(), scripts: Map.new(), deps: deps.clone() }
+    clot.workspace.Package { name: name.clone(), dir: dir.clone(), scripts: Map.new(), deps: deps.clone(), external_deps: [] }
 }
 
 /// The parity fixture's shape: web -> lib-ui -> lib-core <- docs.
@@ -70,7 +70,7 @@ priv fn basic() -> clot.workspace.Workspace {
     clot.workspace.Workspace {
         root: "/r",
         package_manager: .Pnpm,
-        root_package: clot.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [] },
+        root_package: clot.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [], external_deps: [] },
         packages: [
             pkg("docs", "apps/docs", ["lib-core"]),
             pkg("lib-core", "packages/lib-core", []),

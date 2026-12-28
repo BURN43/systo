@@ -5,14 +5,14 @@ priv fn pkg(name: str, scripts: Vec<str>, deps: Vec<str>) -> clot.workspace.Pack
     for s in scripts {
         m.insert(s.clone(), "echo $s")
     }
-    clot.workspace.Package { name: name.clone(), dir: "packages/$name", scripts: m, deps: deps.clone() }
+    clot.workspace.Package { name: name.clone(), dir: "packages/$name", scripts: m, deps: deps.clone(), external_deps: [] }
 }
 
 priv fn ws(packages: Vec<clot.workspace.Package>) -> clot.workspace.Workspace {
     clot.workspace.Workspace {
         root: "/r",
         package_manager: .Pnpm,
-        root_package: clot.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [] },
+        root_package: clot.workspace.Package { name: "//", dir: "", scripts: Map.new(), deps: [], external_deps: [] },
         packages: packages.clone(),
     }
 }

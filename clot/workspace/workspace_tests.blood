@@ -36,6 +36,7 @@ test "pnpm workspace: globs, negations and workspace: links" {
         assert lib.dir == "packages/lib"
         assert lib.scripts.get("build")? == "tsc"
         assert package_named(ws, "ui")?.deps == ["lib"]
+        assert package_named(ws, "ui")?.external_deps == ["react"]
         // pnpm 9+ links only `workspace:` specifiers by default: `"lib": "1.0.0"` is external
         assert package_named(ws, "web")?.deps == ["ui"]
     }

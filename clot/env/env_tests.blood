@@ -142,14 +142,6 @@ test "TURBO_HASH is the task hash and replaces an inherited one" {
     assert with_hash(t, "abc") == ["PATH=/bin", "TURBO_HASH=abc"]
 }
 
-test "a package's framework comes from its own and dev and optional dependencies, not peers or workspace packages" {
-    let m = "{ \"dependencies\": { \"lib\": \"workspace:*\", \"react\": \"^19\" }, \"devDependencies\": { \"vite\": \"*\" }, \"optionalDependencies\": { \"gatsby\": \"*\" }, \"peerDependencies\": { \"next\": \"*\" } }"
-    let names = external_dependency_names(m, "package.json", ["lib"])?
-    assert names == ["react", "vite", "gatsby"]
-    let n2 = external_dependency_names("{ \"dependencies\": { \"next\": \"workspace:*\" } }", "package.json", ["next"])?
-    assert n2.is_empty()
-}
-
 test "env patterns match non-ASCII names by bytes" {
     let v = vars([("é_X", "1"), ("é_KEY", "2"), ("FOO_é1", "3"), ("FOO_è", "4")])
     assert names(matching(v, ["*_KEY"])) == ["é_KEY"]
