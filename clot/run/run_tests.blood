@@ -288,3 +288,59 @@ test "a package turbo.json is an input of that package's tasks; editing it chang
         assert b.get("app#build")?.0 != a.get("app#build")?.0
     }
 }
+
+/// npm workspace with one package whose `build` records two variables; `build` declares
+/// `DECLARED` in `env` and `PASSED` in `passThroughEnv`.
+priv fn env_repo(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("$root/package.json", "{ \"name\": \"root\", \"private\": true, \"packageManager\": \"npm@11.0.0\", \"workspaces\": [\"packages/*\"] }")?
+    put("$root/turbo.json", "{ \"tasks\": { \"build\": { \"env\": [\"DECLARED\"], \"passThroughEnv\": [\"PASSED\"] } } }")?
+    put("$root/packages/lib/package.json", manifest("lib", "echo \"D=$${DECLARED-unset} P=$${PASSED-unset} U=$${UNDECLARED-unset} H=$${TURBO_HASH:+set}\" > seen.txt", []))?
+}
+
+priv fn seen_with(root: str, args: Vec<str>, declared: str, passed: str, undeclared: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals } fails { std.Malformed } {
+    let patch = std.sys.EnvPatch.new().set("DECLARED", declared)?.set("PASSED", passed)?.set("UNDECLARED", undeclared)?
+    provide { std.sys.Env.Overlay(move patch) } {
+        let code = execute(args, root)
+        if code != 0 { return "exit $code" }
+    }
+    std.sys.Fs.read_text("$root/packages/lib/seen.txt") ?? "unreadable"
+}
+
+priv fn dry_hash_with(root: str, declared: str, passed: str, undeclared: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Env, std.tasks.Tasks, std.sys.Signals, std.sys.Stdio.CaptureControl } fails { std.Malformed, std.json.Bad, NotFound } {
+    let patch = std.sys.EnvPatch.new().set("DECLARED", declared)?.set("PASSED", passed)?.set("UNDECLARED", undeclared)?
+    provide { std.sys.Env.Overlay(move patch) } {
+        let m = dry_tasks(root, ["build", "--dry=json"])?
+        m.get("lib#build")?.0
+    }
+}
+
+test "strict env mode: a script sees declared and pass-through variables, not undeclared ones" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try env_repo(root)
+        let strict: Result<str, std.Malformed> = try seen_with(root, ["build"], "d", "p", "u")
+        let loose: Result<str, std.Malformed> = try seen_with(root, ["build", "--env-mode=loose"], "d", "p", "u")
+        t.close()?
+        r?
+        assert strict? == "D=d P=p U=unset H=set\n"
+        assert loose? == "D=d P=p U=u H=set\n"
+    }
+}
+
+test "only declared variables change the task hash" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.Stdio.Capture, std.tasks.PoolTasks, std.sys.Signals.Test } {
+        let t = std.test.TempDir.with_prefix("clot-run")?
+        let root = t.path()
+        let r = try env_repo(root)
+        let a: Option<str> = try dry_hash_with(root, "one", "p", "u")
+        let b: Option<str> = try dry_hash_with(root, "one", "other", "other")
+        let c: Option<str> = try dry_hash_with(root, "two", "p", "u")
+        t.close()?
+        r?
+        let a = a ?? ""
+        assert a.len() == 64
+        assert (b ?? "") == a
+        assert (c ?? "") != a
+    }
+}

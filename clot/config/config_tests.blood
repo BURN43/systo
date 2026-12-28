@@ -165,8 +165,10 @@ test "a behaviour-changing key clot does not implement is an error naming it" {
     assert turbo_error("{ \"global\": {}, \"tasks\": {} }").contains("`global`")
     assert turbo_error("{ \"tasks\": { \"build\": { \"with\": [\"dev\"] } } }").contains("`tasks.build.with`")
     assert turbo_error("{ \"tasks\": { \"build\": { \"lol\": 1 } } }").contains("`tasks.build.lol`")
-    assert turbo_error("{ \"envMode\": \"loose\", \"tasks\": {} }").contains("`envMode`")
+    assert turbo_error("{ \"envMode\": \"infer\", \"tasks\": {} }").contains("`envMode`")
+    assert turbo_error("{ \"envMode\": 1, \"tasks\": {} }").contains("`envMode`")
     assert turbo_error("{ \"envMode\": \"strict\", \"tasks\": {} }") == ""
+    assert turbo_error("{ \"envMode\": \"loose\", \"tasks\": {} }") == ""
     assert turbo_error("{ \"extends\": [\"//\"], \"tasks\": {} }").contains("`extends`")
 }
 

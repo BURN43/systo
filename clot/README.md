@@ -16,8 +16,9 @@ folder; each has its tests next to it in `*_tests.blood`.
 | `clot.exec` | `exec/` | the executor seam `exec.run(graph, options) -> Report`: bounded parallel scheduler (`--concurrency`, fail-fast, `--continue`, Ctrl-C/SIGTERM), process runner (own process group, stdin null, separate prefixed stdout/stderr, SIGTERM then SIGKILL); `stop-check.sh` checks real signals with `pgrep` |
 | `clot.summary` | `summary/` | run summary / dry-run JSON (`.clot/runs/<id>.json`), `with_facts` (hash, inputs, cache status per task), `--dry=text` |
 | `clot.inputs` | `inputs/` | a package's default input files: git-ignore-aware walk (hidden files on, `.ignore` off, global excludes on) ∪ index-tracked files on disk (force-added); never `git status`; nothing unreadable is skipped |
-| `clot.hash` | `hash/` | file hashes (Blake3; symlinks by target text) and task hashes (definition + inputs + dependency hashes); extension points `global_part` / `external_deps_part` (T7) and `env_part` (T8) |
+| `clot.env` | `env/` | environment as Turborepo 2.11: `env`/`globalEnv` patterns (`*`, `!`) hashed with their values, `passThroughEnv`/`globalPassThroughEnv` passed but not hashed, strict mode (built-in pass-through list) or loose (`envMode`, `--env-mode`), framework inference (`frameworks.blood`, `--framework-inference`); per task: hash part and process environment (+ `TURBO_HASH`) |
+| `clot.hash` | `hash/` | file hashes (Blake3; symlinks by target text) and task hashes (definition + inputs + dependency hashes); extension points `global_part` / `external_deps_part` (T8); the environment part comes from `clot.env` |
 
-Later work plugs in as new folders (cache, lockfile, env)
+Later work plugs in as new folders (cache, lockfile)
 called from `clot.run`; the executor keeps the contract documented on
 `clot.exec.run_watched`; per-task environments go in `Options.env`.
