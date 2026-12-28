@@ -8,7 +8,7 @@ binary.
   `turbo.json` and workspace; swap `turbo` for `clot`.
 - **Language-agnostic task execution.** `clot.toml` defines tasks for any
   language (Python, Go, Rust, mixed), and JS workspaces keep working as before.
-- **1.8 MB standalone binary.** One static executable, no install tree.
+- **~3 MB standalone binary** (Turborepo: ~54 MB). One executable, no install tree.
 - **No Node.js runtime required.** Your package scripts still run through your
   package manager.
 - **Native Blood workspace support.** `workspace.blood` and `package.blood` are
