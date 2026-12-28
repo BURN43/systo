@@ -30,6 +30,8 @@ pub enum Msg {
     CloneRepo
     CompareDry
     CompareReal
+    ConfirmReal
+    CancelReal
     StopCompare
     CloneOutput { text: str }
     CloneDone { ok: bool, exit_code: i64, ms: u64, output: str, stopped: bool }

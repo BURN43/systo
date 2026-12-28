@@ -148,6 +148,92 @@ test "repo name helpers handle local paths and git URLs" {
     assert base_name("demo") == "demo"
 }
 
+test "clone command disables hooks, submodules, filters, fsmonitor and file protocol" {
+    let a = clone_args("https://example.com/x.git", "/tmp/x")
+    let line = std.text.join(a, " ")
+    assert line.starts_with("clone --depth 1 --no-recurse-submodules")
+    assert line.contains("-c core.hooksPath=/dev/null")
+    assert line.contains("-c protocol.file.allow=never")
+    assert line.contains("-c core.fsmonitor=false")
+    assert line.contains("-c filter.lfs.process=")
+    assert line.contains("-c filter.lfs.smudge=")
+    assert line.contains("-c filter.lfs.clean=")
+    assert line.contains("-c filter.lfs.required=false")
+    assert line.contains("-c submodule.recurse=false")
+    assert line.ends_with("https://example.com/x.git /tmp/x")
+}
+
+test "run for real needs explicit consent for the current repo and task" {
+    let state = initial_state(Context { root: "/repo", blood_bin: "blood", filter: "", scenario: "" }, Vec.new<str>(), 0u64, 0u64)
+    state.compare.repo = "/tmp/demo"
+    state.compare.task = "build"
+    state.compare.turbo_bin = "/repo/parity/node_modules/.bin/turbo"
+    state.compare.clot_bin = "/repo/out/clot"
+    assert !consent_valid(state.compare)
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        // A fresh state (also after reopening the last path) has no consent: the launch refuses.
+        assert !start_real(mut state)
+        assert !state.compare.real_started
+        assert state.compare.busy.is_empty()
+    }
+    // The first press only opens the warning; it never starts the run.
+    assert request_real(mut state.compare)
+    assert consent_valid(state.compare)
+    assert !state.compare.real_started
+    assert state.compare.busy.is_empty()
+}
+
+test "consent resets on repo or task change and clone never triggers a run" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let state = initial_state(Context { root: "/repo", blood_bin: "blood", filter: "", scenario: "" }, Vec.new<str>(), 0u64, 0u64)
+        state.compare.repo = "/tmp/demo"
+        state.compare.task = "build"
+        state.compare.turbo_bin = "/tmp/turbo"
+        state.compare.clot_bin = "/tmp/clot"
+        assert request_real(mut state.compare)
+        assert consent_valid(state.compare)
+        // Changing the task resets consent; changing it back does not restore it.
+        let _ = apply_compare(mut state, .TaskText { text: "lint" })
+        assert !consent_valid(state.compare)
+        assert state.compare.consent_repo.is_empty() && state.compare.consent_task.is_empty()
+        let _ = apply_compare(mut state, .TaskText { text: "build" })
+        assert !consent_valid(state.compare)
+        // "Run anyway" after that reset starts nothing.
+        assert !start_real(mut state)
+        assert !state.compare.real_started
+        assert state.compare.busy.is_empty()
+        // A task chip click is a task change too.
+        assert request_real(mut state.compare)
+        let _ = apply_compare(mut state, .PickTask { text: "test" })
+        assert !consent_valid(state.compare)
+        state.compare.task = "build"
+        // Opening a different repo resets consent.
+        assert request_real(mut state.compare)
+        assert consent_valid(state.compare)
+        state.compare.path = "/tmp/clot-no-such-repo-for-tests"
+        let _ = apply_compare(mut state, .OpenRepo)
+        assert !consent_valid(state.compare)
+        assert state.compare.consent_repo.is_empty()
+        // A clone finishing opens the repo but never starts a run or keeps old consent.
+        state.compare.repo = "/tmp/demo"
+        state.compare.task = "build"
+        assert request_real(mut state.compare)
+        assert consent_valid(state.compare)
+        let _ = apply_compare(mut state, .CloneDone { ok: true, exit_code: 0, ms: 10u64, output: "/tmp/clot-no-such-repo-for-tests", stopped: false })
+        assert !consent_valid(state.compare)
+        assert state.compare.consent_repo.is_empty()
+        assert !state.compare.real_started
+        assert state.compare.busy.is_empty()
+        // Cancel drops the pending confirmation.
+        state.compare.repo = "/tmp/demo"
+        state.compare.task = "build"
+        assert request_real(mut state.compare)
+        let _ = apply_compare(mut state, .CancelReal)
+        assert !consent_valid(state.compare)
+        assert !start_real(mut state)
+    }
+}
+
 test "compare screen draws dry results, errors and real-run panels" {
     let state = initial_state(Context { root: "/repo", blood_bin: "blood", filter: "", scenario: "" }, Vec.new<str>(), 0u64, 0u64)
     state.screen = .Compare
@@ -188,4 +274,15 @@ test "compare screen draws dry results, errors and real-run panels" {
     assert scene2.rect_of(ui.key("cmp-root").child("cmp-results").child("real-cols")) is .Some(_)
     assert scene2.rect_of(ui.key("cmp-root").child("cmp-results").child("real-cols").child("real-turbo")) is .Some(_)
     assert scene2.rect_of(ui.key("cmp-root").child("cmp-results").child("real-cols").child("real-clot")) is .Some(_)
+
+    state.compare.real_started = false
+    assert request_real(mut state.compare)
+    let scene3 = ui.Scene.open<Msg>(64u64, 1120.0, 760.0)
+    let _ = scene3.step_with(state, mut shell, ui.OutlineText {}, draw)
+    assert scene3.rect_of(ui.key("cmp-root").child("cmp-results").child("consent-warning")) is .Some(_)
+    assert scene3.rect_of(ui.key("cmp-root").child("cmp-results").child("consent-repo")) is .Some(_)
+    assert scene3.rect_of(ui.key("cmp-root").child("cmp-results").child("consent-cmd-1")) is .Some(_)
+    assert scene3.rect_of(ui.key("cmp-root").child("cmp-results").child("consent-cmd-2")) is .Some(_)
+    assert scene3.rect_of(ui.key("cmp-root").child("cmp-results").child("consent-actions").child("consent-run")) is .Some(_)
+    assert scene3.rect_of(ui.key("cmp-root").child("cmp-results").child("consent-actions").child("consent-cancel")) is .Some(_)
 }

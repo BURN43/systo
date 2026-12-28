@@ -25,6 +25,8 @@ is not.
 Prebuilt binaries cover macOS arm64 (macOS 14.4 or newer), Linux x86-64 and
 Linux arm64. Intel Macs and Windows have no prebuilt binary.
 
+Windows: experimental — not covered by CI parity runs; please report issues.
+
 With the install script (verifies the release checksum, installs to
 `~/.local/bin/clot`, no sudo):
 

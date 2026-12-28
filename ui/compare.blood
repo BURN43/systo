@@ -41,6 +41,9 @@ pub struct CompareState {
     pub clot_exit: i64
     pub turbo_ms: u64
     pub clot_ms: u64
+    /// Repo and task the user confirmed for a real run; both empty means no consent.
+    pub consent_repo: str
+    pub consent_task: str
 }
 
 pub fn initial_compare() -> CompareState {
@@ -72,6 +75,8 @@ pub fn initial_compare() -> CompareState {
         clot_exit: 0,
         turbo_ms: 0,
         clot_ms: 0,
+        consent_repo: "",
+        consent_task: "",
     }
 }
 
@@ -80,6 +85,46 @@ pub fn set_bins(mut c: CompareState, turbo: BinPick, clot: BinPick) {
     c.turbo_hint = turbo.hint.clone()
     c.clot_bin = clot.path.clone()
     c.clot_hint = clot.hint.clone()
+}
+
+/// True only while the user confirmed a real run for the currently open repo and task.
+pub fn consent_valid(c: CompareState) -> bool {
+    !c.consent_repo.is_empty() && c.consent_repo == c.repo && c.consent_task == c.task.trim()
+}
+
+pub fn reset_consent(mut c: CompareState) {
+    c.consent_repo = ""
+    c.consent_task = ""
+}
+
+fn real_precheck(c: CompareState) -> str {
+    if c.repo.is_empty() { return "Open a repository first (Open folder or Clone)." }
+    if c.turbo_bin.is_empty() { return c.turbo_hint.clone() }
+    if c.clot_bin.is_empty() { return c.clot_hint.clone() }
+    if c.task.trim().is_empty() { return "Enter a task name, for example build." }
+    ""
+}
+
+/// First press of "Run for real": shows the warning panel for this repo and task. Never runs.
+pub fn request_real(mut c: CompareState) -> bool {
+    let err = real_precheck(c)
+    if !err.is_empty() {
+        reset_consent(mut c)
+        c.note = err
+        return false
+    }
+    c.task = c.task.trim().clone()
+    c.consent_repo = c.repo.clone()
+    c.consent_task = c.task.clone()
+    c.note = "Confirm the warning below: Run anyway starts the repository's scripts, Cancel does not."
+    true
+}
+
+/// Second press ("Run anyway"): true only with consent for this repo and task; consumes it.
+pub fn take_consent(mut c: CompareState) -> bool {
+    if !consent_valid(c) { return false }
+    reset_consent(mut c)
+    true
 }
 
 fn is_url(text: str) -> bool {
@@ -100,6 +145,7 @@ fn append_capped(mut target: str, text: str, max_len: u64) {
 
 /// Opens whatever is in the path field as a local repo and remembers it.
 pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
+    reset_consent(mut s.compare)
     let p = s.compare.path.trim().clone()
     s.compare.path = p.clone()
     if is_url(p) {
@@ -156,6 +202,7 @@ fn send_compare_job(s: AppState, job: CompareJob) -> bool {
 }
 
 fn start_clone(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    reset_consent(mut s.compare)
     if !s.compare.busy.is_empty() {
         s.compare.note = "A compare job is already running. Stop it first."
         return
@@ -176,7 +223,7 @@ fn start_clone(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Clock }
     s.compare.phase = "Cloning into ${dest}…"
     s.compare.note = "Cloning ${url} (depth 1)…"
     reset_stop(s)
-    let sent = send_compare_job(s, CompareJob { kind: .Clone { url, dest } })
+    let sent = send_compare_job(s, CompareJob { kind: .Clone { url, dest, env: clone_env() } })
     if !sent {
         s.compare.busy = ""
         s.compare.note = "Background worker is not available."
@@ -218,24 +265,18 @@ fn start_dry(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.C
     true
 }
 
+/// Launches turbo then clot for real. Refuses unless the user confirmed this repo and task.
 fn start_real(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    if s.compare.repo.is_empty() {
-        s.compare.note = "Open a repository first (Open folder or Clone)."
+    if !take_consent(mut s.compare) {
+        s.compare.note = "Run for real needs confirmation: press Run for real, then Run anyway."
         return false
     }
-    if s.compare.turbo_bin.is_empty() {
-        s.compare.note = s.compare.turbo_hint.clone()
-        return false
-    }
-    if s.compare.clot_bin.is_empty() {
-        s.compare.note = s.compare.clot_hint.clone()
+    let err = real_precheck(s.compare)
+    if !err.is_empty() {
+        s.compare.note = err
         return false
     }
     let task = s.compare.task.trim().clone()
-    if task.is_empty() {
-        s.compare.note = "Enter a task name, for example build."
-        return false
-    }
     s.compare.task = task.clone()
     clear_results(mut s.compare)
     s.compare.real_started = true
@@ -260,12 +301,23 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
     match move msg {
         .SetScreen { which } => { s.screen = which },
         .RepoPath { text } => { s.compare.path = text },
-        .TaskText { text } => { s.compare.task = text },
-        .PickTask { text } => { s.compare.task = text },
+        .TaskText { text } => {
+            if text != s.compare.task { reset_consent(mut s.compare) }
+            s.compare.task = text
+        },
+        .PickTask { text } => {
+            if text != s.compare.task { reset_consent(mut s.compare) }
+            s.compare.task = text
+        },
         .OpenRepo => { open_repo(mut s) },
         .CloneRepo => { start_clone(mut s) },
         .CompareDry => { let _ = start_dry(mut s) },
-        .CompareReal => { let _ = start_real(mut s) },
+        .CompareReal => { let _ = request_real(mut s.compare) },
+        .ConfirmReal => { let _ = start_real(mut s) },
+        .CancelReal => {
+            reset_consent(mut s.compare)
+            s.compare.note = "Real run cancelled; nothing was executed."
+        },
         .StopCompare => {
             if s.compare.busy.is_empty() {
                 s.compare.note = "Nothing is running."
@@ -277,6 +329,7 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
         .CloneOutput { text } => { append_capped(mut s.compare.clone_output, text, 20_000u64) },
         .CloneDone { ok, exit_code, ms, output, stopped } => {
             let _ = exit_code
+            reset_consent(mut s.compare)
             s.compare.busy = ""
             s.compare.phase = ""
             if ok {
@@ -449,11 +502,11 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
             }
             v.space()
             blood_button(mut v, "compare-dry", "Compare (dry run)", true, busy || no_repo, Msg.CompareDry)
-            blood_button(mut v, "compare-real", "Run for real", false, busy || no_repo, Msg.CompareReal)
+            blood_button(mut v, "compare-real", "Run for real", false, busy || no_repo || consent_valid(s), Msg.CompareReal)
             blood_button(mut v, "compare-stop", "Stop", false, !busy, Msg.StopCompare)
         })
         v.text("dry-help", "Compare (dry run): runs turbo and clot with --dry=json and compares task counts, dependencies and inputs. It executes nothing and never changes the repo.", faint_st)
-        v.text("real-help", "Run for real: runs turbo then clot in that folder with temporary cache dirs. Dependencies must already be installed; tasks may write build output into the repo.", faint_st)
+        v.text("real-help", "Run for real: asks for your confirmation, then runs turbo then clot in that folder with temporary cache dirs. Dependencies must already be installed; tasks may write build output into the repo.", faint_st)
         v.row("bins-row", ui.Box { gap: 18.0, align: .Center }, |mut v| {
             if !s.turbo_bin.is_empty() {
                 v.text("turbo-bin", "Turbo: ${s.turbo_bin}", faint_st)
@@ -494,6 +547,21 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
                         let _ = t_has
                     })
                 }
+            } else if consent_valid(s) {
+                v.row("consent-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
+                    v.text("consent-title", "Confirm real run · task ${s.task}", title_st)
+                    v.space()
+                    v.text("consent-hint", "Nothing runs until you press Run anyway.", faint_st)
+                })
+                v.rect("consent-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
+                v.text("consent-warning", "This runs the repository's own build scripts on your machine with your user permissions. Only continue for repositories you trust.", err_st)
+                v.text("consent-repo", "Repository: ${s.repo}", out_st)
+                v.text("consent-cmd-1", "  turbo run ${s.task} --cache-dir=<temp>/turbo-cache-…", out_st)
+                v.text("consent-cmd-2", "  clot run ${s.task} --cache-dir=<temp>/clot-cache-…", out_st)
+                v.row("consent-actions", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+                    blood_button(mut v, "consent-run", "Run anyway", false, false, Msg.ConfirmReal)
+                    blood_button(mut v, "consent-cancel", "Cancel", false, false, Msg.CancelReal)
+                })
             } else if s.real_started {
                 v.row("real-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
                     v.text("real-title", "Run for real · task ${s.task}", title_st)

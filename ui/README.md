@@ -25,6 +25,8 @@ Requires Blood 0.0.25 and the toolchain for the target platform:
 | Linux (unverified here) | Clang 19+, Vulkan driver, `wgpu-native` v29 and the Wayland/XCB/xkbcommon/FreeType/HarfBuzz/Fontconfig dev packages — see `pkg/ui/README.md` in the Blood repo |
 | Windows (unverified here; experimental in `pkg/ui`) | Win32, Direct3D 12, DirectWrite toolchain — see Blood's `docs/windows-bootstrap.md` |
 
+Windows: experimental — not covered by CI parity runs; please report issues.
+
 On Windows the build produces `out\ui.exe`; the UI starts `turbo.cmd` / `clot.exe` through
 `cmd.exe` when needed and uses `%TEMP%` for its scratch folders.
 
@@ -46,10 +48,39 @@ surface can reuse the model and views with a server-side runner.
    `clot run <task> --dry=json --cache-dir=<temp>` in the repo and shows wall time, task
    counts, and whether task sets, dependencies and inputs match (with counts and up to three
    differing task ids). Nothing is executed and the repo is not written to.
-4. **Run for real** runs `turbo run <task>` then `clot run <task>` (sequentially, each with its
-   own temp cache dir), streams both outputs live and shows exit codes and wall time. The
-   repo's dependencies must already be installed; tasks may write build output into the repo.
-   **Stop** kills the running process group.
+4. **Run for real** first shows a warning panel for the open repository and task with the
+   exact commands; nothing runs until **Run anyway** is pressed (**Cancel** drops it). It then
+   runs `turbo run <task>` then `clot run <task>` (sequentially, each with its own temp cache
+   dir), streams both outputs live and shows exit codes and wall time. The repo's dependencies
+   must already be installed; tasks may write build output into the repo. **Stop** kills the
+   running process group. Consent is per repository path + task: changing the repo or the
+   task, opening another repo, cloning, or cancelling resets it, and there is no auto-run on
+   startup, when reopening the last path, or after a clone.
+
+### What Compare runs (audit)
+
+- **Open folder** and the last-path reopen only read `turbo.json`, `package.json` and
+  `pnpm-workspace.yaml`; no process is started.
+- **Clone** runs `git clone --depth 1 --no-recurse-submodules` with
+  `-c core.hooksPath=/dev/null -c protocol.file.allow=never -c core.fsmonitor=false
+  -c filter.lfs.process= -c filter.lfs.smudge= -c filter.lfs.clean=
+  -c filter.lfs.required=false -c submodule.recurse=false` and `GIT_TERMINAL_PROMPT=0`.
+  Submodules are not fetched, git hooks are disabled, LFS/filter drivers and fsmonitor cannot
+  run, and the file protocol is refused. The clone only opens the repo afterwards; it never
+  starts a run.
+- **Binary lookup** runs `turbo --version` on `PATH` when no `TURBO_BIN` or
+  `parity/node_modules/.bin/turbo` exists; that is the user's own turbo binary, not repo code.
+- **Compare (dry run)** runs `turbo run <task> --dry=json` and
+  `clot run <task> --dry=json --cache-dir=<temp>`. Neither executes repository scripts: clot's
+  dry mode returns before its executor (only config, lockfiles, files and the git index are
+  read, hashed and planned), and turbo's dry mode only builds the task graph (it may ask the
+  package manager it detects for its version, e.g. `pnpm --version`, which is not repo code).
+  The parity harness also fails a dry scenario if anything executed.
+- **Run for real** is the only path that runs repository code: `turbo run <task>` and
+  `clot run <task>` execute the repo's own build scripts. It is gated in `compare.blood`
+  (`request_real` → `start_real` + `take_consent`) and the UI cannot start it without a
+  matching repo+task confirmation; `compare_tests.blood` proves refusal without consent,
+  reset on repo/task change, and that clone completion never starts a run.
 
 ### Binaries
 

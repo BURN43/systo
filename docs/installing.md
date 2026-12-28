@@ -14,6 +14,8 @@ Prebuilt binaries:
 
 Intel Macs and Windows have no prebuilt binary.
 
+Windows: experimental — not covered by CI parity runs; please report issues.
+
 ## npm (JavaScript projects)
 
 ```sh

@@ -8,7 +8,7 @@ pub struct CompareJob {
 }
 
 pub enum CompareJobKind {
-    Clone { url: str, dest: str }
+    Clone { url: str, dest: str, env: Vec<str> }
     Dry { repo: str, task: str, turbo_bin: str, clot_bin: str, t_cache: str, c_cache: str }
     Real { repo: str, task: str, turbo_bin: str, clot_bin: str, t_cache: str, c_cache: str }
 }
@@ -138,6 +138,28 @@ pub fn clone_dest(url: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Cloc
     if !cmp_path_exists(first) { return first }
     let stamp = (std.time.wall_ns() / 1_000_000i64).to_u64()
     std.path.join(temp_root(), "${name}-${stamp}")
+}
+
+/// Arguments for cloning an untrusted repository: shallow, no submodules, no hooks, no LFS or
+/// other filter drivers, no fsmonitor and no file-protocol access.
+pub fn clone_args(url: str, dest: str) -> Vec<str> {
+    ["clone", "--depth", "1", "--no-recurse-submodules",
+     "-c", "core.hooksPath=/dev/null", "-c", "protocol.file.allow=never",
+     "-c", "core.fsmonitor=false",
+     "-c", "filter.lfs.process=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.clean=",
+     "-c", "filter.lfs.required=false", "-c", "submodule.recurse=false",
+     url.clone(), dest.clone()]
+}
+
+/// This process's environment plus `GIT_TERMINAL_PROMPT=0`, so git never waits for credentials.
+/// Built on the UI thread because the worker cannot reach `std.sys.Env`.
+pub fn clone_env() -> Vec<str> needs { std.sys.Env } {
+    let out = Vec.new<str>()
+    for kv in std.sys.Env.vars() {
+        if kv.0 != "GIT_TERMINAL_PROMPT" { out.push("${kv.0}=${kv.1}") }
+    }
+    out.push("GIT_TERMINAL_PROMPT=0")
+    out
 }
 
 fn count_pkgs(dir: str, mut names: Vec<str>) needs { std.sys.Fs } {
@@ -325,10 +347,11 @@ fn notify_done(kind: RunKind, sink: std.sync.Sink<Msg>, r: RunResult) {
 }
 
 /// Runs a command in its own process group, streaming combined output live and honoring Stop.
-fn pump(kind: RunKind, program: str, args: Vec<str>, cwd: str, sink: std.sync.Sink<Msg>, stop_box: u64) -> RunResult needs { std.sys.Process } {
+fn pump(kind: RunKind, program: str, args: Vec<str>, cwd: str, env: Option<Vec<str>>, sink: std.sync.Sink<Msg>, stop_box: u64) -> RunResult needs { std.sys.Process } {
     notify_start(kind, sink)
     let t0 = std.perf.now_ns()
     let cmd = make_command(program, args, cwd)
+    cmd.env = env.clone()
     let child_opt: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?) } catch { std.sys.IoError { .. } => .None }
     let .Some(child) = child_opt else {
         let msg = "Could not start ${program}. Check the binary path above.\n"
@@ -457,13 +480,13 @@ pub fn tail_text(text: str, max_chars: u64) -> str {
 
 fn apply_job(job: CompareJob, sink: std.sync.Sink<Msg>, stop_box: u64) needs { std.sys.Process, std.sys.Fs } {
     match job.kind {
-        .Clone { url, dest } => {
+        .Clone { url, dest, env } => {
             let url = url.clone()
             let dest = dest.clone()
             let parent: str = try { std.path.parent(dest)? } catch { std.NotFound { .. } => "." }
             mkdirs(parent)
-            let args: Vec<str> = ["clone", "--depth", "1", url, dest.clone()]
-            let r = pump(.Clone, "git", args, parent, sink, stop_box)
+            let args = clone_args(url, dest)
+            let r = pump(.Clone, "git", args, parent, .Some(env.clone()), sink, stop_box)
             if r.ok {
                 cmp_notify(sink, Msg.CloneDone { ok: true, exit_code: 0, ms: r.ms, output: dest.clone(), stopped: false })
             } else if !r.stopped {
@@ -491,11 +514,11 @@ fn apply_job(job: CompareJob, sink: std.sync.Sink<Msg>, stop_box: u64) needs { s
             let task = task.clone()
             let turbo_bin = turbo_bin.clone()
             let clot_bin = clot_bin.clone()
-            let tr = pump(.RealTurbo, turbo_bin, ["run", task.clone(), "--cache-dir=${t_cache}"], repo, sink, stop_box)
+            let tr = pump(.RealTurbo, turbo_bin, ["run", task.clone(), "--cache-dir=${t_cache}"], repo, .None, sink, stop_box)
             let stopped = tr.stopped || stop_requested(stop_box)
             let aborted = stopped
             if !stopped {
-                let cr = pump(.RealClot, clot_bin, ["run", task.clone(), "--cache-dir=${c_cache}"], repo, sink, stop_box)
+                let cr = pump(.RealClot, clot_bin, ["run", task.clone(), "--cache-dir=${c_cache}"], repo, .None, sink, stop_box)
                 aborted = cr.stopped
             }
             cmp_notify(sink, Msg.RealFinished { stopped: aborted })

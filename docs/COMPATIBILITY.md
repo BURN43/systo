@@ -104,7 +104,7 @@ Status legend:
 | pnpm and npm lockfile hashing | Supported with difference | Per-package dependency closures (pnpm v9, npm v2/v3). Unparseable lockfiles are errors instead of a whole-file fallback. Resolution (integrity) is hashed too, which is stricter than Turborepo. |
 | yarn and bun lockfile hashing | Supported with difference | Hashed whole; more misses possible, never a wrong hit (`docs/adr/lockfile-and-global-hash.md`). |
 | Sparse checkouts and submodules | Supported with difference | Sparse index entries are hashed (Turborepo drops them); unreadable index formats are refused; non-git dirs warn on stderr (`docs/adr/sparse-checkouts-and-non-git-repos.md`). |
-| Platforms | Supported with difference | Prebuilt binaries: macOS arm64 (macOS 14.4+), Linux x86-64 and arm64 (static). No Intel Mac, no Windows (Blood's Windows support is experimental). |
+| Platforms | Supported with difference | Prebuilt binaries: macOS arm64 (macOS 14.4+), Linux x86-64 and arm64 (static). No Intel Mac. Windows: experimental — not covered by CI parity runs; please report issues (Blood's Windows support is experimental). |
 | Blood workspaces (`workspace.blood`, `package.blood`) | Supported | clot extension (v2), no Turborepo equivalent. See `docs/config-v2.md`. |
 | `clot.toml` (v2 config) | Supported | clot extension for any language. Same graph, hashing, cache and executor; no watch mode. See `docs/config-v2.md`. |
 
