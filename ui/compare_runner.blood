@@ -254,45 +254,85 @@ fn json_name(pkg_text: str) -> str {
     r ?? ""
 }
 
-/// Prefers `$TURBO_BIN`, then `parity/node_modules/.bin/turbo`, then a 2.x `turbo` on PATH.
+fn exe_name(base: str) -> str {
+    if is_windows() { "${base}.exe" } else { base.clone() }
+}
+
+/// Directory of the running executable (`argv[0]`), or "" when it has none.
+pub fn exe_dir() -> str needs { std.sys.Env } {
+    let d: Option<str> = match std.os.argv0_bytes() {
+        .Some(b) => try { .Some(std.path.parent(std.text.from_utf8_lossy(b.view_of()))?) } catch { std.NotFound { .. } => .None },
+        .None => .None,
+    }
+    d ?? ""
+}
+
+/// clot lookup order: next to the UI executable, then `$CLOT_BIN`, then `<repo>/out/clot`.
+pub fn clot_candidates(exe_dir: str, env_val: str, root: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    if !exe_dir.is_empty() { out.push(std.path.join(exe_dir, exe_name("clot"))) }
+    if !env_val.is_empty() { out.push(env_val.clone()) }
+    out.push(std.path.join(std.path.join(root, "out"), exe_name("clot")))
+    out
+}
+
+/// turbo lookup order: `$TURBO_BIN`, then `turbo` on PATH (2.x checked at lookup), then the
+/// parity dev path. A compared repo's own turbo is never in this list.
+pub fn turbo_candidates(env_val: str, root: str) -> Vec<str> {
+    let out = Vec.new<str>()
+    if !env_val.is_empty() { out.push(env_val.clone()) }
+    out.push(if is_windows() { "turbo.cmd" } else { "turbo" })
+    out.push(std.path.join(std.path.join(std.path.join(std.path.join(root, "parity"), "node_modules"), ".bin"), if is_windows() { "turbo.cmd" } else { "turbo" }))
+    out
+}
+
+/// Picks turbo in `turbo_candidates` order; `hint` names a broken `TURBO_BIN`.
 pub fn find_turbo(root: str) -> BinPick needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let env = std.sys.Env.var("TURBO_BIN") ?? ""
     if !env.is_empty() {
         if cmp_path_exists(env) || !env.contains("/") && !env.contains("\\") { return BinPick { path: env, hint: "" } }
         return BinPick { path: "", hint: "TURBO_BIN points to a file that does not exist: ${env}" }
     }
-    let bin_dir = std.path.join(std.path.join(std.path.join(root, "parity"), "node_modules"), ".bin")
-    let cands = if is_windows() { ["turbo.cmd", "turbo.exe", "turbo"] } else { ["turbo", "turbo.exe", "turbo.cmd"] }
-    for c in cands {
-        let cand = std.path.join(bin_dir, c)
-        if cmp_path_exists(cand) { return BinPick { path: cand, hint: "" } }
-    }
-    let cmd = make_command("turbo", ["--version"], root)
+    let cands = turbo_candidates("", root)
+    let cmd = make_command(cands[1], ["--version"], root)
     let ver: Option<str> = try { .Some(std.sys.Process.run(cmd)?.stdout) } catch {
         std.sys.IoError { .. } => .None,
         std.sys.Nonzero { .. } => .None,
     }
     if ver is .Some(v) {
-        if v.trim().starts_with("2.") {
-            return BinPick { path: if is_windows() { "turbo.cmd" } else { "turbo" }, hint: "" }
-        }
+        if v.trim().starts_with("2.") { return BinPick { path: cands[1].clone(), hint: "" } }
     }
-    BinPick { path: "", hint: "Turbo 2.x not found. Run: cd parity && pnpm install (or set TURBO_BIN)." }
+    if cmp_path_exists(cands[2]) { return BinPick { path: cands[2].clone(), hint: "" } }
+    BinPick { path: "", hint: "" }
 }
 
-/// Prefers `$CLOT_BIN`, then the repo's `out/clot` (built binary).
-pub fn find_clot(root: str) -> BinPick needs { std.sys.Env, std.sys.Fs } {
+/// Picks clot in `clot_candidates` order. The executable's own directory wins, so a shipped
+/// bundle with `clot` next to the UI works from any working directory.
+pub fn find_clot(exe_dir: str, root: str) -> BinPick needs { std.sys.Env, std.sys.Fs } {
     let env = std.sys.Env.var("CLOT_BIN") ?? ""
-    if !env.is_empty() {
-        if cmp_path_exists(env) || !env.contains("/") && !env.contains("\\") { return BinPick { path: env, hint: "" } }
-        return BinPick { path: "", hint: "CLOT_BIN points to a file that does not exist: ${env}" }
-    }
-    let cands = if is_windows() { ["clot.exe", "clot"] } else { ["clot", "clot.exe"] }
-    for c in cands {
-        let cand = std.path.join(std.path.join(root, "out"), c)
+    let cands = clot_candidates(exe_dir, env, root)
+    let env_ix: Option<u64> = if env.is_empty() { .None } else if exe_dir.is_empty() { .Some(0u64) } else { .Some(1u64) }
+    for i in 0..cands.len() {
+        let cand = cands[i].clone()
+        if env_ix is .Some(ix) && i == ix {
+            if cmp_path_exists(cand) || !cand.contains("/") && !cand.contains("\\") { return BinPick { path: cand, hint: "" } }
+            return BinPick { path: "", hint: "CLOT_BIN points to a file that does not exist: ${env}" }
+        }
         if cmp_path_exists(cand) { return BinPick { path: cand, hint: "" } }
     }
-    BinPick { path: "", hint: "clot binary not built. Run: blood build clot.main -o out/clot (or set CLOT_BIN)." }
+    BinPick { path: "", hint: "clot binary not found next to this app, via CLOT_BIN, or at out/clot. Set CLOT_BIN to the clot executable." }
+}
+
+/// The compared repo's own turbo (`<repo>/node_modules/.bin/turbo`), for explicit opt-in only.
+pub fn repo_turbo_bin(repo: str) -> str needs { std.sys.Fs } {
+    if repo.is_empty() { return "" }
+    let bin_dir = std.path.join(std.path.join(repo, "node_modules"), ".bin")
+    let cands = if is_windows() { ["turbo.cmd", "turbo.exe", "turbo"] } else { ["turbo", "turbo.exe", "turbo.cmd"] }
+    for c in cands {
+        let cand = std.path.join(bin_dir, c)
+        if cmp_path_exists(cand) { return cand }
+    }
+    ""
 }
 
 /// Direct argv command; `.cmd`/`.bat` programs go through the Windows shell (std.sys requirement).

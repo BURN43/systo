@@ -1,4 +1,5 @@
-/// Compare playground: state, message handling and native draw for clot vs Turborepo.
+/// The single compare screen: state, message handling and native draw for
+/// "How fast would clot be on my repo?".
 namespace checkui
 
 pub struct DryView {
@@ -10,6 +11,8 @@ pub struct DryView {
     pub clot_exit: i64
     pub turbo_err: str
     pub clot_err: str
+    pub turbo_raw: str
+    pub clot_raw: str
     pub diff: DryDiff
 }
 
@@ -19,7 +22,6 @@ pub struct CompareState {
     pub repo_name: str
     pub repo_info: str
     pub repo_error: str
-    pub known_tasks: Vec<str>
     pub task: str
     pub busy: str
     pub note: str
@@ -27,9 +29,17 @@ pub struct CompareState {
     pub clot_bin: str
     pub turbo_hint: str
     pub clot_hint: str
+    /// Turbo found at startup: `$TURBO_BIN`, `turbo` on PATH 2.x, or the parity dev path.
+    pub turbo_sys_bin: str
+    pub turbo_sys_hint: str
+    /// The open repo's own `node_modules/.bin/turbo`; run only after `turbo_consent_repo` matches.
+    pub turbo_repo_bin: str
+    pub turbo_consent_repo: str
     pub phase: str
     pub clone_output: str
     pub clone_error: str
+    pub details_open: bool
+    pub pending_compare: bool
     pub dry: Option<DryView>
     pub real_started: bool
     pub real_finished: bool
@@ -53,17 +63,22 @@ pub fn initial_compare() -> CompareState {
         repo_name: "",
         repo_info: "",
         repo_error: "",
-        known_tasks: Vec.new<str>(),
         task: "build",
         busy: "",
-        note: "Pick a monorepo: paste a local folder path or a git URL above.",
+        note: "",
         turbo_bin: "",
         clot_bin: "",
         turbo_hint: "",
         clot_hint: "",
+        turbo_sys_bin: "",
+        turbo_sys_hint: "",
+        turbo_repo_bin: "",
+        turbo_consent_repo: "",
         phase: "",
         clone_output: "",
         clone_error: "",
+        details_open: false,
+        pending_compare: false,
         dry: .None,
         real_started: false,
         real_finished: false,
@@ -80,11 +95,9 @@ pub fn initial_compare() -> CompareState {
     }
 }
 
-pub fn set_bins(mut c: CompareState, turbo: BinPick, clot: BinPick) {
-    c.turbo_bin = turbo.path.clone()
-    c.turbo_hint = turbo.hint.clone()
-    c.clot_bin = clot.path.clone()
-    c.clot_hint = clot.hint.clone()
+/// Shown whenever no usable turbo exists.
+pub fn turbo_missing() -> str {
+    "Turborepo not found. Install it with `npm i -g turbo`, then press Compare again."
 }
 
 /// True only while the user confirmed a real run for the currently open repo and task.
@@ -98,7 +111,7 @@ pub fn reset_consent(mut c: CompareState) {
 }
 
 fn real_precheck(c: CompareState) -> str {
-    if c.repo.is_empty() { return "Open a repository first (Open folder or Clone)." }
+    if c.repo.is_empty() { return "Paste a folder path or git URL, then press Compare first." }
     if c.turbo_bin.is_empty() { return c.turbo_hint.clone() }
     if c.clot_bin.is_empty() { return c.clot_hint.clone() }
     if c.task.trim().is_empty() { return "Enter a task name, for example build." }
@@ -116,7 +129,7 @@ pub fn request_real(mut c: CompareState) -> bool {
     c.task = c.task.trim().clone()
     c.consent_repo = c.repo.clone()
     c.consent_task = c.task.clone()
-    c.note = "Confirm the warning below: Run anyway starts the repository's scripts, Cancel does not."
+    c.note = "Confirm the warning under Details: Run anyway starts the repository's scripts, Cancel does not."
     true
 }
 
@@ -125,6 +138,30 @@ pub fn take_consent(mut c: CompareState) -> bool {
     if !consent_valid(c) { return false }
     reset_consent(mut c)
     true
+}
+
+/// True once the user opted in to the compared repo's own turbo for the open repo.
+pub fn repo_turbo_allowed(c: CompareState) -> bool {
+    !c.repo.is_empty() && !c.turbo_repo_bin.is_empty() && c.turbo_consent_repo == c.repo
+}
+
+/// True while the repo-local turbo exists but has not been opted in to.
+pub fn repo_turbo_offer(c: CompareState) -> bool {
+    c.turbo_bin.is_empty() && !repo_turbo_allowed(c) && !c.repo.is_empty() && !c.turbo_repo_bin.is_empty()
+}
+
+/// Recomputes the effective turbo binary: system turbo, else the repo's own after opt-in.
+pub fn refresh_turbo(mut c: CompareState) {
+    if !c.turbo_sys_bin.is_empty() {
+        c.turbo_bin = c.turbo_sys_bin.clone()
+        c.turbo_hint = ""
+    } else if repo_turbo_allowed(c) {
+        c.turbo_bin = c.turbo_repo_bin.clone()
+        c.turbo_hint = ""
+    } else {
+        c.turbo_bin = ""
+        c.turbo_hint = if c.turbo_sys_hint.is_empty() { turbo_missing() } else { c.turbo_sys_hint.clone() }
+    }
 }
 
 fn is_url(text: str) -> bool {
@@ -143,18 +180,24 @@ fn append_capped(mut target: str, text: str, max_len: u64) {
     }
 }
 
+fn raw_text(out: str, err: str) -> str {
+    if out.is_empty() { err.clone() } else if err.is_empty() { out.clone() } else { "${out}\n${err}" }
+}
+
 /// Opens whatever is in the path field as a local repo and remembers it.
 pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
     reset_consent(mut s.compare)
+    s.compare.turbo_consent_repo = ""
+    s.compare.turbo_repo_bin = ""
+    refresh_turbo(mut s.compare)
     let p = s.compare.path.trim().clone()
     s.compare.path = p.clone()
     if is_url(p) {
         s.compare.repo = ""
         s.compare.repo_name = ""
         s.compare.repo_info = ""
-        s.compare.known_tasks.clear()
-        s.compare.repo_error = "That is a git URL. Press Clone to download it into the temp folder first."
-        s.compare.note = "URL detected, not opened."
+        s.compare.repo_error = "That is a git URL. Press Compare to clone it into the temp folder and compare it."
+        s.compare.note = ""
         return
     }
     let info = inspect_repo(p)
@@ -162,7 +205,6 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
         s.compare.repo = ""
         s.compare.repo_name = ""
         s.compare.repo_info = ""
-        s.compare.known_tasks.clear()
         s.compare.repo_error = info.error
         s.compare.note = "Repository not opened."
         return
@@ -171,11 +213,12 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env } {
     s.compare.repo_name = info.name
     s.compare.repo_info = info.info
     s.compare.repo_error = ""
-    s.compare.known_tasks = info.tasks
+    s.compare.turbo_repo_bin = repo_turbo_bin(p)
+    refresh_turbo(mut s.compare)
     s.compare.dry = .None
     s.compare.real_started = false
     s.compare.real_finished = false
-    s.compare.note = "Repository ready. Dry run only reads the repo and never changes files."
+    s.compare.note = ""
     write_opt(last_path_file(), p)
 }
 
@@ -201,38 +244,56 @@ fn send_compare_job(s: AppState, job: CompareJob) -> bool {
     std.hot.with_box_mut<std.sync.Sink<CompareJob>, bool>(s.cjobs_box, |mut sink| sink.send(job.clone()).is_ok())
 }
 
-fn start_clone(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+fn start_clone(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     reset_consent(mut s.compare)
-    if !s.compare.busy.is_empty() {
-        s.compare.note = "A compare job is already running. Stop it first."
-        return
-    }
     let url = s.compare.path.trim().clone()
-    if url.is_empty() {
-        s.compare.repo_error = "Enter a git URL (https://… or git@…) in the repository field, then press Clone."
-        return
-    }
-    if !is_url(url) {
-        s.compare.repo_error = "That does not look like a git URL. For a local folder, press Open folder instead."
-        return
+    if url.is_empty() || !is_url(url) {
+        s.compare.repo_error = "That does not look like a git URL or a local folder path."
+        return false
     }
     let dest = clone_dest(url)
     s.compare.clone_output.clear()
     s.compare.clone_error = ""
     s.compare.busy = "clone"
+    s.compare.pending_compare = true
     s.compare.phase = "Cloning into ${dest}…"
-    s.compare.note = "Cloning ${url} (depth 1)…"
+    s.compare.note = ""
     reset_stop(s)
     let sent = send_compare_job(s, CompareJob { kind: .Clone { url, dest, env: clone_env() } })
     if !sent {
         s.compare.busy = ""
+        s.compare.pending_compare = false
         s.compare.note = "Background worker is not available."
+        return false
     }
+    true
+}
+
+/// The single primary action: open a local folder or clone a URL, then dry-run compare.
+/// Never runs repository scripts.
+fn start_compare(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    reset_consent(mut s.compare)
+    s.compare.details_open = false
+    if !s.compare.busy.is_empty() {
+        s.compare.note = "A compare is already running. Stop it first."
+        return false
+    }
+    let p = s.compare.path.trim().clone()
+    s.compare.path = p.clone()
+    s.compare.repo_error = ""
+    if p.is_empty() {
+        s.compare.repo_error = "Paste a local folder path or a git URL first."
+        return false
+    }
+    if is_url(p) { return start_clone(mut s) }
+    open_repo(mut s)
+    if s.compare.repo.is_empty() { return false }
+    start_dry(mut s)
 }
 
 fn start_dry(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
     if s.compare.repo.is_empty() {
-        s.compare.note = "Open a repository first (Open folder or Clone)."
+        s.compare.note = "Paste a folder path or git URL, then press Compare first."
         return false
     }
     if s.compare.turbo_bin.is_empty() {
@@ -251,8 +312,8 @@ fn start_dry(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.C
     s.compare.task = task.clone()
     clear_results(mut s.compare)
     s.compare.busy = "dry"
-    s.compare.phase = "Running dry runs for task ${task}…"
-    s.compare.note = "Dry run only: nothing is executed and the repo is not changed."
+    s.compare.phase = "Comparing plans for task ${task}…"
+    s.compare.note = ""
     reset_stop(s)
     let t_cache = fresh_dir("turbo-cache")
     let c_cache = fresh_dir("clot-cache")
@@ -296,23 +357,44 @@ fn start_real(mut s: AppState) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.
     true
 }
 
+/// Opts in to the open repo's own turbo (explicit consent) and continues the comparison.
+fn grant_repo_turbo(mut s: AppState) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    if s.compare.repo.is_empty() || s.compare.turbo_repo_bin.is_empty() {
+        s.compare.note = "This repository has no own turbo binary to use."
+        return
+    }
+    s.compare.turbo_consent_repo = s.compare.repo.clone()
+    refresh_turbo(mut s.compare)
+    if s.compare.turbo_bin.is_empty() {
+        s.compare.note = s.compare.turbo_hint.clone()
+        return
+    }
+    if s.compare.busy.is_empty() {
+        let _ = start_dry(mut s)
+    } else {
+        s.compare.note = "Using this repository's own turbo."
+    }
+}
+
 /// Applies compare messages; returns true when the message belonged to the compare screen.
 pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
     match move msg {
-        .SetScreen { which } => { s.screen = which },
-        .RepoPath { text } => { s.compare.path = text },
+        .RepoPath { text } => {
+            if text != s.compare.path { s.compare.repo_error = "" }
+            s.compare.path = text
+        },
         .TaskText { text } => {
             if text != s.compare.task { reset_consent(mut s.compare) }
             s.compare.task = text
         },
-        .PickTask { text } => {
-            if text != s.compare.task { reset_consent(mut s.compare) }
-            s.compare.task = text
-        },
+        .CompareGo => { let _ = start_compare(mut s) },
         .OpenRepo => { open_repo(mut s) },
-        .CloneRepo => { start_clone(mut s) },
-        .CompareDry => { let _ = start_dry(mut s) },
-        .CompareReal => { let _ = request_real(mut s.compare) },
+        .ToggleDetails => { s.compare.details_open = !s.compare.details_open },
+        .UseRepoTurbo => { grant_repo_turbo(mut s) },
+        .CompareReal => {
+            s.compare.details_open = true
+            let _ = request_real(mut s.compare)
+        },
         .ConfirmReal => { let _ = start_real(mut s) },
         .CancelReal => {
             reset_consent(mut s.compare)
@@ -332,11 +414,14 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
             reset_consent(mut s.compare)
             s.compare.busy = ""
             s.compare.phase = ""
+            let pending = s.compare.pending_compare
+            s.compare.pending_compare = false
             if ok {
                 s.compare.path = output.clone()
                 s.compare.repo_error = ""
                 open_repo(mut s)
                 s.compare.note = "Cloned into temp folder in ${duration_label(ms)}. Repository ready."
+                if pending && !s.compare.repo.is_empty() { let _ = start_dry(mut s) }
             } else if stopped {
                 s.compare.note = "Clone stopped."
             } else {
@@ -362,17 +447,11 @@ pub fn apply_compare(mut s: AppState, move msg: Msg) -> bool needs { std.sys.Clo
                 clot_exit: clot.exit_code,
                 turbo_err: t_err,
                 clot_err: c_err,
+                turbo_raw: raw_text(turbo.out, turbo.err),
+                clot_raw: raw_text(clot.out, clot.err),
                 diff: diff.clone(),
             })
-            if turbo.ok && ts.ok && clot.ok && cs.ok {
-                if diff.identical {
-                    s.compare.note = "Dry run finished: turbo and clot agree on the plan."
-                } else {
-                    s.compare.note = "Dry run finished: differences found, see the comparison below."
-                }
-            } else {
-                s.compare.note = "Dry run finished with errors. See the details below."
-            }
+            s.compare.note = ""
         },
         .RealStart { which } => {
             if which == 0u8 {
@@ -450,12 +529,29 @@ fn output_lines_panel(mut v: ui.View<Msg>, key: str, title: str, exit_code: i64,
     })
 }
 
+fn raw_output_panel(mut v: ui.View<Msg>, key: str, title: str, text: str, title_st: ui.StyleId, out_st: ui.StyleId, faint_st: ui.StyleId) {
+    v.col(key, ui.Box { h: .Fill, w: .Fill, gap: 4.0 }, |mut v| {
+        v.text("title", title, title_st)
+        let lines = text.lines()
+        let total = lines.len()
+        let start = if total > 200u64 { total - 200u64 } else { 0u64 }
+        v.scroll("scroll", ui.Box { h: .Fill, gap: 1.0 }, |mut v| {
+            if total == 0u64 { v.text("empty", "No output.", faint_st) }
+            for k in start..total {
+                v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", lines[k], out_st) })
+            }
+        })
+    })
+}
+
 pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
     let t = blood_theme()
-    let (ok_c, fail_c, run_c) = status_styles(t)
+    let (ok_c, fail_c, _run_c) = status_styles(t)
     let spring_soft = motion.Spring { duration: 0.36, bounce: 0.0 }
     let mono = ui.FACE_MONO
-    let root_st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
+    let root_st = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(28.0) })
+    let brand_st = v.style(ui.Style { font: ui.Font.sized(32.0, ui.FACE_SEMIBOLD), color: .Some(t.accent) })
+    let subtitle_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_REGULAR), color: .Some(t.muted) })
     let title_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
     let muted_st = v.style(ui.Style { font: ui.Font.sized(12.0, mono), color: .Some(t.muted) })
     let faint_st = v.style(ui.Style { font: ui.Font.sized(11.5, mono), color: .Some(t.subtle) })
@@ -464,179 +560,153 @@ pub fn draw_compare(s: CompareState, mut v: ui.View<Msg>) {
     let rule_st = v.style(ui.Style { bg: .Some(t.border) })
     let panel_st = v.style(ui.Style {
         bg: .Some(t.surface), border: .Some(t.border), border_w: 1.0, radius: 6.0,
-        pad: ui.Insets.all(14.0), clip_children: true,
+        pad: ui.Insets.all(16.0), clip_children: true,
         fade_enter: true, transition: .Curve(spring_soft),
     })
     let out_st = v.style(ui.Style { font: ui.Font.sized(11.5, mono), color: .Some(t.text) })
-    let big_st = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_TABULAR_MONO), color: .Some(t.text) })
-    let big_red = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_TABULAR_MONO), color: .Some(fail_c) })
+    let big_st = v.style(ui.Style { font: ui.Font.sized(34.0, ui.FACE_TABULAR_MONO), color: .Some(t.text) })
+    let checks_st = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_MEDIUM), color: .Some(t.muted) })
     let busy = !s.busy.is_empty()
-    let no_repo = s.repo.is_empty()
 
-    v.col("cmp-root", ui.Box { h: .Fill, gap: 10.0, style: root_st }, |mut v| {
-        draw_top_bar(mut v, .Compare)
-        v.rect("cmp-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
-        v.row("repo-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
-            v.text("repo-label", "Repository", muted_st)
-            v.field("repo-path", "Local folder path or git URL", s.path, ui.FieldSpec { w: .Fill, h: .Fixed(32.0) }, |move text| Msg.RepoPath { text: move text })
-            blood_button(mut v, "open-folder", "Open folder", false, busy, Msg.OpenRepo)
-            blood_button(mut v, "clone", "Clone", false, busy, Msg.CloneRepo)
-        })
-        v.text("repo-help", "Local folder: paste the path and press Open folder. Git URL: paste it and press Clone (shallow clone into the temp folder).", faint_st)
-        if !s.repo_error.is_empty() {
-            v.text("repo-error", s.repo_error, err_st)
-        } else if !s.repo.is_empty() {
-            v.row("repo-info", ui.Box { gap: 10.0, align: .Center }, |mut v| {
-                v.text("repo-name", s.repo_name, title_st)
-                v.text("repo-detail", s.repo_info, muted_st)
-                v.space()
-                v.text("repo-path-echo", s.repo, faint_st)
-            })
-        }
-        v.row("task-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
-            v.text("task-label", "Task", muted_st)
-            v.field("task", "Task name, e.g. build", s.task, ui.FieldSpec { w: .Fixed(170.0), h: .Fixed(32.0) }, |move text| Msg.TaskText { text: move text })
-            for i in 0..s.known_tasks.len() {
-                if i >= 4u64 { break }
-                blood_button(mut v, "task-chip-$i", s.known_tasks[i], false, busy, Msg.PickTask { text: s.known_tasks[i].clone() })
-            }
-            v.space()
-            blood_button(mut v, "compare-dry", "Compare (dry run)", true, busy || no_repo, Msg.CompareDry)
-            blood_button(mut v, "compare-real", "Run for real", false, busy || no_repo || consent_valid(s), Msg.CompareReal)
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root_st }, |mut v| {
+        v.text("brand", "clot", brand_st)
+        v.text("subtitle", "Compare clot with Turborepo on your repo", subtitle_st)
+        v.row("input-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+            v.field("repo-path", "Local folder path or git URL", s.path, ui.FieldSpec { w: .Fill, h: .Fixed(36.0) }, |move text| Msg.RepoPath { text: move text })
+            blood_button(mut v, "compare-go", "Compare", true, busy, Msg.CompareGo)
             blood_button(mut v, "compare-stop", "Stop", false, !busy, Msg.StopCompare)
         })
-        v.text("dry-help", "Compare (dry run): runs turbo and clot with --dry=json and compares task counts, dependencies and inputs. It executes nothing and never changes the repo.", faint_st)
-        v.text("real-help", "Run for real: asks for your confirmation, then runs turbo then clot in that folder with temporary cache dirs. Dependencies must already be installed; tasks may write build output into the repo.", faint_st)
-        v.row("bins-row", ui.Box { gap: 18.0, align: .Center }, |mut v| {
-            if !s.turbo_bin.is_empty() {
-                v.text("turbo-bin", "Turbo: ${s.turbo_bin}", faint_st)
-            } else {
-                v.text("turbo-bin", "Turbo: ${s.turbo_hint}", warn_st)
-            }
-            if !s.clot_bin.is_empty() {
-                v.text("clot-bin", "clot: ${s.clot_bin}", faint_st)
-            } else {
-                v.text("clot-bin", "clot: ${s.clot_hint}", warn_st)
-            }
+        v.row("task-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+            v.text("task-label", "task", faint_st)
+            v.field("task", "build", s.task, ui.FieldSpec { w: .Fixed(140.0), h: .Fixed(28.0) }, |move text| Msg.TaskText { text: move text })
         })
-        v.text("note", s.note, muted_st)
-        v.col("cmp-results", ui.Box { h: .Fill, w: .Fill, gap: 10.0, style: panel_st }, |mut v| {
+        if !s.repo_error.is_empty() {
+            v.text("repo-error", s.repo_error, err_st)
+        }
+        v.col("result", ui.Box { w: .Fill, gap: 8.0, style: panel_st }, |mut v| {
             if busy {
                 v.row("busy-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
                     v.text("busy", s.phase, title_st)
                     v.space()
-                    v.text("busy-hint", "Running in the background · the window stays responsive · Stop kills the process group.", faint_st)
+                    v.text("busy-hint", if s.busy == "real" { "Running the repository's scripts." } else { "Dry run only: no repository script is executed." }, faint_st)
                 })
                 if s.busy == "clone" {
                     let lines = s.clone_output.lines()
                     let total = lines.len()
-                    let start = if total > 200u64 { total - 200u64 } else { 0u64 }
-                    v.scroll("clone-scroll", ui.Box { h: .Fill, gap: 2.0 }, |mut v| {
+                    let start = if total > 8u64 { total - 8u64 } else { 0u64 }
+                    v.scroll("clone-scroll", ui.Box { h: .Fixed(130.0), gap: 2.0 }, |mut v| {
                         if total == 0u64 { v.text("empty", "Waiting for git clone output…", faint_st) }
                         for k in start..total {
-                            let line = lines[k]
-                            v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", line, out_st) })
+                            v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", lines[k], out_st) })
                         }
                     })
+                } else if s.busy == "dry" {
+                    v.text("busy-detail", "Both tools are only planning: turbo and clot run with --dry=json and nothing is executed.", muted_st)
                 } else {
-                    v.row("live", ui.Box { h: .Fill, w: .Fill, gap: 18.0, align: .Start }, |mut v| {
-                        let t_has = s.real_started && s.turbo_ms > 0u64 || s.turbo_exit != 0
-                        output_lines_panel(mut v, "live-turbo", "Turborepo", s.turbo_exit, s.turbo_ms, s.real_started && !s.turbo_out.is_empty() && (s.real_finished || s.clot_exit != 0), s.turbo_out, out_st, title_st, muted_st, fail_c, ok_c, faint_st, rule_st)
-                        v.rect("vsep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
-                        output_lines_panel(mut v, "live-clot", "clot", s.clot_exit, s.clot_ms, s.real_started && s.clot_ms > 0u64, s.clot_out, out_st, title_st, muted_st, fail_c, ok_c, faint_st, rule_st)
-                        let _ = t_has
-                    })
+                    v.text("busy-detail", "turbo then clot run the repository's scripts; output appears under Details.", muted_st)
                 }
-            } else if consent_valid(s) {
-                v.row("consent-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
-                    v.text("consent-title", "Confirm real run · task ${s.task}", title_st)
-                    v.space()
-                    v.text("consent-hint", "Nothing runs until you press Run anyway.", faint_st)
-                })
-                v.rect("consent-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
-                v.text("consent-warning", "This runs the repository's own build scripts on your machine with your user permissions. Only continue for repositories you trust.", err_st)
-                v.text("consent-repo", "Repository: ${s.repo}", out_st)
-                v.text("consent-cmd-1", "  turbo run ${s.task} --cache-dir=<temp>/turbo-cache-…", out_st)
-                v.text("consent-cmd-2", "  clot run ${s.task} --cache-dir=<temp>/clot-cache-…", out_st)
-                v.row("consent-actions", ui.Box { gap: 8.0, align: .Center }, |mut v| {
-                    blood_button(mut v, "consent-run", "Run anyway", false, false, Msg.ConfirmReal)
-                    blood_button(mut v, "consent-cancel", "Cancel", false, false, Msg.CancelReal)
-                })
-            } else if s.real_started {
-                v.row("real-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
-                    v.text("real-title", "Run for real · task ${s.task}", title_st)
-                    if s.stopped {
-                        v.text("stopped", "stopped by user", warn_st)
-                    }
-                    v.space()
-                    v.text("real-note", s.real_note, faint_st)
-                })
-                v.rect("real-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
-                v.row("real-cols", ui.Box { h: .Fill, w: .Fill, gap: 18.0, align: .Start }, |mut v| {
-                    output_lines_panel(mut v, "real-turbo", "Turborepo", s.turbo_exit, s.turbo_ms, true, s.turbo_out, out_st, title_st, muted_st, fail_c, ok_c, faint_st, rule_st)
-                    v.rect("vsep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
-                    output_lines_panel(mut v, "real-clot", "clot", s.clot_exit, s.clot_ms, s.clot_ms > 0u64 || s.stopped, s.clot_out, out_st, title_st, muted_st, fail_c, ok_c, faint_st, rule_st)
-                })
             } else if s.dry is .Some(d) {
-                v.row("dry-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
-                    v.text("dry-title", "Dry run comparison · task ${s.task}", title_st)
-                    v.space()
-                    v.text("dry-hint", "Wall time includes process startup · lower is faster.", faint_st)
-                })
-                v.rect("dry-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
-                v.row("dry-cards", ui.Box { gap: 18.0, align: .Start }, |mut v| {
-                    v.col("card-turbo", ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
-                        v.text("name", "Turborepo", muted_st)
-                        v.row("time-row", ui.Box { gap: 8.0, align: .End }, |mut v| {
-                            v.text("time", duration_label(d.turbo_ms), if d.turbo_ok { big_st } else { big_red })
-                            v.text("tasks", "${d.diff.turbo_tasks} tasks · exit ${d.turbo_exit}", faint_st)
-                        })
-                        if d.turbo_ok {
-                            v.text("ok", "dry run succeeded", muted_st)
-                        } else {
-                            let msg = if d.turbo_err.is_empty() { "Dry run failed (exit ${d.turbo_exit})." } else { "Failed: ${d.turbo_err}" }
-                            v.text("err", msg, err_st)
-                        }
-                    })
-                    v.rect("vsep", ui.Box { w: .Fixed(1.0), h: .Fixed(72.0), style: rule_st })
-                    v.col("card-clot", ui.Box { w: .Fill, gap: 4.0 }, |mut v| {
-                        v.text("name", "clot", muted_st)
-                        v.row("time-row", ui.Box { gap: 8.0, align: .End }, |mut v| {
-                            v.text("time", duration_label(d.clot_ms), if d.clot_ok { big_st } else { big_red })
-                            v.text("tasks", "${d.diff.clot_tasks} tasks · exit ${d.clot_exit}", faint_st)
-                        })
-                        if d.clot_ok {
-                            v.text("ok", "dry run succeeded", muted_st)
-                        } else {
-                            let msg = if d.clot_err.is_empty() { "Dry run failed (exit ${d.clot_exit})." } else { "Failed: ${d.clot_err}" }
-                            v.text("err", msg, err_st)
-                        }
-                    })
-                })
                 if d.diff.valid {
-                    v.rect("dry-rule-2", ui.Box { h: .Fixed(1.0), style: rule_st })
-                    v.scroll("summary-scroll", ui.Box { h: .Fill, gap: 3.0 }, |mut v| {
-                        let summary = format_diff(d.diff)
-                        let lines = summary.lines()
-                        v.row("verdict", ui.Box { gap: 8.0, align: .Center }, |mut v| {
-                            let verdict = if d.diff.identical { "Plans match" } else { "Plans differ" }
-                            v.text("verdict-text", verdict, title_st)
-                            v.text("verdict-detail", "Dependencies: ${if d.diff.deps_equal { "equal" } else { "not equal" }} · Inputs: ${if d.diff.inputs_equal { "equal" } else { "not equal" }} · Tasks: ${if d.diff.tasks_equal { "equal" } else { "not equal" }}", muted_st)
-                        })
-                        for k in 0..lines.len() {
-                            let line = lines[k]
-                            let is_diff = line.contains("differ") || line.contains("Only in")
-                            let line_st = if is_diff { warn_st } else { muted_st }
-                            v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("line", line, line_st) })
-                        }
-                    })
+                    v.text("headline", speed_headline(d.clot_ms, d.turbo_ms), big_st)
+                    v.text("checks", checks_line(d.diff), checks_st)
+                    if !d.diff.identical {
+                        v.text("verdict", "The two plans differ — open Details for the differing task ids, raw output and a real run.", warn_st)
+                    }
+                } else {
+                    if !d.turbo_ok {
+                        let msg = if d.turbo_err.is_empty() { "Turborepo dry run failed (exit ${d.turbo_exit})." } else { "Turborepo failed: ${d.turbo_err}" }
+                        v.text("turbo-error", msg, err_st)
+                    }
+                    if !d.clot_ok {
+                        let msg = if d.clot_err.is_empty() { "clot dry run failed (exit ${d.clot_exit})." } else { "clot failed: ${d.clot_err}" }
+                        v.text("clot-error", msg, err_st)
+                    }
+                    v.text("verdict", "Comparison not available — open Details for the raw output.", warn_st)
+                }
+            } else if !s.repo.is_empty() {
+                v.text("ready", "${s.repo_name} is ready.", title_st)
+                if !s.turbo_bin.is_empty() && !s.clot_bin.is_empty() {
+                    v.text("ready-hint", "Press Compare to run the dry-run comparison for task ${s.task}.", muted_st)
                 }
             } else {
-                v.text("empty-title", "Compare clot against Turborepo", title_st)
-                v.text("empty-1", "1 · Paste a local folder path and press Open folder, or paste a git URL and press Clone.", muted_st)
-                v.text("empty-2", "2 · Pick a task (default: build). Known tasks from turbo.json appear as chips.", muted_st)
-                v.text("empty-3", "3 · Press Compare (dry run) for a fast, read-only plan comparison, or Run for real to execute both.", muted_st)
+                v.text("empty", "Paste a folder path or git URL above, then press Compare.", muted_st)
             }
+            if !s.note.is_empty() { v.text("note", s.note, muted_st) }
         })
+        if s.turbo_bin.is_empty() && !s.turbo_hint.is_empty() {
+            v.text("turbo-hint", s.turbo_hint, warn_st)
+            if repo_turbo_offer(s) {
+                blood_button(mut v, "use-repo-turbo", "Use this repository's own turbo (runs code from the repository)", false, busy, Msg.UseRepoTurbo)
+            }
+        }
+        if s.clot_bin.is_empty() && !s.clot_hint.is_empty() {
+            v.text("clot-hint", s.clot_hint, warn_st)
+        }
+        v.row("details-row", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+            blood_button(mut v, "details-toggle", if s.details_open { "Hide details" } else { "Details" }, false, false, Msg.ToggleDetails)
+            v.space()
+            v.text("bins", "turbo: ${if s.turbo_bin.is_empty() { "—" } else { s.turbo_bin }} · clot: ${if s.clot_bin.is_empty() { "—" } else { s.clot_bin }}", faint_st)
+        })
+        if s.details_open {
+            v.col("details", ui.Box { h: .Fill, w: .Fill, gap: 8.0, style: panel_st }, |mut v| {
+                if !s.repo.is_empty() {
+                    v.row("details-repo-row", ui.Box { gap: 10.0, align: .Center }, |mut v| {
+                        v.text("details-repo-name", s.repo_name, title_st)
+                        v.text("details-repo-info", s.repo_info, muted_st)
+                        v.space()
+                        v.text("details-repo-path", s.repo, faint_st)
+                    })
+                }
+                if s.dry is .Some(d) {
+                    let summary = format_diff(d.diff)
+                    let lines = summary.lines()
+                    for k in 0..lines.len() {
+                        let line = lines[k]
+                        let line_st = if line.contains("differ") || line.contains("Only in") { warn_st } else { muted_st }
+                        v.row_ix(k, ui.Box { gap: 0.0 }, |mut v| { v.text("diff-line", line, line_st) })
+                    }
+                    v.rect("details-rule", ui.Box { h: .Fixed(1.0), style: rule_st })
+                    v.row("raw-cols", ui.Box { h: .Fixed(130.0), w: .Fill, gap: 16.0, align: .Start }, |mut v| {
+                        raw_output_panel(mut v, "raw-turbo", "Turborepo dry-run output", d.turbo_raw, title_st, out_st, faint_st)
+                        v.rect("raw-sep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
+                        raw_output_panel(mut v, "raw-clot", "clot dry-run output", d.clot_raw, title_st, out_st, faint_st)
+                    })
+                    v.rect("details-rule-2", ui.Box { h: .Fixed(1.0), style: rule_st })
+                }
+                if consent_valid(s) {
+                    v.row("consent-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
+                        v.text("consent-title", "Confirm real run · task ${s.task}", title_st)
+                        v.space()
+                        v.text("consent-hint", "Nothing runs until you press Run anyway.", faint_st)
+                    })
+                    v.text("consent-warning", "This runs the repository's own build scripts on your machine with your user permissions. Only continue for repositories you trust.", err_st)
+                    v.text("consent-repo", "Repository: ${s.repo}", out_st)
+                    v.text("consent-cmd-1", "  turbo run ${s.task} --cache-dir=<temp>/turbo-cache-…", out_st)
+                    v.text("consent-cmd-2", "  clot run ${s.task} --cache-dir=<temp>/clot-cache-…", out_st)
+                    v.row("consent-actions", ui.Box { gap: 8.0, align: .Center }, |mut v| {
+                        blood_button(mut v, "consent-run", "Run anyway", false, false, Msg.ConfirmReal)
+                        blood_button(mut v, "consent-cancel", "Cancel", false, false, Msg.CancelReal)
+                    })
+                } else {
+                    v.row("real-row", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
+                        blood_button(mut v, "compare-real", "Run for real", false, busy || s.repo.is_empty() || s.turbo_bin.is_empty() || s.clot_bin.is_empty(), Msg.CompareReal)
+                        v.text("real-help", "Runs turbo then clot on the repository's own scripts; asks for confirmation first.", faint_st)
+                    })
+                }
+                if s.real_started {
+                    v.row("real-head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
+                        v.text("real-title", "Run for real · task ${s.task}", title_st)
+                        if s.stopped { v.text("stopped", "stopped by user", warn_st) }
+                        v.space()
+                        v.text("real-note", s.real_note, faint_st)
+                    })
+                    v.row("real-cols", ui.Box { h: .Fill, w: .Fill, gap: 18.0, align: .Start }, |mut v| {
+                        output_lines_panel(mut v, "real-turbo", "Turborepo", s.turbo_exit, s.turbo_ms, s.turbo_ms > 0u64 || s.real_finished, s.turbo_out, out_st, title_st, muted_st, fail_c, ok_c, faint_st, rule_st)
+                        v.rect("vsep", ui.Box { w: .Fixed(1.0), h: .Fill, style: rule_st })
+                        output_lines_panel(mut v, "real-clot", "clot", s.clot_exit, s.clot_ms, s.clot_ms > 0u64 || s.real_finished, s.clot_out, out_st, title_st, muted_st, fail_c, ok_c, faint_st, rule_st)
+                    })
+                }
+            })
+        }
     })
 }
