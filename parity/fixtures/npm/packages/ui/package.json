@@ -1,0 +1,11 @@
+{
+  "name": "npm-ui",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node ../../tools/build.mjs",
+    "lint": "node ../../tools/check.mjs",
+    "test": "node ../../tools/check.mjs"
+  },
+  "dependencies": { "npm-core": "*" }
+}

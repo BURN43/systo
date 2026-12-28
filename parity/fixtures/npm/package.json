@@ -1,0 +1,6 @@
+{
+  "name": "parity-npm",
+  "private": true,
+  "packageManager": "npm@11.19.0",
+  "workspaces": ["packages/*", "apps/*"]
+}

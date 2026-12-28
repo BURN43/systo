@@ -23,7 +23,9 @@ work.
 
 - `blood check` · `blood test` · `blood lint` · `blood build`
 - Parity against pinned turbo: `node parity/run.ts --baseline --repeat 2`,
-  clot vs turbo: `node parity/run.ts --runner clot --baseline`. See
+  clot vs turbo: `node parity/run.ts --runner clot --baseline`. CI adds
+  `--expected-failures parity/expected-failures.json`: when a scenario starts
+  passing, remove it from that list (it may only shrink). See
   `parity/README.md`.
 
 ## Agent skills

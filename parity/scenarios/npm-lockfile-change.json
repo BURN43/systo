@@ -1,0 +1,13 @@
+{
+  "description": "npm: package-lock.json is parsed; moving npm-site's external dependency misses npm-site only, a whitespace edit misses nothing",
+  "fixture": "npm",
+  "steps": [
+    { "run": ["build"] },
+    { "copy": "assets/npm-lock-is-number-6.json", "to": "package-lock.json", "note": "is-number 7.0.0 -> 6.0.0 for apps/site" },
+    { "run": ["build"] },
+    { "append": "package-lock.json", "content": "\n", "note": "whitespace-only lockfile change" },
+    { "run": ["build"] },
+    { "append": "config/shared.json", "content": "\n", "note": "globalDependencies file: all miss" },
+    { "run": ["build"] }
+  ]
+}

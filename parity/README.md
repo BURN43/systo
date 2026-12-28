@@ -24,8 +24,9 @@ trying an upgrade before committing to it.
 ## Requirements
 
 - Node.js ≥ 23.6 (runs `.ts` files directly; tested with Node 26)
-- pnpm (tested with 10.4.1). The fixtures are pnpm workspaces and turbo runs
+- pnpm (tested with 10.4.1). Most fixtures are pnpm workspaces and turbo runs
   their scripts with `pnpm run`.
+- npm (tested with 11.19.0) for the `npm` fixture.
 - git
 
 ```sh
@@ -41,6 +42,8 @@ node parity/run.ts --repeat 2                    # run each scenario twice, fail
 node parity/run.ts --record                      # write baselines/turbo/*.json
 node parity/run.ts --runner clot --baseline      # compare clot against the committed turbo baselines
 node parity/run.ts --compare turbo,clot          # run both now and compare
+node parity/run.ts --runner clot --baseline --expected-failures parity/expected-failures.json
+node --test parity/test/*.test.ts                # unit tests of the harness
 node parity/test/selftest.ts                     # self-test of the harness (fake clots, ~30 s)
 node parity/run.ts --list                        # list scenarios
 node parity/run.ts --help                        # all options
@@ -55,7 +58,7 @@ go, `--keep` to keep them, `--verbose` to print runner output, `--out <dir>`
 to write every result as JSON, `--no-inputs` / `--no-artifacts` to compare
 less while clot is incomplete.
 
-All fifteen scenarios take about 20 s against turbo on an Apple Silicon Mac.
+All seventeen scenarios take about 25 s against turbo on an Apple Silicon Mac.
 
 ## What is compared
 
@@ -134,6 +137,8 @@ covered too, through `dry` steps.
 | `inputs-options` | `inputs: ["$TURBO_DEFAULT$", "!**/*.md"]`; a `lib#gen` dependency in `dependsOn`; `cache: false` misses every time |
 | `failing-task` | a failed task is not cached; without `--continue` its dependents don't run (and aren't reported); with `--continue` they do |
 | `no-script-gap` | `app → mid → lib` where `mid` has no `bundle` script: changes in `lib` *and in `mid`* still miss `app#bundle` |
+| `npm-workspace` | npm workspaces: packages from `workspaces`, internal `"*"` deps form the `^build` chain; dry, cached second run, edits, restored outputs, `--filter=npm-ui...` |
+| `npm-lockfile-change` | `package-lock.json` is parsed: moving `npm-site`'s `is-number` misses only `npm-site`; a whitespace edit misses nothing; `globalDependencies` misses all |
 
 The recorded turbo results are in `baselines/turbo/<scenario>.json`; run any
 scenario to see them as a table.
@@ -219,6 +224,11 @@ notes say, so check that it matches your intent before committing.
   `typecheck` (`$TURBO_DEFAULT$` with a negation, `dependsOn: ["lib#gen"]`),
   `bundle` (negated output, `passThroughEnv`), `check` (fails while a `FAIL`
   file exists); `globalEnv`.
+- `fixtures/npm`: an npm workspace (`"workspaces"` in the root
+  `package.json`, `package-lock.json` v3) with `packages/core`,
+  `packages/ui` (→ core) and `apps/site` (→ ui, plus `is-number`); package
+  names `npm-core`, `npm-ui`, `npm-site`. Tasks `build`, `lint`, `test` as in
+  `basic`, without env.
 
 Scripts are tiny Node programs in each fixture's `tools/`. `node_modules` is
 never installed: turbo only needs `package.json` files and the lockfile.
@@ -231,7 +241,8 @@ Rules for new fixtures:
 - Outputs must be git-ignored, and `.gitignore` must list `.turbo/`, `.clot/`
   and `.parity-exec.log`.
 - Root `package.json` needs `"packageManager"` (turbo 2 requires it).
-- Commit a lockfile; generate it with `pnpm install --lockfile-only`.
+- Commit a lockfile; generate it with `pnpm install --lockfile-only` (or
+  `npm install --package-lock-only --ignore-scripts` for npm).
 - `node_modules`, `.turbo`, `.clot`, `dist` and `out` in a fixture directory
   are never copied.
 
@@ -286,11 +297,30 @@ hit/miss, the task set and the exec-log consistency check are always on.
 turbo); `test/selftest.ts` uses it, and `test/fake-clot-wrong-hit.mjs`, to
 prove that a wrong cache hit fails both `--compare` and `--baseline`.
 
+## Expected failures (CI)
+
+`expected-failures.json` lists the scenarios clot still fails, each with the
+reason and the ticket that fixes it. With `--expected-failures <file>` a run
+exits 0 only if **exactly** the listed scenarios (of those that ran) fail:
+
+- an unlisted scenario fails → exit 1 (a regression, or a new scenario that
+  needs fixing or listing);
+- a listed scenario passes → exit 1 with "now passes: remove it from the
+  expected-failures list", so the list shrinks as clot grows;
+- a listed name that is not a scenario → exit 2.
+
+`node parity/check-shrink.ts <base-ref>` fails if the list names a scenario
+that existed in `<base-ref>` but was not listed there: the list may only
+shrink. A scenario added since `<base-ref>` may be listed. CI runs it against
+the PR base (or the previous `main` commit on push).
+
+CI builds clot from the commit (`blood build clot.main -o out/clot`) and runs
+both `--runner clot --baseline` and `--compare turbo,clot` with the list, on
+macOS and Linux.
+
 ## Known gaps
 
-- Only pnpm fixtures so far. The design requires npm parity too; an npm
-  fixture (`package-lock.json`, `workspaces` in `package.json`) is the next
-  one to add.
+- One npm fixture; no yarn or bun fixtures (not in v1 scope).
 - Not covered yet: `persistent` tasks and `clot dev`, `globalPassThroughEnv`,
   `envMode`/`--env-mode=loose`, framework env inference (`NEXT_PUBLIC_*`),
   root (`//#task`) tasks, `--cache=local:r`, `--concurrency`, dependency
