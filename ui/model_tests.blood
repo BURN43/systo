@@ -69,6 +69,28 @@ test "draw builds a native frame with step states and live output" {
     assert scene.rect_of(ui.key("root").child("body").child("output-panel").child("output")) is .Some(_)
 }
 
+test "step_plain, step_help and status_de explain every step in German" {
+    let c = catalog()
+    for i in 0..c.len() {
+        let kind = c[i].kind
+        assert !step_plain(kind).is_empty()
+        assert !step_help(kind).is_empty()
+        assert step_plain(kind) != step_title(kind, "", "")
+    }
+    assert step_plain(.BloodCheck) == "Code prüfen"
+    assert step_plain(.BloodTest) == "Tests ausführen"
+    assert step_plain(.BloodLint) == "Stil prüfen"
+    assert step_plain(.BuildClot) == "Binary bauen"
+    assert step_plain(.ParityScenario) == "Vergleich mit Turborepo"
+    assert step_detail(.BloodTestK, "cache", "").contains("Filter: cache")
+    assert step_detail(.ParityScenario, "", "demo").contains("Szenario: demo")
+    assert step_detail(.BloodCheck, "x", "y") == step_help(.BloodCheck)
+    assert status_de(.Pending) == "offen"
+    assert status_de(.Running) == "läuft"
+    assert status_de(.Pass) == "bestanden"
+    assert status_de(.Fail) == "fehlgeschlagen"
+}
+
 test "roll rounds spring counters and theme uses brand colors" {
     assert roll(0.0) == 0u64
     assert roll(1.4) == 1u64
