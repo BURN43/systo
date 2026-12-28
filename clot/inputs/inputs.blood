@@ -6,6 +6,9 @@ namespace clot.inputs
 pub struct Entry {
     pub path: str,
     pub kind: std.sys.FileKind,
+    /// `""` for a file on disk; for one a sparse checkout left out, its index mode and object id,
+    /// which is then what gets hashed.
+    pub index: str = "",
 }
 
 /// The default input files of the package in `dir` (an absolute path), as Turborepo selects them
@@ -16,49 +19,70 @@ pub struct Entry {
 /// - a walk of `dir` that honours the repo's ignore rules like git (`.gitignore` files, ancestor
 ///   ones, `.git/info/exclude`, the global excludes file), sees hidden files and does not read
 ///   `.ignore`/`.rgignore` (git doesn't);
-/// - plus every file in the git index under `dir` that the walk skipped and that still exists
-///   (files force-added with `git add -f` despite an ignore rule);
+/// - plus every file in the git index under `dir` (submodules' indexes included) that the walk
+///   skipped and that still exists (files force-added with `git add -f` despite an ignore rule);
+/// - plus the files a sparse checkout left out, from the index (`Entry.index`), so that a change
+///   to them is never a cache hit (Turborepo drops them);
 /// - plus, as Turborepo does, the files below every listed symlink to a directory (followed, no
 ///   ignore rules); the link itself stays an entry of its own.
+///
+/// Outside a git repository there is only the walk: `.gitignore` files from `root` (the
+/// repository root) down to `dir` apply, none above `root`.
 ///
 /// `skip` are directories relative to `dir` left out completely (nested packages, `.clot`).
 /// Answers the entries sorted by path. Anything that can't be read fails: a file is never
 /// silently dropped.
-pub fn list(dir: str, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+pub fn list(root: str, dir: str, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let out: Vec<Entry> = []
     let seen: Set<str> = Set.new()
-    let opts = walk.Options.new([dir.clone()])
+    let indexed = index(dir)?
+    // shortcut: without git each package walks the whole repository (the only way to read the
+    // root's .gitignore but none above it); narrow the walk if that gets slow
+    let top = if indexed.is_some() { dir.clone() } else { root.clone() }
+    let below = if top == dir { "" } else { "${std.path.relative(top, dir)}/" }
+    let opts = walk.Options.new([top])
     opts.hidden = true
     // git does not read .ignore/.rgignore
     opts.ignore.no_ignore_dot = true
-    opts.global_ignore = walk.resolve_global_ignore(std.sys.Env.var("HOME") ?? "", std.sys.Env.var("XDG_CONFIG_HOME") ?? "")
+    if indexed.is_none() {
+        opts.gitignore = walk.GitIgnorePolicy.Always
+        opts.ignore.no_ignore_parent = true
+    }
+    opts.global_ignore = global_ignore(std.sys.Env.var("HOME") ?? "", std.sys.Env.var("XDG_CONFIG_HOME") ?? "", std.sys.Env.var("GIT_CONFIG_GLOBAL"))
+    opts.ignore.no_ignore_global = opts.global_ignore.is_none()
     let w = walk.Walk.new(opts)
     loop {
         let .Some(e) = w.next() else { break }
-        if e.kind == std.sys.FileKind.Dir { continue }
-        if skipped(e.rel, skip) { continue }
-        if seen.insert(e.rel.clone()) {
-            out.push(Entry { path: e.rel.clone(), kind: e.kind })
+        if e.kind == std.sys.FileKind.Dir || !e.rel.starts_with(below) { continue }
+        let rel = e.rel[below.len()..e.rel.len()].clone()
+        if skipped(rel, skip) { continue }
+        if seen.insert(rel.clone()) {
+            out.push(Entry { path: rel.clone(), kind: e.kind })
         }
     }
     let errors = w.all_errors()
     if !errors.is_empty() {
         fail clot.Error { message: "cannot list the files in $dir: ${errors[0]}" }
     }
-    for p in tracked(dir)? {
-        if seen.contains(p) || skipped(p, skip) { continue }
-        let full = std.path.join(dir, p)
-        let .Some(kind) = kind_on_disk(full)? else { continue }
-        if kind == std.sys.FileKind.Dir {
-            fail clot.Error { message: "cannot hash $full: it is tracked by git but is a directory (a submodule?); submodules are not supported yet" }
+    for t in indexed ?? [] {
+        if seen.contains(t.path) || skipped(t.path, skip) { continue }
+        match kind_on_disk(std.path.join(dir, t.path))? {
+            .Some(kind) => {
+                // a tracked file replaced by a directory is deleted; the walk lists what is in it
+                if kind == std.sys.FileKind.Dir { continue }
+                seen.insert(t.path.clone())
+                out.push(Entry { path: t.path.clone(), kind })
+            },
+            .None => if t.sparse {
+                seen.insert(t.path.clone())
+                out.push(sparse_entry(t))
+            },
         }
-        seen.insert(p.clone())
-        out.push(Entry { path: p.clone(), kind })
     }
     // Turborepo also hashes the files below a symlinked directory (git lists only the link)
     let links: Vec<str> = []
     for e in out {
-        if e.kind == std.sys.FileKind.Symlink { links.push(e.path.clone()) }
+        if e.kind == std.sys.FileKind.Symlink && e.index == "" { links.push(e.path.clone()) }
     }
     if !links.is_empty() {
         for e in walk_globs(dir, links, [], std.path.join(dir, ".clot"), true)? {
@@ -67,6 +91,40 @@ pub fn list(dir: str, skip: Vec<str>) -> Vec<Entry> needs { std.sys.Fs, std.sys.
     }
     out.sort_by { a, b => a.path.cmp(b.path) }
     out
+}
+
+/// The tracked files under `dir` that a sparse checkout left out of the worktree, relative to
+/// `dir`, to be hashed from the index. Empty outside a git repository.
+pub fn sparse(dir: str) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
+    let out: Vec<Entry> = []
+    for t in index(dir)? ?? [] {
+        if t.sparse && kind_on_disk(std.path.join(dir, t.path))?.is_none() { out.push(sparse_entry(t)) }
+    }
+    out
+}
+
+/// Whether `dir` lies in a git repository.
+pub fn in_git_repo(dir: str) -> bool needs { std.sys.Fs } fails { clot.Error } {
+    index(dir)?.is_some()
+}
+
+/// One path of the git index, relative to the directory asked about.
+priv struct Tracked {
+    path: str,
+    mode: u32,
+    oid: str,
+    sparse: bool,
+}
+
+priv fn sparse_entry(t: Tracked) -> Entry {
+    let kind = if t.mode == git.index.MODE_GITLINK {
+        std.sys.FileKind.Other
+    } else if (t.mode & 0o170000u32) == 0o120000u32 {
+        std.sys.FileKind.Symlink
+    } else {
+        std.sys.FileKind.File
+    }
+    Entry { path: t.path.clone(), kind, index: "${t.mode} ${t.oid}" }
 }
 
 /// `entries` plus the package's `package.json` and `turbo.json` when they exist, even if git
@@ -94,13 +152,51 @@ priv fn skipped(rel: str, skip: Vec<str>) -> bool {
     false
 }
 
-/// Index-tracked paths under `dir`, relative to it; empty outside a git repository.
-priv fn tracked(dir: str) -> Vec<str> needs { std.sys.Fs } fails { clot.Error } {
-    git.index.tracked_under(dir, git.index.Options.default()) catch {
+/// The index entries under `dir`, those of checked-out submodules included; `.None` outside a
+/// git repository.
+priv fn index(dir: str) -> Option<Vec<Tracked>> needs { std.sys.Fs } fails { clot.Error } {
+    let options = git.index.Options.all_with_oids()
+    let (repo, ix) = git.index.open_with(dir, options) catch {
         std.sys.IoError { kind, path } => fail clot.Error { message: "cannot read the git index for $dir: $path: $kind" },
-        std.Malformed { .. } => fail clot.Error { message: "cannot read the git index for $dir: a path is not valid UTF-8" },
-        e => if e == git.index.Error.NotARepo { [] } else { fail clot.Error { message: "cannot read the git index for $dir: $e" } },
+        e => if e == git.index.Error.NotARepo {
+            return .None
+        } else if e is .UnsupportedExtension {
+            fail clot.Error { message: "cannot read the git index for $dir: sparse and split indexes are not supported; run `git sparse-checkout reapply --no-sparse-index` or `git update-index --no-split-index`" }
+        } else {
+            fail clot.Error { message: "cannot read the git index for $dir: $e" }
+        },
     }
+    let out: Vec<Tracked> = []
+    let submodules: Vec<str> = []
+    for l in ix.list(repo.prefix, options) {
+        let path = std.bytes.to_str(l.path(ix)) catch {
+            std.Malformed { .. } => fail clot.Error { message: "cannot read the git index for $dir: a path is not valid UTF-8" },
+        }
+        let e = l.entry()
+        let sparse = e.skip_worktree()
+        let oid = ""
+        if sparse {
+            let full = if repo.prefix == "" { path.clone() } else { "${repo.prefix}$path" }
+            let .Some(at) = ix.find(std.bytes.of_str(full)) else {
+                fail clot.Error { message: "cannot read the git index for $dir: no entry for $full" }
+            }
+            let .Some(id) = ix.entry_oid(at) else {
+                fail clot.Error { message: "cannot read the git index for $dir: no object id for $full" }
+            }
+            oid = "$id"
+        }
+        if l.mode() == git.index.MODE_GITLINK { submodules.push(path.clone()) }
+        out.push(Tracked { path, mode: l.mode(), oid, sparse })
+    }
+    for s in submodules {
+        let full = std.path.join(dir, s)
+        // not initialised: an empty directory, nothing a task could read
+        if kind_on_disk(std.path.join(full, ".git"))?.is_none() { continue }
+        for t in index(full)? ?? [] {
+            out.push(Tracked { path: "$s/${t.path}", mode: t.mode, oid: t.oid.clone(), sparse: t.sparse })
+        }
+    }
+    .Some(out)
 }
 
 /// What `path` is, without following a symlink; `.None` when it doesn't exist.
@@ -113,4 +209,40 @@ priv fn kind_on_disk(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs }
         },
     }
     .Some(st.kind)
+}
+
+/// The global ignore file as git picks it: `core.excludesFile` from `GIT_CONFIG_GLOBAL`, else
+/// from the XDG git config and `~/.gitconfig` (the later wins), else `git/ignore` in the XDG
+/// config directory. `.None` when the config says something this reader can't be sure about;
+/// then no global ignore applies, which only ever adds inputs.
+priv fn global_ignore(home: str, xdg_config_home: str, git_config_global: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    let xdg = if xdg_config_home != "" { xdg_config_home.clone() } else { std.path.join(home, ".config") }
+    let configs: Vec<str> = match git_config_global {
+        .Some(f) => [f.clone()],
+        .None => [std.path.join(xdg, "git/config"), std.path.join(home, ".gitconfig")],
+    }
+    let found = std.path.join(xdg, "git/ignore")
+    for config in configs {
+        let text = std.sys.Fs.read_text(config) catch {
+            std.sys.IoError { kind, .. } => if kind is .NotFound || config == "/dev/null" { "" } else { return .None },
+            std.Malformed { .. } => return .None,
+        }
+        for raw in text.lines() {
+            let line = std.text.trim(raw)
+            if line.starts_with("#") || line.starts_with(";") { continue }
+            let low = std.text.lower(line)
+            if low.starts_with("[include") { return .None }
+            if !low.contains("excludesfile") { continue }
+            // only the plain form `excludesFile = path`, quoted or not
+            let eq = std.text.split(line, "=")
+            if !low.starts_with("excludesfile") || eq.len() != 2 { return .None }
+            let v = std.text.trim(eq[1])
+            if v.len() >= 2 && v.starts_with("\"") && v.ends_with("\"") { v = v[1..v.len() - 1].clone() }
+            if v.contains("\"") || v.contains("\\") || v.contains("#") || v.contains(";") { return .None }
+            if v.starts_with("~/") { v = std.path.join(home, v[2..v.len()].clone()) }
+            if !std.path.is_abs(v) { return .None }
+            found = v.clone()
+        }
+    }
+    .Some(found)
 }
