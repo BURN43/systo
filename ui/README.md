@@ -74,8 +74,8 @@ next start only if it still exists; a stale path is ignored. Opening a repo neve
 
 ### Repos without a task runner
 
-When the chosen folder is a JS workspace (pnpm/npm/yarn/bun) without `turbo.json`
-or `systo.toml`, the screen shows the repo header, "No task runner found. systo can
+When the chosen folder is a JS workspace (pnpm/npm/yarn/bun) without `turbo.json`,
+`turbo.jsonc` or `systo.toml`, the screen shows the repo header, "No task runner found. systo can
 set one up for this repo.", the detected baseline build command (root package.json
 script, else `<pm> -r run <task>` for pnpm/yarn/bun or `npm run <task> --workspaces
 --if-present`), and **Measure**. Missing `node_modules` shows "Install dependencies
@@ -159,8 +159,8 @@ falling back to `/tmp` on unix or `.` on Windows).
 
 ### What Compare runs (audit)
 
-- **Open folder** and the last-path reopen only read `turbo.json`, `package.json` and
-  `pnpm-workspace.yaml`; no process is started.
+- **Open folder** and the last-path reopen only read `turbo.json`/`turbo.jsonc` (both present is
+  an error, as in Turborepo), `package.json` and `pnpm-workspace.yaml`; no process is started.
 - **Clone** runs `git clone --depth 1 --no-recurse-submodules` with
   `-c core.hooksPath=/dev/null -c protocol.file.allow=never -c core.fsmonitor=false
   -c filter.lfs.process= -c filter.lfs.smudge= -c filter.lfs.clean=

@@ -423,9 +423,9 @@ fn save_config_request(mut c: CompareState) needs { std.sys.Fs } {
         },
         .None => return,
     }
-    if measure_exists(std.path.join(c.repo.clone(), "turbo.json")) {
+    if measure_exists(std.path.join(c.repo.clone(), "turbo.json")) || measure_exists(std.path.join(c.repo.clone(), "turbo.jsonc")) {
         c.save_confirm = false
-        c.note = "turbo.json already exists — not overwritten."
+        c.note = "turbo.json or turbo.jsonc already exists — not overwritten."
         return
     }
     c.save_confirm = true
@@ -435,9 +435,9 @@ fn save_config_request(mut c: CompareState) needs { std.sys.Fs } {
 fn save_config_confirm(mut c: CompareState) needs { std.sys.Fs } {
     let m = match c.measure_result { .Some(m) => m, .None => { c.save_confirm = false; return } }
     let target = std.path.join(c.repo.clone(), "turbo.json")
-    if measure_exists(target.clone()) {
+    if measure_exists(target.clone()) || measure_exists(std.path.join(c.repo.clone(), "turbo.jsonc")) {
         c.save_confirm = false
-        c.note = "turbo.json already exists — not overwritten."
+        c.note = "turbo.json or turbo.jsonc already exists — not overwritten."
         return
     }
     if m.config_json.is_empty() {
@@ -1020,7 +1020,7 @@ pub fn error_hint(c: CompareState) -> str {
         return "Check the URL and your connection, then try again."
     }
     if !c.repo_error.is_empty() {
-        return "Choose a folder that contains a turbo.json and workspace packages."
+        return "Choose a folder that contains a turbo.json or turbo.jsonc and workspace packages."
     }
     "The raw output is under Details. Check the task name, then try again."
 }

@@ -861,6 +861,62 @@ test "non-Turborepo folder is rejected with a human sentence and opens no repo" 
     }
 }
 
+test "inspect_repo reads turbo.jsonc with comments and trailing commas" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-jsonc-inspect")?
+        let repo = std.path.join(t.path(), "acme")
+        let _ = try {
+            std.sys.Fs.make_dir_all(std.path.join(std.path.join(repo.clone(), "apps"), "web"))?
+            let jsonc = "{\n  // comment\n  \"tasks\": { \"build\": { \"dependsOn\": [\"^build\",], }, \"lint\": { \"outputs\": [], }, /* block */ \"test\": {}, },\n}\n"
+            let pkg = "{\"name\":\"acme\",\"workspaces\":[\"apps/*\"]}"
+            let web = "{\"name\":\"web\"}"
+            let _ = std.sys.Fs.write_atomic(std.path.join(repo.clone(), "turbo.jsonc"), jsonc)?
+            let _ = std.sys.Fs.write_atomic(std.path.join(repo.clone(), "package.json"), pkg)?
+            let _ = std.sys.Fs.write_atomic(std.path.join(std.path.join(std.path.join(repo.clone(), "apps"), "web"), "package.json"), web)?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        let info = inspect_repo(repo.clone())
+        assert info.ok && !info.no_runner
+        assert info.tasks.len() == 3u64
+        assert info.tasks[0] == "build" && info.tasks[1] == "lint" && info.tasks[2] == "test"
+        assert info.error.is_empty()
+        t.close()?
+    }
+}
+
+test "inspect_repo refuses both turbo.json and turbo.jsonc" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-jsonc-both")?
+        let repo = t.path()
+        let _ = try {
+            let _ = std.sys.Fs.write_atomic(std.path.join(repo, "turbo.json"), "{\"tasks\":{\"build\":{}}}")?
+            let _ = std.sys.Fs.write_atomic(std.path.join(repo, "turbo.jsonc"), "{\"tasks\":{\"build\":{}}}")?
+            let _ = std.sys.Fs.write_atomic(std.path.join(repo, "package.json"), "{\"name\":\"acme\",\"workspaces\":[\"packages/*\"]}")?
+            true
+        } catch { std.sys.IoError { .. } => false }
+        let info = inspect_repo(repo.clone())
+        assert !info.ok
+        assert info.error.contains("Found both turbo.json and turbo.jsonc")
+        t.close()?
+    }
+}
+
+test "saving the suggested config refuses when turbo.jsonc exists" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("systo-savecfg-jsonc")?
+        let dir = t.path()
+        let _ = try { let _ = std.sys.Fs.write_atomic(std.path.join(dir.clone(), "turbo.jsonc"), "{\"tasks\":{}}")?; true } catch { std.sys.IoError { .. } => false }
+        let state = initial_state()
+        state.compare = demo_compare("measure-result")
+        state.compare.repo = dir.clone()
+        let _ = apply_compare(mut state, .SaveConfigRequest)
+        assert !state.compare.save_confirm
+        assert state.compare.note.contains("already exists")
+        assert !cmp_path_exists(std.path.join(dir.clone(), "turbo.json"))
+        t.close()?
+    }
+}
+
 test "blood-theme palette meets Blood's contrast limits" {
     assert ui.tokens.contrast_ratio(HEX_TEXT_PRIMARY, HEX_RAISED) >= 7.0
     assert ui.tokens.contrast_ratio(HEX_TEXT_PRIMARY, HEX_GROUND) >= 7.0
