@@ -34,6 +34,7 @@ pub struct RepoInfo {
     pub baseline_cmd: str
     pub install_cmd: str
     pub has_node_modules: bool
+    pub single_app: bool
 }
 
 /// Baseline command and dependency state for a task in a repo without turbo.json.
@@ -367,7 +368,7 @@ fn turbo_task_names(text: str) -> Vec<str> {
 }
 
 fn empty_workspace(error: str) -> RepoInfo {
-    RepoInfo { ok: false, name: "", info: "", error: error.clone(), tasks: Vec.new<str>(), packages: 0u64, no_runner: false, pm: "", baseline_program: "", baseline_args: Vec.new<str>(), baseline_cmd: "", install_cmd: "", has_node_modules: false }
+    RepoInfo { ok: false, name: "", info: "", error: error.clone(), tasks: Vec.new<str>(), packages: 0u64, no_runner: false, pm: "", baseline_program: "", baseline_args: Vec.new<str>(), baseline_cmd: "", install_cmd: "", has_node_modules: false, single_app: false }
 }
 
 /// Checks that `path` looks like a Turborepo workspace (or a JS workspace without a runner).
@@ -378,7 +379,42 @@ pub fn inspect_repo(path: str) -> RepoInfo needs { std.sys.Fs } {
     let pnpm = cmp_path_exists(std.path.join(path, "pnpm-workspace.yaml"))
     let workspace = pkg_opt is .Some(p) && p.contains("\"workspaces\"")
     if turbo_text is .None {
-        if pkg_opt is .None || (!workspace && !pnpm) { return empty_workspace("That folder isn’t a Turborepo workspace — no turbo.json was found.") }
+        let systo_toml = cmp_path_exists(std.path.join(path, "systo.toml"))
+        if pkg_opt is .None || (!workspace && !pnpm) {
+            let has_lock = pkg_opt is .Some(_) && (
+                cmp_path_exists(std.path.join(path, "package-lock.json")) ||
+                cmp_path_exists(std.path.join(path, "pnpm-lock.yaml")) ||
+                cmp_path_exists(std.path.join(path, "yarn.lock")) ||
+                cmp_path_exists(std.path.join(path, "bun.lockb")) ||
+                cmp_path_exists(std.path.join(path, "bun.lock"))
+            )
+            if pkg_opt is .None || !has_lock || systo_toml {
+                return empty_workspace("That folder isn’t a Turborepo workspace — no turbo.json was found.")
+            }
+            let pkg_text = pkg_opt ?? ""
+            if !has_build_like_script(pkg_text) {
+                return empty_workspace("This app has no build-like script in package.json. Add a build script, then open it again.")
+            }
+            let has_pnpm = cmp_path_exists(std.path.join(path, "pnpm-lock.yaml"))
+            let has_yarn = cmp_path_exists(std.path.join(path, "yarn.lock"))
+            let has_bun = cmp_path_exists(std.path.join(path, "bun.lockb")) || cmp_path_exists(std.path.join(path, "bun.lock"))
+            let pm_field = json_string_field(pkg_text, "packageManager")
+            let pm = pick_pm(pm_field, has_pnpm, has_yarn, has_bun)
+            let name = { let n = json_name(pkg_text); if n.is_empty() { base_name(path) } else { n } }
+            let tasks = no_runner_tasks(pkg_text)
+            let task0 = default_no_runner_task(tasks.clone())
+            let parts = baseline_parts(pm, task0, true)
+            let program = if parts.len() > 0u64 { parts[0].clone() } else { "npm" }
+            let args = Vec.new<str>()
+            for i in 1..parts.len() { args.push(parts[i].clone()) }
+            return RepoInfo {
+                ok: true, name, info: "single app · ${pm} · 1 package", error: "", tasks, packages: 1u64, no_runner: true,
+                pm, baseline_program: program, baseline_args: args, baseline_cmd: join_command(parts),
+                install_cmd: install_command(pm),
+                has_node_modules: cmp_path_exists(std.path.join(path, "node_modules")),
+                single_app: true,
+            }
+        }
         let pkg_text = pkg_opt ?? ""
         let has_pnpm = cmp_path_exists(std.path.join(path, "pnpm-lock.yaml")) || pnpm
         let has_yarn = cmp_path_exists(std.path.join(path, "yarn.lock"))
@@ -399,6 +435,7 @@ pub fn inspect_repo(path: str) -> RepoInfo needs { std.sys.Fs } {
             pm, baseline_program: base.program, baseline_args: base.args, baseline_cmd: base.cmd,
             install_cmd: install_command(pm),
             has_node_modules: cmp_path_exists(std.path.join(path, "node_modules")),
+            single_app: false,
         }
     }
     if !workspace && !pnpm { return empty_workspace("That folder has a turbo.json but no workspace packages.") }
@@ -416,7 +453,7 @@ pub fn inspect_repo(path: str) -> RepoInfo needs { std.sys.Fs } {
     let list = if names.is_empty() { "" } else { " (${std.text.join(names, ", ")})" }
     let pkg_word = if total == 1u64 { "package" } else { "packages" }
     let info = "turbo.json · ${total} ${pkg_word}${list} · ${tasks.len()} tasks configured"
-    RepoInfo { ok: true, name, info, error: "", tasks, packages: total, no_runner: false, pm: "", baseline_program: "", baseline_args: Vec.new<str>(), baseline_cmd: "", install_cmd: "", has_node_modules: cmp_path_exists(std.path.join(path, "node_modules")) }
+    RepoInfo { ok: true, name, info, error: "", tasks, packages: total, no_runner: false, pm: "", baseline_program: "", baseline_args: Vec.new<str>(), baseline_cmd: "", install_cmd: "", has_node_modules: cmp_path_exists(std.path.join(path, "node_modules")), single_app: false }
 }
 
 fn json_string_field(text: str, key: str) -> str {

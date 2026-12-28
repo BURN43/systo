@@ -173,6 +173,47 @@ fn demo_many_scripts() -> Vec<str> {
      "theme:migrate", "theme:sync", "check-types", "e2e", "build:storybook", "release", "docs"]
 }
 
+
+fn demo_single_app() -> CompareState {
+    let c = initial_compare()
+    c.home = DEMO_HOME
+    c.path = "/Users/alex/code/acme-web"
+    c.repo = c.path.clone()
+    c.repo_name = "acme-web"
+    c.repo_info = "single app · pnpm · 1 package"
+    c.repo_packages = 1u64
+    c.tasks = ["build", "lint", "test", "typecheck", "dev"]
+    c.task = "build"
+    c.no_runner = true
+    c.single_app = true
+    c.package_manager = "pnpm"
+    c.baseline_cmd = "pnpm run build"
+    c.baseline_program = "pnpm"
+    let args = Vec.new<str>()
+    args.push("run")
+    args.push("build")
+    c.baseline_args = args
+    c.install_cmd = "pnpm install"
+    c.has_node_modules = true
+    c.turbo_sys_bin = "turbo"
+    c.turbo_bin = "turbo"
+    c.turbo_version = DEMO_TURBO_VERSION
+    c.systo_bin = "systo"
+    c
+}
+
+fn demo_single_view() -> MeasureView {
+    MeasureView {
+        ok: true, stopped: false, failed_stage: "",
+        baseline: ToolRun { ok: true, exit_code: 0, ms: 8200u64, out: "vite build\ndist/ built in 8.2s\n", err: "" },
+        cold: ToolRun { ok: true, exit_code: 0, ms: 8100u64, out: "Cached: no\nTime: 8.1s\n", err: "" },
+        warm: ToolRun { ok: true, exit_code: 0, ms: 2100u64, out: "Cached: yes\nTime: 2.1s\n", err: "" },
+        config_json: demo_turbo_config(), config_path: "/tmp/systo-measure/turbo.json",
+        tasks: 6u64, dry_json: "", dry_json_after: "", cache_hits: 6u64, cache_total: 6u64,
+        outputs_missing: false, work_dir: "/tmp/systo-measure",
+    }
+}
+
 /// Builds the seeded state for a `--demo` name; unknown names fall back to empty.
 pub fn demo_compare(name: str) -> CompareState {
     match name {
@@ -215,6 +256,16 @@ pub fn demo_compare(name: str) -> CompareState {
         },
         "error" => demo_error(),
         "no-runner" => demo_no_runner(),
+        "single-app" => demo_single_app(),
+        "single-app-result" => {
+            let c = demo_single_app()
+            c.measure_steps = 6u8
+            c.measure_result = .Some(demo_single_view())
+            c.measure_base_ms = 8200u64
+            c.measure_cold_ms = 8100u64
+            c.measure_warm_ms = 2100u64
+            c
+        },
         "no-runner-many-scripts" => {
             let c = demo_no_runner()
             c.tasks = demo_many_scripts()

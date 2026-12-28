@@ -1591,3 +1591,61 @@ test "measure result shows task count, partial cache wording, and blocks saving 
         assert scene2.rect_of(result2.child("measure-hero").child("measure-warning")) is .Some(_)
     }
 }
+
+test "single-app repos need package.json, lockfile and a build-like script" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-single")?
+        let dir = t.path()
+        let _ = try { let _ = std.sys.write_text(std.path.join(dir, "package.json"), "{\"name\":\"acme-web\",\"scripts\":{\"build\":\"vite build\",\"dev\":\"vite\"}}")?; true } catch { std.sys.IoError { .. } => false }
+        let _ = try { let _ = std.sys.write_text(std.path.join(dir, "package-lock.json"), "{}")?; true } catch { std.sys.IoError { .. } => false }
+        let info = inspect_repo(dir.clone())
+        assert info.ok && info.no_runner && info.single_app
+        assert info.packages == 1u64
+        assert info.info.contains("single app")
+        assert info.baseline_cmd == "npm run build"
+        assert info.tasks.len() >= 1u64 && info.tasks[0] == "build"
+        let _ = try { let _ = std.sys.write_text(std.path.join(dir, "pnpm-lock.yaml"), "lockfileVersion: 9\n")?; true } catch { std.sys.IoError { .. } => false }
+        let info2 = inspect_repo(dir.clone())
+        assert info2.single_app && info2.baseline_cmd == "pnpm run build"
+        t.close()?
+        // No build-like script: clear message instead of tabs.
+        let t2 = std.test.TempDir.with_prefix("systo-nobuild")?
+        let d2 = t2.path()
+        let _ = try { let _ = std.sys.write_text(std.path.join(d2, "package.json"), "{\"name\":\"notes\",\"scripts\":{\"dev\":\"vite\"}}")?; true } catch { std.sys.IoError { .. } => false }
+        let _ = try { let _ = std.sys.write_text(std.path.join(d2, "package-lock.json"), "{}")?; true } catch { std.sys.IoError { .. } => false }
+        let bad = inspect_repo(d2)
+        assert !bad.ok && bad.error.contains("build-like script")
+        t2.close()?
+        // No lockfile: not a single-app workspace either.
+        let t3 = std.test.TempDir.with_prefix("systo-nolock")?
+        let d3 = t3.path()
+        let _ = try { let _ = std.sys.write_text(std.path.join(d3, "package.json"), "{\"name\":\"web\",\"scripts\":{\"build\":\"vite build\"}}")?; true } catch { std.sys.IoError { .. } => false }
+        assert !inspect_repo(d3).ok
+        t3.close()?
+    }
+}
+
+test "single-app result wording is honest and the note renders" {
+    assert measure_verdict_single(8200u64, 8100u64, 2100u64) == "about the same on the first run; cached run 3.9× faster"
+    assert measure_verdict_single(10000u64, 2000u64, 500u64) == "5× faster on the first run; cached run 20× faster"
+    assert measure_verdict_single(10000u64, 10200u64, 100u64).contains("about the same on the first run; cached run 100× faster")
+    assert measure_verdict_single_cache(8200u64, 8100u64, 2100u64, 15u64, 21u64) == "about the same on the first run; cached run: 15 of 21 tasks from cache"
+    assert measure_verdict_single(1000u64, 1000u64, 0u64) == "about the same on the first run"
+    let state = initial_state()
+    state.compare = demo_compare("single-app")
+    let root = ui.key("root")
+    let shell = ui.FakeShell {}
+    let scene = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw)
+    let norunner = root.child("center").child("column").child("body").child("stage-norunner").child("norunner")
+    assert scene.rect_of(norunner.child("single-app-note")) is .Some(_)
+    assert scene.rect_of(norunner.child("norunner-actions").child("measure-start")) is .Some(_)
+    let state2 = initial_state()
+    state2.compare = demo_compare("single-app-result")
+    let scene2 = ui.Scene.open<Msg>(64u64, 880.0, 620.0)
+    let _ = scene2.step_with(state2, mut shell, ui.OutlineText {}, draw)
+    let result = root.child("center").child("column").child("body").child("stage-measure-result").child("measure-result")
+    assert scene2.rect_of(result.child("measure-hero").child("measure-headline")) is .Some(_)
+    assert scene2.rect_of(result.child("measure-hero").child("measure-verdict")) is .Some(_)
+    assert scene2.rect_of(result.child("measure-actions").child("save-config")) is .Some(_)
+}

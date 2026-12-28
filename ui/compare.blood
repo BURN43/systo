@@ -98,6 +98,7 @@ pub struct CompareState {
     pub fonts: UiFonts
     /// JS workspace without turbo.json/systo.toml: measure flow instead of dry compare.
     pub no_runner: bool
+    pub single_app: bool
     pub package_manager: str
     pub baseline_cmd: str
     pub baseline_program: str
@@ -175,6 +176,7 @@ pub fn initial_compare() -> CompareState {
         mid_progress: 0.0,
         fonts: default_fonts(),
         no_runner: false,
+        single_app: false,
         package_manager: "",
         baseline_cmd: "",
         baseline_program: "",
@@ -492,6 +494,7 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Proce
         s.compare.repo_packages = 0u64
         s.compare.tasks = Vec.new<str>()
         s.compare.no_runner = false
+        s.compare.single_app = false
         s.compare.repo_error = "A Git URL is cloned first — press Clone to fetch it."
         s.compare.note = ""
         return
@@ -504,6 +507,7 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Proce
         s.compare.repo_packages = 0u64
         s.compare.tasks = Vec.new<str>()
         s.compare.no_runner = false
+        s.compare.single_app = false
         s.compare.repo_error = info.error
         s.compare.note = ""
         return
@@ -514,6 +518,7 @@ pub fn open_repo(mut s: AppState) needs { std.sys.Fs, std.sys.Env, std.sys.Proce
     s.compare.repo_packages = info.packages
     s.compare.tasks = info.tasks
     s.compare.no_runner = info.no_runner
+    s.compare.single_app = info.single_app
     s.compare.package_manager = info.pm.clone()
     s.compare.baseline_program = info.baseline_program
     s.compare.baseline_args = info.baseline_args
@@ -1221,6 +1226,10 @@ fn draw_repo_header(c: CompareState, mut v: ui.View<Msg>, t: ui.Theme) {
                     v.text("repo-sep", "·", sep_st)
                     v.text("repo-packages", "${c.repo_packages} ${pkg_word}", meta_st)
                 }
+                if c.single_app {
+                    v.text("repo-sep-single", "·", sep_st)
+                    v.text("repo-single-app", "single app", meta_st)
+                }
             })
         })
         blood_button(mut v, fs, "repo-reveal", "Show in Finder", BtnKind.Secondary, false, Msg.RevealRepo, reduce, false)
@@ -1814,6 +1823,10 @@ fn draw_no_runner(mut v: ui.View<Msg>, c: CompareState, t: ui.Theme) {
         if !consent_open {
             v.text("norunner-desc", NO_RUNNER_SUB, body_st)
         }
+        if c.single_app && !consent_open {
+            let single_st = v.style(ui.Style { font: f_line(f_regular(fs, 13.0), 13.0), color: .Some(text_secondary()) })
+            v.text("single-app-note", SINGLE_APP_NOTE, single_st)
+        }
         v.rect("norunner-rule-0", ui.Box { w: .Fill, h: .Fixed(1.0), style: rule_st })
         v.row("baseline-row", ui.Box { w: .Fill, align: .Center, gap: 16.0, pad: ui.Insets.xy(0.0, 4.0) }, |mut v| {
             v.text("baseline-label", "TODAY’S BUILD", eyebrow_st)
@@ -2032,7 +2045,13 @@ fn draw_measure_result(mut v: ui.View<Msg>, m: MeasureView, c: CompareState, t: 
     let reduce = c.reduce_motion
     let eyebrow_st = v.style(ui.Style { font: f_label(fs, 11.0), color: .Some(t.subtle) })
     let hero_st = v.style(ui.Style { font: f_tabular(f_medium(fs, 28.0)), color: .Some(t.text) })
-    let verdict = if m.outputs_missing {
+    let verdict = if c.single_app {
+        if m.outputs_missing {
+            measure_verdict_single(m.baseline.ms, m.cold.ms, 0u64)
+        } else {
+            measure_verdict_single_cache(m.baseline.ms, m.cold.ms, m.warm.ms, m.cache_hits, m.cache_total)
+        }
+    } else if m.outputs_missing {
         measure_verdict(m.baseline.ms, m.cold.ms, 0u64)
     } else {
         measure_verdict_cache(m.baseline.ms, m.cold.ms, m.warm.ms, m.cache_hits, m.cache_total)

@@ -5,6 +5,7 @@ namespace checkui
 pub const NO_RUNNER_NOTICE: str = "systo will set up this repo’s task graph."
 pub const NO_RUNNER_LABEL: str = "READY TO MEASURE"
 pub const NO_RUNNER_SUB: str = "Measures today’s build, then systo’s first run and its cached run. Nothing is saved into the repo unless you save the config."
+pub const SINGLE_APP_NOTE: str = "Single app: systo mainly helps through caching (CI, branch switches) and running lint, test and typecheck in parallel. The biggest gains come with several packages."
 
 pub fn pick_pm(package_manager: str, has_pnpm: bool, has_yarn: bool, has_bun: bool) -> str {
     if has_pnpm { return "pnpm" }
@@ -79,6 +80,15 @@ pub fn package_scripts(pkg_text: str) -> Vec<str> {
 pub fn has_root_script(pkg_text: str, task: str) -> bool {
     for name in package_scripts(pkg_text) {
         if name == task { return true }
+    }
+    false
+}
+
+/// True when package.json has a build-like script (build, compile, build-*).
+pub fn has_build_like_script(pkg_text: str) -> bool {
+    for name in package_scripts(pkg_text) {
+        let u = std.text.upper(name)
+        if u == "BUILD" || u == "COMPILE" || u.starts_with("BUILD-") { return true }
     }
     false
 }
@@ -323,6 +333,36 @@ pub fn measure_verdict_cache(baseline_ms: u64, cold_ms: u64, cache_ms: u64, hits
         return "${first} · cached run: ${hits} of ${total} tasks from cache"
     }
     measure_verdict(baseline_ms, cold_ms, cache_ms)
+}
+
+/// Single-app verdict, with partial-cache honesty (no speedup when not all tasks hit).
+pub fn measure_verdict_single(baseline_ms: u64, systo_ms: u64, cache_ms: u64) -> str {
+    if baseline_ms == 0u64 || systo_ms == 0u64 { return "" }
+    let first = if about_same(systo_ms, baseline_ms) {
+        "about the same on the first run"
+    } else if systo_ms < baseline_ms {
+        "${ratio_short(baseline_ms, systo_ms)}× faster on the first run"
+    } else {
+        "${ratio_short(systo_ms, baseline_ms)}× slower on the first run"
+    }
+    if cache_ms == 0u64 { return first }
+    let cached = if about_same(cache_ms, baseline_ms) {
+        "cached run about the same"
+    } else if cache_ms < baseline_ms {
+        "cached run ${ratio_short(baseline_ms, cache_ms)}× faster"
+    } else {
+        "cached run ${ratio_short(cache_ms, baseline_ms)}× slower"
+    }
+    "${first}; ${cached}"
+}
+
+pub fn measure_verdict_single_cache(baseline_ms: u64, cold_ms: u64, cache_ms: u64, hits: u64, total: u64) -> str {
+    let first = measure_verdict_single(baseline_ms, cold_ms, 0u64)
+    if total > 0u64 && hits < total {
+        if first.is_empty() { return "cached run: ${hits} of ${total} tasks from cache" }
+        return "${first}; cached run: ${hits} of ${total} tasks from cache"
+    }
+    measure_verdict_single(baseline_ms, cold_ms, cache_ms)
 }
 
 pub fn measure_failed_title(stage: str) -> str {
