@@ -1,0 +1,221 @@
+name: release
+# Builds clot for macOS arm64, Linux x86-64 and Linux arm64, checks the
+# binaries, install.sh and the npm package against them, and (only for a pushed
+# v* tag, after approval in the `release` environment) publishes a GitHub
+# release and the npm packages. Everything else is a dry run.
+# See docs/releasing.md.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Build and check only; never publish
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - install.sh
+      - npm/**
+      - test/install.test.sh
+
+permissions: { contents: read }
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # The `blood build` entry for the clot executable, run from the repository root.
+  CLOT_ENTRY: clot.main
+  # Arguments for the smoke run of each binary; its output must not be empty.
+  CLOT_SMOKE_ARGS: "--version"
+  # Oldest macOS the binary starts on (Blood's default is 15.0; 14.4 is the lowest it accepts).
+  CLOT_MACOS_MIN: "14.4"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      dry-run: ${{ steps.plan.outputs.dry-run }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry-run }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN: ${{ github.run_number }}
+        run: |
+          dry=true
+          case "$EVENT/$REF" in
+            push/refs/tags/v*) dry=false ;;
+            workflow_dispatch/refs/tags/v*) [ "$INPUT_DRY_RUN" = false ] && dry=false ;;
+          esac
+          case "$REF" in
+            refs/tags/v*) version="${REF_NAME#v}" ;;
+            *) version="0.0.0-dryrun.$RUN" ;;
+          esac
+          echo "dry-run=$dry version=$version" | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "dry-run=$dry"; echo "version=$version"; } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: macos-arm64 }
+          # Linux: fully static musl binaries, so no glibc floor and Alpine works too.
+          - { os: ubuntu-24.04, target: linux-x64, triple: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: linux-arm64, triple: aarch64-unknown-linux-musl }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood (pinned)
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh -o /tmp/blood-install.sh
+          BLOOD_VERSION="$(cat .blood-version)" sh /tmp/blood-install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Install musl and clang
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-dev clang file
+      - run: blood --version
+      - name: Build
+        env:
+          TRIPLE: ${{ matrix.triple }}
+        run: |
+          set -eu
+          if [ "$RUNNER_OS" = Linux ]; then
+            # Run on any x86-64 / armv8 CPU, not only AVX2 / armv8.2 (Blood's defaults).
+            export BLOOD_CPU=generic
+          else
+            export MACOSX_DEPLOYMENT_TARGET="$CLOT_MACOS_MIN"
+          fi
+          mkdir -p dist
+          out="$PWD/dist/clot-${{ matrix.target }}"
+          set -- --release -o "$out"
+          [ -n "$TRIPLE" ] && set -- "$@" --target "$TRIPLE"
+          blood build "$CLOT_ENTRY" "$@"
+      - name: Sign (ad hoc)
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --sign - --identifier dev.clot.clot dist/clot-${{ matrix.target }}
+          codesign --verify --verbose=2 dist/clot-${{ matrix.target }}
+      - name: Check the binary
+        run: |
+          set -eu
+          b=dist/clot-${{ matrix.target }}
+          file "$b"
+          ls -l "$b"
+          if [ "$RUNNER_OS" = macOS ]; then
+            otool -L "$b"
+            otool -l "$b" | grep -A4 LC_BUILD_VERSION | grep minos
+            codesign -dv "$b" 2>&1 | grep -q 'Identifier=dev.clot.clot'
+          else
+            # Static: no dynamic section, no interpreter, so no glibc version needed.
+            if readelf -d "$b" | grep -q NEEDED || readelf -l "$b" | grep -q INTERP; then
+              readelf -d "$b"; echo "::error::$b is not static"; exit 1
+            fi
+          fi
+          out="$("$b" $CLOT_SMOKE_ARGS)"
+          printf '%s\n' "$out"
+          [ -n "$out" ]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clot-${{ matrix.target }}
+          path: dist/clot-${{ matrix.target }}
+          if-no-files-found: error
+
+  package:
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { pattern: clot-*, path: release, merge-multiple: true }
+      - name: Checksums
+        working-directory: release
+        run: |
+          ls -l
+          [ "$(ls clot-* | wc -l)" -eq 3 ] || { echo "::error::expected 3 binaries"; exit 1; }
+          sha256sum clot-* > SHA256SUMS
+          cat SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Test install.sh and the npm staging script
+        run: |
+          sh test/install.test.sh
+          node --test 'npm/test/*.test.mjs'
+      - name: Stage npm packages
+        env: { VERSION: "${{ needs.plan.outputs.version }}" }
+        run: |
+          node npm/scripts/stage.mjs --version "$VERSION" --dist release --out npm-stage
+          for d in npm-stage/*/; do (cd "$d" && npm pack --dry-run); done
+      - uses: actions/upload-artifact@v4
+        with: { name: release, path: release, if-no-files-found: error }
+      - uses: actions/upload-artifact@v4
+        with: { name: npm-stage, path: npm-stage, if-no-files-found: error }
+
+  verify:
+    # Installs each binary the way users will: install.sh and npm.
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, target: macos-arm64 }
+          - { os: ubuntu-24.04, target: linux-x64 }
+          - { os: ubuntu-24.04-arm, target: linux-arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: release }
+      - name: install.sh from the release files
+        run: |
+          set -eu
+          CLOT_INSTALL_BASE_URL="file://$PWD/release" sh install.sh --prefix "$RUNNER_TEMP/clot"
+          want="$(chmod +x release/clot-${{ matrix.target }} && release/clot-${{ matrix.target }} $CLOT_SMOKE_ARGS)"
+          got="$("$RUNNER_TEMP/clot/bin/clot" $CLOT_SMOKE_ARGS)"
+          [ "$got" = "$want" ]
+      - name: npm pack, install, npx clot
+        run: sh npm/test/e2e.sh release/clot-${{ matrix.target }} $CLOT_SMOKE_ARGS
+
+  publish:
+    needs: [plan, verify]
+    if: needs.plan.outputs.dry-run == 'false' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    # Required reviewers on this environment give the maintainer the final go-ahead.
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, registry-url: "https://registry.npmjs.org" }
+      - uses: actions/download-artifact@v4
+        with: { name: release, path: release }
+      - uses: actions/download-artifact@v4
+        with: { name: npm-stage, path: npm-stage }
+      - name: Verify checksums again
+        working-directory: release
+        run: sha256sum -c SHA256SUMS
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$TAG" --generate-notes release/*
+      - name: npm publish (platform packages first, then clot-run)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -eu
+          chmod +x npm-stage/clot-run-*/bin/clot
+          for d in npm-stage/clot-run-*/ npm-stage/clot-run/; do
+            (cd "$d" && npm publish --provenance --access public)
+          done
