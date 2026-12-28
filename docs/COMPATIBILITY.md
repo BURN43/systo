@@ -141,6 +141,16 @@ as "already configured". Scenario `jsonc-config`.
    (prisma has 3 such edges). Parity scenario `workspace-protocol` (expected
    DIFF). Checked `vercel/turborepo` issues on 2026-12-28: no existing report
    found.
+3. **Literal paths with glob characters are selected literally** (e.g.
+   `inputs: ["src/[id]/page.js"]`); turbo 2.11.17 reads `[id]` as a character
+   class and misses edits (`#14843`). systo first checks whether the pattern
+   names an existing path.
+4. **Local `file:`/`link:` dependencies outside the workspace are hashed**
+   (`#14844`), with a 128 MB cap that errors clearly rather than skipping.
+5. **Inputs edited while a task runs are re-hashed after it finishes**; if they
+   changed, the cache entry is not stored (`#14835`, `#10111`).
+6. **Restore writes through a temp file and atomic rename**, so a killed
+   restore never leaves a partial output (`#14837`).
 
 ## Known differences from Turborepo
 

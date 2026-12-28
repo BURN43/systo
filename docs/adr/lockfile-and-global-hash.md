@@ -54,5 +54,5 @@ definition, so an edit that leaves the definitions alone misses nothing.
 
 - Per-package closures for pnpm v5/v6 lockfiles (`/name/version` keys) and
   for yarn and bun.
-- The content of `file:` directory dependencies is not hashed (Turborepo
-  doesn't either).
+- The content of local `file:`/`link:` dependencies outside the workspace is
+  hashed into the package hash (stricter than Turborepo; cap 128 MB).
