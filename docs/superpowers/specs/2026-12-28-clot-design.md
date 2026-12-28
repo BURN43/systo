@@ -1,6 +1,13 @@
 # clot: a Turborepo-compatible task runner written in Blood
 
-Status: draft for approval, 2026-12-28
+Status: approved, 2026-12-28
+
+Name: **clot**, the command `clot`. A clot stops the bleeding: clot stops a
+monorepo from bleeding minutes on work it already did. npm package:
+`clot-run` (`clot` is taken). Repository: `github.com/BURN43/clot`.
+
+First real-world test bed: public open-source monorepos (Turborepo + pnpm), next
+to public monorepos for the benchmark.
 
 ## Intent and why
 
@@ -163,5 +170,4 @@ Results include losses.
 - How file hashing is accelerated (e.g. git index, mtime cache) as long as
   the anti-goal "no wrong cache hit" holds.
 - Which public monorepos the benchmark uses.
-- Final npm package name.
 - Internal module layout of the Blood workspace.
