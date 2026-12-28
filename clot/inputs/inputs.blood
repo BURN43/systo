@@ -198,7 +198,7 @@ priv fn sparse_entry(t: Tracked) -> Entry {
 /// ignores them: Turborepo always hashes both. Sorted by path.
 pub fn with_config_files(dir: str, entries: Vec<Entry>) -> Vec<Entry> needs { std.sys.Fs } fails { clot.Error } {
     let out = entries.clone()
-    for name in ["package.json", "turbo.json"] {
+    for name in ["package.json", "turbo.json", "clot.toml", "workspace.blood", "package.blood"] {
         let known = false
         for e in out {
             if e.path == name { known = true }
