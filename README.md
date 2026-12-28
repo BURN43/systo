@@ -6,7 +6,7 @@
 
 **The build and test cache for Blood workspaces.**
 
-Cached `blood test`, `check`, `lint` and `build` — 9 to 61 ms when nothing changed.
+Cached `blood test`, `check` and `lint` — 9 to 61 ms when nothing changed. `build` is cached too.
 
 [![CI](https://github.com/BURN43/systo/actions/workflows/ci.yml/badge.svg)](https://github.com/BURN43/systo/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/BURN43/systo?include_prereleases)](https://github.com/BURN43/systo/releases)
