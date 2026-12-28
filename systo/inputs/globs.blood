@@ -427,7 +427,7 @@ pub fn without_nested_members(dir: str, entries: Vec<Entry>, member_dirs: Vec<st
     if member_dirs.is_empty() { return entries.clone() }
     let out: Vec<Entry> = []
     for e in entries {
-        let abs = std.path.normalize(std.path.join(dir.clone(), e.path.clone()))
+        let abs = std.path.normalize(std.path.join(dir, e.path.clone()))
         let nested = false
         for m in member_dirs {
             if abs == m || abs.starts_with("$m/") { nested = true; break }

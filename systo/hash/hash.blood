@@ -826,7 +826,7 @@ priv fn nested_member_dirs(ws: systo.workspace.Workspace, dir: str) -> Vec<str> 
     let own = std.path.normalize(systo.workspace.join_rel(ws.root, dir.clone()))
     let out: Vec<str> = []
     for p in ws.packages {
-        let d = std.path.normalize(systo.workspace.join_rel(ws.root.clone(), p.dir.clone()))
+        let d = std.path.normalize(systo.workspace.join_rel(ws.root, p.dir))
         if d.starts_with("$own/") { out.push(d.clone()) }
     }
     out
