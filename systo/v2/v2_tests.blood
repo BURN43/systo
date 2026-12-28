@@ -407,3 +407,47 @@ outputs = ["out/app", "runs.txt"]
         assert code4 == 0 && out4.contains("cache hit") && runs4 == "ran\n"
     }
 }
+
+@timeout(ms: 120000)
+test "Blood workspace: default test task runs only the member's own tests" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.test.TempDir.with_prefix("systo-v2-blood-testscope")?
+        let root = t.path()
+        let r = try t_put("$root/workspace.blood", "Workspace { members: [\".\", \"sub\", \"lib\", \"none\"] }\n")
+        let r2 = try t_put("$root/package.blood", "Package {\n    name: \"root\"\n    entry: \"root.main\"\n}\n")
+        let r3 = try t_put("$root/root_tests.blood", "test \"root ok\" { assert true }\n")
+        let r4 = try t_put("$root/sub/package.blood", "Package {\n    name: \"sub\"\n}\n")
+        let r5 = try t_put("$root/sub/sub_tests.blood", "test \"sub ok\" { assert true }\n")
+        let r6 = try t_put("$root/lib/package.blood", "Package {\n    name: \"lib\"\n}\n")
+        let r7 = try t_put("$root/lib/inline.blood", "pub fn answer() -> u8 { 42 }\ntest \"inline ok\" { assert answer() == 42 }\n")
+        let r8 = try t_put("$root/none/package.blood", "Package {\n    name: \"none\"\n}\n")
+        let r9 = try {
+            let ps = blood_packages(root)?
+            assert ps.len() == 4
+            assert ps[0].name == "root" && ps[0].test_files == ["root_tests.blood"]
+            assert ps[1].name == "lib" && ps[1].test_files == ["inline.blood"]
+            assert ps[2].name == "none" && ps[2].test_files.is_empty()
+            assert ps[3].name == "sub" && ps[3].test_files == ["sub_tests.blood"]
+            true
+        }
+        let r10 = try {
+            let (ws, turbo) = load(root)?
+            let _ = ws
+            assert (turbo.tasks.lookup("root#test") ?? systo.config.TaskDef {}).command == .Some("blood test root_tests.blood")
+            assert (turbo.tasks.lookup("sub#test") ?? systo.config.TaskDef {}).command == .Some("blood test sub_tests.blood")
+            assert (turbo.tasks.lookup("lib#test") ?? systo.config.TaskDef {}).command == .Some("blood test inline.blood")
+            assert (turbo.tasks.lookup("none#test") ?? systo.config.TaskDef {}).command == .Some("true")
+            true
+        }
+        t.close()?
+        r?
+        r2?
+        r3?
+        r4?
+        r5?
+        r6?
+        r7?
+        r8?
+        assert r9? && r10?
+    }
+}

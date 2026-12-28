@@ -7,6 +7,7 @@ pub struct BloodPkg {
     pub dir: str,
     pub entry: Option<str>,
     pub deps: Vec<str> = [],
+    pub test_files: Vec<str> = [],
 }
 
 @derive(std.Show)
@@ -76,6 +77,69 @@ pub fn blood_packages(root: str) -> Vec<BloodPkg> needs { std.sys.Fs } fails { s
         resolved.sort()
         out[i].deps = resolved
     }
+    let all_dirs: Vec<str> = []
+    for p in out { all_dirs.push(p.dir.clone()) }
+    for i in 0..out.len() {
+        let files = member_test_files(root, out[i].dir.clone(), all_dirs.clone())?
+        out[i].test_files = files
+    }
+    out
+}
+
+priv fn is_test_file_name(name: str) -> bool {
+    name.ends_with("_tests.blood") || name.ends_with("_spec.blood") || name == "tests.blood"
+}
+
+priv fn has_inline_test(src: str) -> bool {
+    for raw in src.lines() {
+        let line = std.text.trim(raw)
+        if line.starts_with("test ") || line.starts_with("test\t") { return true }
+    }
+    false
+}
+
+priv fn is_nested_member(rel: str, own_dir: str, dirs: Vec<str>) -> bool {
+    for d in dirs {
+        if d == "" || d == own_dir { continue }
+        if rel == d || rel.starts_with("$d/") { return true }
+    }
+    false
+}
+
+priv fn collect_member_tests(root: str, own_dir: str, rel: str, dirs: Vec<str>, mut out: Vec<str>) needs { std.sys.Fs } fails { systo.Error } {
+    let dir_rel = systo.workspace.join_rel(own_dir.clone(), rel.clone())
+    let abs = systo.workspace.join_rel(root, dir_rel)
+    let entries = std.sys.Fs.list(abs.clone()) catch {
+        std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot list $abs: $kind" },
+    }
+    for e in entries {
+        let child_rel = if rel == "" { e.name.clone() } else { "$rel/${e.name}" }
+        let child_root = systo.workspace.join_rel(own_dir.clone(), child_rel.clone())
+        if e.kind == std.sys.FileKind.Dir {
+            if skipped_dir(e.name.clone()) || e.name == ".blood" { continue }
+            if is_nested_member(child_root, own_dir.clone(), dirs.clone()) { continue }
+            collect_member_tests(root, own_dir.clone(), child_rel, dirs.clone(), mut out)?
+        } else if e.kind == std.sys.FileKind.File && e.name.ends_with(".blood") {
+            if is_test_file_name(e.name.clone()) {
+                out.push(child_rel.clone())
+            } else {
+                let child_abs = std.path.join(abs.clone(), e.name.clone())
+                let src = std.sys.Fs.read_text(child_abs.clone()) catch {
+                    std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $child_abs: $kind" },
+                    std.Malformed { .. } => "",
+                }
+                if has_inline_test(src) { out.push(child_rel.clone()) }
+            }
+        }
+    }
+}
+
+/// Test files (`*_tests.blood`, `*_spec.blood`, `tests.blood`, and files with inline `test`
+/// declarations) of the member in `dir`, relative to that directory, without nested members.
+priv fn member_test_files(root: str, dir: str, dirs: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { systo.Error } {
+    let out: Vec<str> = []
+    collect_member_tests(root, dir, "", dirs, mut out)?
+    out.sort()
     out
 }
 
@@ -196,9 +260,16 @@ pub fn to_turbo(cfg: Config, ws: systo.workspace.Workspace, blood: Vec<BloodPkg>
         let global_test = tasks.lookup("test")
         let test_defined = tasks.contains("$name#test") || (global_test is .Some(d) && d.command is .Some(_))
         if !test_defined {
+            let test_cmd = if b.test_files.is_empty() {
+                "true".clone()
+            } else {
+                let parts: Vec<str> = []
+                for f in b.test_files { parts.push(f.clone()) }
+                "blood test ${std.text.join(parts, " ")}"
+            }
             tasks.insert("$name#test", systo.config.TaskDef {
                 depends_on: .Some(["^test"]),
-                command: .Some("blood test"),
+                command: .Some(test_cmd),
             })
         }
     }
