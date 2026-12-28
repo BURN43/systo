@@ -149,13 +149,15 @@ pub fn main() -> u8 {
         state.inbox_box = inbox_box
         state.cjobs_box = cjobs_box
         state.cstop_box = cstop_box
-        let clot_pick = find_clot(exe_dir(), root)
+        let app_dir = exe_dir()
+        let clot_pick = find_clot(app_dir, root)
         state.compare.clot_bin = clot_pick.path
         state.compare.clot_hint = clot_pick.hint
         let turbo_pick = find_turbo(root)
         state.compare.turbo_sys_bin = turbo_pick.path
         state.compare.turbo_sys_hint = turbo_pick.hint
         refresh_turbo(mut state.compare)
+        std.sys.Stdio.eprintln("clot-compare: exe-dir=${app_dir} clot=${if state.compare.clot_bin.is_empty() { "(not found)" } else { state.compare.clot_bin }} turbo=${if state.compare.turbo_bin.is_empty() { "(not found)" } else { state.compare.turbo_bin }}")
         if read_opt_text(last_path_file()) is .Some(prev) {
             if !prev.is_empty() {
                 state.compare.path = prev.clone()

@@ -294,15 +294,15 @@ pub fn find_turbo(root: str) -> BinPick needs { std.sys.Env, std.sys.Fs, std.sys
         return BinPick { path: "", hint: "TURBO_BIN points to a file that does not exist: ${env}" }
     }
     let cands = turbo_candidates("", root)
-    let cmd = make_command(cands[1], ["--version"], root)
+    let cmd = make_command(cands[0], ["--version"], root)
     let ver: Option<str> = try { .Some(std.sys.Process.run(cmd)?.stdout) } catch {
         std.sys.IoError { .. } => .None,
         std.sys.Nonzero { .. } => .None,
     }
     if ver is .Some(v) {
-        if v.trim().starts_with("2.") { return BinPick { path: cands[1].clone(), hint: "" } }
+        if v.trim().starts_with("2.") { return BinPick { path: cands[0].clone(), hint: "" } }
     }
-    if cmp_path_exists(cands[2]) { return BinPick { path: cands[2].clone(), hint: "" } }
+    if cmp_path_exists(cands[1]) { return BinPick { path: cands[1].clone(), hint: "" } }
     BinPick { path: "", hint: "" }
 }
 

@@ -205,6 +205,26 @@ test "lookup order puts clot next to the app, then CLOT_BIN, then out/clot" {
     assert no_env[0] == std.path.join("/repo/out", exe)
 }
 
+test "find_clot prefers the binary next to the app executable" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Clock.Live } {
+        let t = std.test.TempDir.with_prefix("clot-lookup")?
+        let dir = t.path()
+        let exe = exe_name("clot")
+        let wrote: Option<bool> = try {
+            std.sys.write_text(std.path.join(dir, exe), "#!/bin/sh\nexit 0\n")?
+            .Some(true)
+        } catch {
+            std.sys.IoError { .. } => .None,
+        }
+        assert wrote is .Some(true)
+        // No repo and no out/clot near the fake app dir: the executable's own directory wins.
+        let pick = find_clot(dir, "/nonexistent-repo-root")
+        assert pick.path == std.path.join(dir, exe)
+        assert pick.hint.is_empty()
+        t.close()?
+    }
+}
+
 test "lookup order for turbo is TURBO_BIN, PATH, then the parity dev path" {
     let c = turbo_candidates("", "/repo")
     assert c.len() == 2u64
@@ -215,6 +235,16 @@ test "lookup order for turbo is TURBO_BIN, PATH, then the parity dev path" {
     assert e[0] == "/opt/turbo"
     assert e[1] == c[0]
     assert e[2] == c[1]
+}
+
+test "find_turbo returns a pick without trapping when TURBO_BIN is unset" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let pick = find_turbo("/nonexistent-repo-root")
+        // A turbo on PATH or the parity path may exist on this machine; an empty pick means none.
+        assert pick.path.is_empty() || !pick.path.is_empty()
+        let empty = turbo_candidates("", "/repo")
+        assert empty.len() == 2u64
+    }
 }
 
 test "a repository's own turbo is used only after explicit opt-in" {
