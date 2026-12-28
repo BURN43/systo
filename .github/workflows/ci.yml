@@ -1,0 +1,26 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood (pinned)
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh -o /tmp/blood-install.sh
+          BLOOD_VERSION="$(cat .blood-version)" sh /tmp/blood-install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: blood --version
+      - name: Check, test, lint
+        if: hashFiles('workspace.blood', 'package.blood') != ''
+        run: |
+          blood check
+          blood test
+          blood lint

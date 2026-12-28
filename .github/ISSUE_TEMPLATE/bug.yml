@@ -1,0 +1,17 @@
+name: Bug report
+description: clot did something different from what you expected
+labels: [needs-triage]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: "Command you ran, what you expected, what you got." }
+    validations: { required: true }
+  - type: textarea
+    id: turbo
+    attributes: { label: What Turborepo does, description: "If clot differs from turbo, paste the turbo behaviour (e.g. turbo run ... --dry=json)." }
+  - type: textarea
+    id: repro
+    attributes: { label: Reproduction, description: "A minimal repo or turbo.json + package layout." }
+  - type: input
+    id: version
+    attributes: { label: Versions, description: "clot --version, turbo version, OS, package manager" }

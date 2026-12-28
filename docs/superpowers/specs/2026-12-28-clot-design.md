@@ -40,7 +40,10 @@ can publish honestly.
   - top-level `globalDependencies`, `globalEnv`, `globalPassThroughEnv`
   - package `turbo.json` with `"extends": ["//"]` overriding root tasks
 - CLI: `clot run <task>... [--filter=<pattern>] [--concurrency=N] [--force]
-  [--dry=json|text] [--summarize] [--output-logs=...]`
+  [--dry=json|text] [--summarize] [--output-logs=...]`, plus the Turborepo
+  shorthand `clot <task>` (e.g. `clot build`, `clot dev`) for any task whose
+  name isn't a clot command. `clot dev` runs persistent tasks (dev servers)
+  uncached, in parallel, until Ctrl-C, then stops all child processes.
 - Content-hash cache: a task is replayed from the local cache when its hash
   matches; outputs are restored and logs replayed.
 - Parallel execution in dependency order with live, package-prefixed output.

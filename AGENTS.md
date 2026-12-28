@@ -1,0 +1,37 @@
+# clot
+
+clot is a Turborepo-compatible monorepo task runner written in Blood. The
+design and its decisions live in
+`docs/superpowers/specs/2026-12-28-clot-design.md`; read it before planning
+work.
+
+## Ground rules
+
+- **Never a wrong cache hit.** When unsure whether inputs changed, miss.
+- **Parity with Turborepo is tested, not assumed.** Behaviour is compared
+  against a pinned `turbo` binary with `--dry=json` on fixture repos.
+- **Written in Blood.** Missing building blocks are written or fixed in Blood
+  (and offered upstream); C through FFI only as a named last resort.
+- **No unmeasured claims.** Benchmarks are scripted, reproducible and include
+  the cases we lose.
+- Blood is pre-alpha. The toolchain version is pinned in `.blood-version`;
+  use the `blood` skill for language, CLI and diagnostics. Don't write Blood
+  from memory: check with `blood guide`, `blood map` and `blood show`.
+
+## Commands
+
+- `blood check` · `blood test` · `blood lint` · `blood build`
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues of `BURN43/clot`, used through the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default roles: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
