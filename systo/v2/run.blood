@@ -78,8 +78,13 @@ pub fn run_tasks(opts: systo.cli.RunOptions, args: Vec<str>, root: str) -> u8 ne
         systo.run.say(systo.summary.encode_text(systo.summary.with_facts(systo.summary.of_dry(g, info), facts)))?
         return 0
     }
-    if opts.dry == systo.cli.DryMode.Off && file_exists(systo.workspace.join_rel(root, "package.lock"))? && blood_needs_run(g, plans) {
-        blood_fetch(root)?
+    if opts.dry == systo.cli.DryMode.Off && blood_needs_run(g, plans) {
+        if !blood_on_path() {
+            fail systo.Error { message: "`blood` not found on PATH (Blood installs to ~/.blood/bin)" }
+        }
+        if file_exists(systo.workspace.join_rel(root, "package.lock"))? {
+            blood_fetch(root)?
+        }
     }
     let exec_opts = systo.exec.Options {
         root: root.clone(),
@@ -118,6 +123,19 @@ priv fn config_source(root: str) -> str needs { std.sys.Fs } {
     } else {
         "systo.toml"
     }
+}
+
+/// Whether an executable `blood` is on `PATH` (regular file or symlink with an exec bit).
+priv fn blood_on_path() -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(path) = std.sys.Env.var("PATH") else { return false }
+    for dir in std.text.split(path, ":") {
+        if dir == "" { continue }
+        let cand = std.path.join(dir.clone(), "blood")
+        let st = std.sys.Fs.stat(cand) catch { std.sys.IoError { .. } => continue }
+        let kind_ok = st.kind == std.sys.FileKind.File || st.kind == std.sys.FileKind.Symlink
+        if kind_ok && (st.mode & 0o111) != 0 { return true }
+    }
+    false
 }
 
 priv fn blood_needs_run(g: systo.graph.TaskGraph, plans: Vec<Option<systo.cache.Plan>>) -> bool needs { std.sys.Fs } {
