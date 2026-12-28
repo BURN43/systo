@@ -1,0 +1,74 @@
+{
+  "description": "--env-mode=loose and envMode: tasks see every variable; env is still hashed, undeclared variables are not; the mode is part of the hash",
+  "fixture": "basic",
+  "env": {
+    "UNDECLARED_VAR": "first",
+    "API_URL": "one"
+  },
+  "steps": [
+    {
+      "run": [
+        "build",
+        "--env-mode=loose"
+      ]
+    },
+    {
+      "read": "packages/lib-core/dist/env.txt",
+      "note": "UNDECLARED_VAR=first reaches the script"
+    },
+    {
+      "setEnv": {
+        "UNDECLARED_VAR": "second"
+      }
+    },
+    {
+      "run": [
+        "build",
+        "--env-mode=loose"
+      ],
+      "note": "undeclared variables are not hashed: all hit"
+    },
+    {
+      "run": [
+        "build"
+      ],
+      "note": "strict mode hashes differently: all miss"
+    },
+    {
+      "read": "packages/lib-core/dist/env.txt",
+      "note": "UNDECLARED_VAR=<unset> in strict mode"
+    },
+    {
+      "setEnv": {
+        "API_URL": "two"
+      }
+    },
+    {
+      "run": [
+        "build",
+        "--env-mode=loose"
+      ],
+      "note": "env is still hashed in loose mode: misses"
+    },
+    {
+      "write": "turbo.json",
+      "content": "{\n  \"$schema\": \"https://turborepo.com/schema.json\",\n  \"envMode\": \"loose\",\n  \"globalDependencies\": [\n    \"config/shared.json\"\n  ],\n  \"tasks\": {\n    \"build\": {\n      \"dependsOn\": [\n        \"^build\"\n      ],\n      \"outputs\": [\n        \"dist/**\"\n      ],\n      \"env\": [\n        \"API_URL\"\n      ]\n    },\n    \"lint\": {\n      \"inputs\": [\n        \"src/**\"\n      ]\n    },\n    \"test\": {\n      \"dependsOn\": [\n        \"build\"\n      ]\n    }\n  }\n}\n"
+    },
+    {
+      "run": [
+        "build"
+      ],
+      "note": "envMode \"loose\" in turbo.json is the same as --env-mode=loose: hits"
+    },
+    {
+      "run": [
+        "build",
+        "--env-mode=strict"
+      ],
+      "note": "the flag wins over turbo.json: strict with API_URL=two never ran, misses"
+    },
+    {
+      "read": "packages/lib-core/dist/env.txt"
+    }
+  ]
+}

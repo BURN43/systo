@@ -64,8 +64,8 @@ priv fn parse_root(src: str, path: str) -> Parsed fails { clot.Error } {
         } else if k == "extends" {
             fail clot.Error { message: "$path: `extends` belongs in a package turbo.json, not in the root one" }
         } else if k == "envMode" {
-            if !(values[i] is .Str { value: "strict" }) {
-                fail clot.Error { message: "$path: `envMode` other than \"strict\" is not supported by clot yet" }
+            if !(values[i] is .Str { value: "strict" }) && !(values[i] is .Str { value: "loose" }) {
+                fail clot.Error { message: "$path: `envMode` must be \"strict\" or \"loose\"" }
             }
         } else if k == "tasks" {
             check_tasks(values[i].clone(), path, mut notes)?

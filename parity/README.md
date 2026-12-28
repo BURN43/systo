@@ -59,7 +59,7 @@ go, `--keep` to keep them, `--verbose` to print runner output, `--out <dir>`
 to write every result as JSON, `--no-inputs` / `--no-artifacts` to compare
 less while clot is incomplete.
 
-All seventeen scenarios take about 25 s against turbo on an Apple Silicon Mac.
+All nineteen scenarios take about 30 s against turbo on an Apple Silicon Mac.
 
 ## What is compared
 
@@ -130,6 +130,8 @@ covered too, through `dry` steps.
 | `outputs-restored` | delete every `dist/` and `out/`, run again: all hits, outputs restored with identical content |
 | `env-declared` | changing `API_URL` (in `env`) misses; going back hits; unsetting it is a different value |
 | `env-undeclared` | strict mode: an undeclared var is not passed to the script and causes no miss |
+| `env-mode-loose` | `--env-mode=loose` and `envMode: "loose"`: undeclared vars reach the script and cause no miss, `env` is still hashed, the mode is part of the hash, the flag wins over turbo.json |
+| `framework-inference` | a package depending on `next` hashes `NEXT_PUBLIC_*`, one on `vite` hashes and receives `VITE_*`; an aliased dependency and a plain package don't; `globalEnv` `!VITE_SECRET_*` opts out; `--framework-inference=false` is hashed and turns it off |
 | `filter` | `pkg...`, `...pkg`, `...^pkg`, `!pkg`, `./apps/*` |
 | `package-extends` | `apps/docs/turbo.json` with `extends: ["//"]` replaces `outputs` and `env`; editing it misses |
 | `lockfile-change` | moving `web`'s external dependency in `pnpm-lock.yaml` misses only `web`; a whitespace-only lockfile edit misses nothing |
@@ -230,6 +232,12 @@ notes say, so check that it matches your intent before committing.
   `packages/ui` (→ core) and `apps/site` (→ ui, plus `is-number`); package
   names `npm-core`, `npm-ui`, `npm-site`. Tasks `build`, `lint`, `test` as in
   `basic`, without env.
+- `fixtures/frameworks`: `apps/next-app` (→ `next`), `apps/vite-app`
+  (dev → `vite`), `apps/alias-app` (→ the next stub as `web-framework`) and
+  `packages/plain`. `next` and `vite` are empty stub packages in `stubs/`,
+  referenced with `file:` so the lockfile was generated offline
+  (`pnpm install --lockfile-only --offline`); turbo infers frameworks from the
+  declared dependency names. `globalEnv: ["!VITE_SECRET_*"]`.
 
 Scripts are tiny Node programs in each fixture's `tools/`. `node_modules` is
 never installed: turbo only needs `package.json` files and the lockfile.
@@ -344,9 +352,8 @@ when Actions are available again.
 ## Known gaps
 
 - One npm fixture; no yarn or bun fixtures (not in v1 scope).
-- Not covered yet: `persistent` tasks and `clot dev`, `globalPassThroughEnv`,
-  `envMode`/`--env-mode=loose`, framework env inference (`NEXT_PUBLIC_*`),
-  root (`//#task`) tasks, `--cache=local:r`, `--concurrency`, dependency
+- Not covered yet: `persistent` tasks and `clot dev`, `globalPassThroughEnv`
+  (clot's unit tests cover it), root (`//#task`) tasks, `--cache=local:r`, `--concurrency`, dependency
   cycles (error parity), unsupported-config errors, `outputLogs` and replayed
   log output (the harness compares artifacts, not logs).
 - Baselines were recorded on macOS arm64. They are not expected to depend on

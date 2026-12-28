@@ -49,7 +49,9 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         package_manager: ws.package_manager.command(),
         exit_code: 0,
     }
-    let facts = task_facts(ws, turbo, g, opts)?
+    let envs = clot.env.graph(ws, g, clot.env.current()?, clot.env.settings(turbo, opts.env_mode, opts.framework_inference)?)?
+    let hashes = clot.hash.graph(ws, turbo, g, envs)?
+    let facts = task_facts(g, hashes, opts)
     if opts.dry == clot.cli.DryMode.Json {
         say(clot.summary.encode(clot.summary.with_facts(clot.summary.of_dry(g, info), facts)))?
         return 0
@@ -63,7 +65,7 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
         command: clot.exec.script_command(ws.package_manager),
         continue_on_error: opts.continue_on_error,
         concurrency: opts.concurrency,
-        env: [],
+        env: child_envs(envs, hashes),
     }
     let report = clot.exec.run(g, exec_opts)?
     let results = report.results
@@ -76,10 +78,18 @@ priv fn run_tasks(opts: clot.cli.RunOptions, args: Vec<str>, cwd: str) -> u8 nee
     code
 }
 
+/// Each task's process environment, by node index: its filtered environment plus `TURBO_HASH`.
+priv fn child_envs(envs: Vec<clot.env.TaskEnv>, hashes: Vec<clot.hash.TaskHash>) -> Vec<Option<Vec<str>>> {
+    let out: Vec<Option<Vec<str>>> = []
+    for i in 0..envs.len() {
+        out.push(.Some(clot.env.with_hash(envs[i], hashes[i].hash)))
+    }
+    out
+}
+
 /// Hash, inputs and predicted cache status of every task, keyed by task id. Hashes are taken
 /// before anything runs, as Turborepo does.
-priv fn task_facts(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot.graph.TaskGraph, opts: clot.cli.RunOptions) -> Map<str, clot.summary.TaskFacts> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
-    let hashes = clot.hash.graph(ws, turbo, g)?
+priv fn task_facts(g: clot.graph.TaskGraph, hashes: Vec<clot.hash.TaskHash>, opts: clot.cli.RunOptions) -> Map<str, clot.summary.TaskFacts> {
     let facts: Map<str, clot.summary.TaskFacts> = Map.new()
     for i in 0..g.nodes.len() {
         let h = hashes[i].clone()

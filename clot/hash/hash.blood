@@ -23,10 +23,11 @@ pub struct TaskParts {
     /// direct dependencies as (`pkg#task`, their task hash)
     pub deps: Vec<(str, str)>,
     /// run-wide inputs (`global_part`: `globalDependencies` files, root `engines`, root
-    /// dependencies, lockfile state)
+    /// dependencies, lockfile state); `globalEnv`, `globalPassThroughEnv` and the env mode
+    /// are in `env`
     pub global: str,
-    /// Extension point (T8): the task's hashed environment (`env` names with their values).
-    /// `""` until filled.
+    /// the task's hashed environment (`clot.env.TaskEnv.hash_part`): env mode, `globalEnv`,
+    /// `env` and framework variables with their values
     pub env: str,
     /// the package's external dependency closure from the lockfile (`external_deps_part`)
     pub external_deps: str,
@@ -114,10 +115,11 @@ pub struct TaskHash {
     pub files: Vec<FileHash>,
 }
 
-/// Hashes every task of `g`; `result[i]` belongs to `g.nodes[i]`. Each package's files are
-/// listed and hashed once. No-op tasks (no script) are hashed too: their files feed their
+/// Hashes every task of `g`; `result[i]` belongs to `g.nodes[i]`, and so does `env[i]`, its
+/// environment (`clot.env.graph`), whose `hash_part` is hashed. Each package's files are listed
+/// and hashed once. No-op tasks (no script) are hashed too: their files feed their
 /// dependents' hashes, as in Turborepo.
-pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot.graph.TaskGraph) -> Vec<TaskHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
+pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot.graph.TaskGraph, env: Vec<clot.env.TaskEnv>) -> Vec<TaskHash> needs { std.sys.Fs, std.sys.Env } fails { clot.Error } {
     let lock = clot.lockfile.load(ws.root, ws.package_manager)?
     let global = global_part(ws, turbo, lock)?
     let external: Map<str, str> = Map.new()
@@ -145,7 +147,7 @@ pub fn graph(ws: clot.workspace.Workspace, turbo: clot.config.TurboJson, g: clot
             files: fs.clone(),
             deps,
             global: global.clone(),
-            env: env_part(n),
+            env: env[i].hash_part.clone(),
             external_deps: external.get(n.dir) ?? "",
         })
         out.push(TaskHash { hash: h, files: fs })
@@ -256,11 +258,6 @@ priv fn matches_any(globs: Vec<str>, rel: str) -> bool {
         if walk.glob_at_bytes("$g/**", std.bytes.of_str(rel), .Sensitive) { return true }
     }
     false
-}
-
-/// Extension point (T8): the task's `env` variables and their values.
-priv fn env_part(_n: clot.graph.TaskNode) -> str {
-    ""
 }
 
 /// The package's external dependencies: the hash of its closure in the lockfile. `""` when the
