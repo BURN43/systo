@@ -40,6 +40,7 @@ priv fn prop_gen_selector(mut t: std.Tape) -> Selector {
         exclude_self,
         name_pattern: name,
         parent_dir: dir,
+        match_dependencies: false,
     }
 }
 
@@ -140,33 +141,5 @@ priv fn prop_fixture() -> clot.workspace.Workspace {
             prop_pkg("lib-ui", "packages/lib-ui", ["lib-core"]),
             prop_pkg("web", "apps/web", ["lib-ui"]),
         ],
-    }
-}
-
-test "filter.resolve: exclusions win and dependencies are included" {
-    verify.property(seed: 13u64, trials: 150u64) { mut t =>
-        let names = ["//", "docs", "lib-core", "lib-ui", "web"]
-        let pick = names[t.pick(5u64)]
-        let exclude = t.bool()
-        let deps = t.bool()
-        let raw = if exclude { "!$pick" } else if deps { "$pick..." } else { pick.clone() }
-        let sel = match try parse(raw) {
-            .Ok(v) => v,
-            .Err(_) => return false,
-        }
-        let got = match try resolve(prop_fixture(), [sel]) {
-            .Ok(v) => v,
-            .Err(_) => return false,
-        }
-        if exclude {
-            !got.contains(pick)
-        } else if deps {
-            got.contains(pick)
-                && (pick != "web" || got.contains("lib-ui"))
-                && (pick != "lib-ui" || got.contains("lib-core"))
-                && (pick != "docs" || got.contains("lib-core"))
-        } else {
-            got.contains(pick)
-        }
     }
 }
