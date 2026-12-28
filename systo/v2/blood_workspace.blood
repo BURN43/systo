@@ -65,7 +65,7 @@ pub fn blood_packages(root: str) -> Vec<BloodPkg> needs { std.sys.Fs } fails { s
         let resolved: Vec<str> = []
         for s in specs[i] {
             let target = if s.path is .Some(p) {
-                let rel = trim_dir(std.path.normalize(systo.workspace.join_rel(own_dir.clone(), p)).clone())
+                let rel = trim_dir(std.path.normalize(systo.workspace.join_rel(own_dir, p)))
                 let key = if rel == "." { "" } else { rel }
                 by_dir.lookup(key)
             } else {
@@ -96,18 +96,18 @@ priv fn entry_is_native_main(root: str, own_dir: str, rel: str, dirs: Vec<str>, 
     }
     for e in entries {
         let child_rel = if rel == "" { e.name.clone() } else { "$rel/${e.name}" }
-        let child_root = systo.workspace.join_rel(own_dir.clone(), child_rel.clone())
+        let child_root = systo.workspace.join_rel(own_dir, child_rel.clone())
         if e.kind == std.sys.FileKind.Dir {
             if skipped_dir(e.name.clone()) || e.name == ".blood" { continue }
-            if is_nested_member(child_root, own_dir.clone(), dirs.clone()) { continue }
-            if entry_is_native_main(root, own_dir.clone(), child_rel, dirs.clone(), leaf.clone())? is .Some(v) {
+            if is_nested_member(child_root, own_dir, dirs) { continue }
+            if entry_is_native_main(root, own_dir, child_rel, dirs, leaf)? is .Some(v) {
                 return .Some(v)
             }
         } else if e.kind == std.sys.FileKind.File && e.name.ends_with(".blood") && !is_test_file_name(e.name.clone()) {
-            let child_abs = std.path.join(abs.clone(), e.name.clone())
+            let child_abs = std.path.join(abs, e.name.clone())
             let src = std.sys.Fs.read_text(child_abs.clone()) catch {
                 std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $child_abs: $kind" },
-                std.Malformed { .. } => "",
+                std.Malformed { .. } => fail systo.Error { message: "$child_abs: not valid UTF-8" },
             }
             let needle = "fn $leaf("
             let b: [u8] = src
@@ -167,19 +167,19 @@ priv fn collect_member_tests(root: str, own_dir: str, rel: str, dirs: Vec<str>, 
     }
     for e in entries {
         let child_rel = if rel == "" { e.name.clone() } else { "$rel/${e.name}" }
-        let child_root = systo.workspace.join_rel(own_dir.clone(), child_rel.clone())
+        let child_root = systo.workspace.join_rel(own_dir, child_rel.clone())
         if e.kind == std.sys.FileKind.Dir {
             if skipped_dir(e.name.clone()) || e.name == ".blood" { continue }
-            if is_nested_member(child_root, own_dir.clone(), dirs.clone()) { continue }
-            collect_member_tests(root, own_dir.clone(), child_rel, dirs.clone(), mut out)?
+            if is_nested_member(child_root, own_dir, dirs) { continue }
+            collect_member_tests(root, own_dir, child_rel, dirs, mut out)?
         } else if e.kind == std.sys.FileKind.File && e.name.ends_with(".blood") {
             if is_test_file_name(e.name.clone()) {
                 out.push(child_rel.clone())
             } else {
-                let child_abs = std.path.join(abs.clone(), e.name.clone())
+                let child_abs = std.path.join(abs, e.name.clone())
                 let src = std.sys.Fs.read_text(child_abs.clone()) catch {
                     std.sys.IoError { kind, .. } => fail systo.Error { message: "cannot read $child_abs: $kind" },
-                    std.Malformed { .. } => "",
+                    std.Malformed { .. } => fail systo.Error { message: "$child_abs: not valid UTF-8" },
                 }
                 if has_inline_test(src) { out.push(child_rel.clone()) }
             }
@@ -319,7 +319,7 @@ pub fn to_turbo(cfg: Config, ws: systo.workspace.Workspace, blood: Vec<BloodPkg>
         let test_defined = tasks.contains("$name#test") || (global_test is .Some(d) && d.command is .Some(_))
         if !test_defined {
             let test_cmd = if b.test_files.is_empty() {
-                "true".clone()
+                "true"
             } else {
                 let parts: Vec<str> = []
                 for f in b.test_files { parts.push(f.clone()) }

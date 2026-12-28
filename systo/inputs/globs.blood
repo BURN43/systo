@@ -385,16 +385,16 @@ pub fn without_all_outputs(root: str, dir: str, entries: Vec<Entry>, output_sets
     for pair in output_sets {
         let (odir, outs) = pair
         if outs.is_empty() { continue }
-        let other_abs = if odir == "" { root.clone() } else { std.path.join(root, odir) }
+        let other_abs = if odir == "" { root } else { std.path.join(root, odir) }
         let includes: Vec<str> = []
         let excludes: Vec<str> = []
         let bad = false
         for g in outs {
             if g.starts_with("!") {
-                let r = try pattern(root, other_abs.clone(), PatternSpec { raw: g[1..g.len()].clone(), field: "outputs" })
+                let r = try pattern(root, other_abs, PatternSpec { raw: g[1..g.len()].clone(), field: "outputs" })
                 if r is .Ok(p) { excludes.push(p) } else { bad = true }
             } else {
-                let r = try pattern(root, other_abs.clone(), PatternSpec { raw: g.clone(), field: "outputs" })
+                let r = try pattern(root, other_abs, PatternSpec { raw: g.clone(), field: "outputs" })
                 if r is .Ok(p) { includes.push(p) } else { bad = true }
             }
         }
@@ -410,7 +410,7 @@ pub fn without_all_outputs(root: str, dir: str, entries: Vec<Entry>, output_sets
         let excluded = false
         for grp in groups {
             let (other_abs, inc, exc) = grp
-            let rel = std.path.relative(other_abs, entry_abs.clone())
+            let rel = std.path.relative(other_abs, entry_abs)
             if inc.matches(rel) && !exc.matches(rel) {
                 excluded = true
                 break
