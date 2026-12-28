@@ -1,0 +1,8 @@
+{
+  "name": "@acme/core",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "mkdir -p dist && echo \"core ${BUILD_TAG:-dev}\" > dist/index.txt",
+    "test": "node test/check.js"
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "name": "mixed-ts-rust",
+  "private": true,
+  "workspaces": ["packages/web"]
+}

@@ -1,0 +1,4 @@
+.clot/
+node_modules/
+dist/
+target/

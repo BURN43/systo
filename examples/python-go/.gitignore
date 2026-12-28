@@ -1,0 +1,5 @@
+.clot/
+dist/
+bin/
+__pycache__/
+*.pyc
