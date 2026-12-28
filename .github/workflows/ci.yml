@@ -37,6 +37,7 @@ jobs:
           blood test
           blood lint
   parity:
+    timeout-minutes: 45
     # Pinned turbo must reproduce the committed baselines, the harness must
     # catch a wrong cache hit, and systo (built from this commit) must fail
     # exactly the scenarios in parity/expected-failures.json, both against
